@@ -1,0 +1,36 @@
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        // Reachable mirror of maven.neoforged.net/releases (used for the ModDevGradle plugin's dependencies).
+        maven {
+            name = 'NeoForged'
+            url = 'https://neoforged.forgecdn.net/releases/'
+            content {
+                includeGroup 'net.neoforged'
+            }
+        }
+    }
+}
+
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+// Rewrite the NeoForged Maven URLs injected by ModDevGradle to a reachable mirror.
+// maven.neoforged.net is unreachable from this network; neoforged.forgecdn.net serves the same content.
+gradle.beforeProject { p ->
+    p.repositories.all { r ->
+        if (r instanceof MavenArtifactRepository) {
+            def u = r.url?.toString()
+            if (u != null) {
+                if (u.startsWith('https://maven.neoforged.net/releases/')) {
+                    r.url = u.replaceFirst('https://maven.neoforged.net/releases/', 'https://neoforged.forgecdn.net/releases/')
+                } else if (u.startsWith('https://maven.neoforged.net/mojang-meta/')) {
+                    r.url = u.replaceFirst('https://maven.neoforged.net/mojang-meta/', 'https://neoforged.forgecdn.net/mojang-meta/')
+                }
+            }
+        }
+    }
+}
