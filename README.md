@@ -1,9 +1,9 @@
-# 天使替身（Angel Avatar）
+# 天使化身（Angel Avatar）
 
 把 AstrBot 里的机器人接入 Minecraft Java 版的模组。读取配置生成假玩家，作为机器人在游戏世界中的替身身体，由 AstrBot 从外部驱动；模型渲染与联机同步由 [Fox Model Loader: Revival](https://github.com/sdf123098/Fox-Model-Loader) 提供。
 
 - 模组 ID：`angelavatar`
-- 中文名：天使替身
+- 中文名：天使化身
 
 ## 现状
 
@@ -40,7 +40,7 @@ JDK 与仓库配置说明：
 
 ## 文档
 
-- `docs/mc天使替身计划书.md`：需求对齐与开发计划大纲
+- `docs/mc天使化身计划书.md`：需求对齐与开发计划大纲
 - `docs/fox-能力集.md`：Fox 可调用能力的中文调研清单
 
 ## 许可
