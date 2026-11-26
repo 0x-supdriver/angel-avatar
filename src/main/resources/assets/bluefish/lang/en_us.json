@@ -1,0 +1,13 @@
+{
+  "itemGroup.bluefish": "Bluefish Tab",
+  "block.bluefish.example_block": "Example Block",
+  "item.bluefish.example_item": "Example Item",
+
+  "bluefish.configuration.title": "Bluefish Configs",
+  "bluefish.configuration.section.bluefish.common.toml": "Bluefish Configs",
+  "bluefish.configuration.section.bluefish.common.toml.title": "Bluefish Configs",
+  "bluefish.configuration.items": "Item List",
+  "bluefish.configuration.logDirtBlock": "Log Dirt Block",
+  "bluefish.configuration.magicNumberIntroduction": "Magic Number Text",
+  "bluefish.configuration.magicNumber": "Magic Number"
+}
