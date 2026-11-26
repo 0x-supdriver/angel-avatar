@@ -1,4 +1,4 @@
-package com.bluefish.mods;
+package com.angelavatar.mods;
 
 import java.util.List;
 import java.util.Set;

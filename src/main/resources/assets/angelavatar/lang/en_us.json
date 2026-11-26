@@ -1,0 +1,13 @@
+{
+  "itemGroup.angelavatar": "Angel Avatar Tab",
+  "block.angelavatar.example_block": "Example Block",
+  "item.angelavatar.example_item": "Example Item",
+
+  "angelavatar.configuration.title": "Angel Avatar Configs",
+  "angelavatar.configuration.section.angelavatar.common.toml": "Angel Avatar Configs",
+  "angelavatar.configuration.section.angelavatar.common.toml.title": "Angel Avatar Configs",
+  "angelavatar.configuration.items": "Item List",
+  "angelavatar.configuration.logDirtBlock": "Log Dirt Block",
+  "angelavatar.configuration.magicNumberIntroduction": "Magic Number Text",
+  "angelavatar.configuration.magicNumber": "Magic Number"
+}

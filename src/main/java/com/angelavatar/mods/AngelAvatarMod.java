@@ -1,4 +1,4 @@
-package com.bluefish.mods;
+package com.angelavatar.mods;
 
 import org.slf4j.Logger;
 
@@ -32,13 +32,13 @@ import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 // The value here should match an entry in the META-INF/neoforge.mods.toml file.
-@Mod(BluefishMod.MODID)
-public class BluefishMod {
+@Mod(AngelAvatarMod.MODID)
+public class AngelAvatarMod {
     // Define mod id in a common place for everything to reference.
-    public static final String MODID = "bluefish";
+    public static final String MODID = "angelavatar";
     // Directly reference a slf4j logger.
     public static final Logger LOGGER = LogUtils.getLogger();
-    // Deferred registers; every entry is registered under the "bluefish" namespace.
+    // Deferred registers; every entry is registered under the "angelavatar" namespace.
     public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(MODID);
     public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(MODID);
     public static final DeferredRegister<CreativeModeTab> CREATIVE_MODE_TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MODID);
@@ -50,13 +50,13 @@ public class BluefishMod {
             .alwaysEdible().nutrition(1).saturationModifier(2f).build()));
 
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register("example_tab", () -> CreativeModeTab.builder()
-            .title(Component.translatable("itemGroup.bluefish"))
+            .title(Component.translatable("itemGroup.angelavatar"))
             .withTabsBefore(CreativeModeTabs.COMBAT)
             .icon(() -> EXAMPLE_ITEM.get().getDefaultInstance())
             .displayItems((parameters, output) -> output.accept(EXAMPLE_ITEM.get()))
             .build());
 
-    public BluefishMod(IEventBus modEventBus, ModContainer modContainer) {
+    public AngelAvatarMod(IEventBus modEventBus, ModContainer modContainer) {
         modEventBus.addListener(this::commonSetup);
 
         BLOCKS.register(modEventBus);
