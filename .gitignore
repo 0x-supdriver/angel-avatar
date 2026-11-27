@@ -41,3 +41,6 @@ repo/
 
 ### Local portable JDK ###
 .jdk/
+
+### Editor swap files ###
+*.swp
