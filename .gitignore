@@ -44,3 +44,7 @@ repo/
 
 ### Editor swap files ###
 *.swp
+
+### Local scratch ###
+task.md
+tmp/
