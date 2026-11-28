@@ -1,0 +1,16 @@
+models:
+  # 模型存在的情况：ysm_model_name 填写 Fox 模型库中实际存在的模型名。
+  - display_name: 天使一号机
+    player_id: angel_avatar_001
+    ysm_model_name: example_model
+    2d_skin_id: Notch
+    astrbot_url: ws://127.0.0.1:6199
+    astrbot_id: bot_001
+
+  # 模型不存在的情况：填写不存在的模型名，运行时会降级到 2D 皮肤。
+  - display_name: 天使二号机
+    player_id: angel_avatar_002
+    ysm_model_name: missing_model_xyz
+    2d_skin_id:
+    astrbot_url: ws://127.0.0.1:6199
+    astrbot_id: bot_002

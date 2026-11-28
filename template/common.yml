@@ -1,0 +1,13 @@
+# default:20
+# the health limit of fake player
+health_limit: 20
+
+# allow fake player to attack player
+enable_pvp: true
+
+# 无敌
+invulnerable: false
+
+# IDLE duration: when there's no true player in server, fake player will stay for certain minutes
+# 空闲时间： 当服务器内无玩家时，假人会停留的分钟数
+idle_dura_minu: 10
