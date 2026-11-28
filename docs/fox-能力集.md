@@ -1,6 +1,6 @@
 # Fox Model Loader: Revival 可调用能力集
 
-版本基线：`2.1.1`（分支 `26.1.2neoforge`，面向 Minecraft 26.1.2 / NeoForge 26.1.2.70+）。
+版本基线：`2.0`（CurseMaven file 9074964，NeoForge 26.1.x，面向 Minecraft 26.1.2 / NeoForge 26.1.2.70+）。
 
 Fox 没有官方的 addon API，也没有把任何入口标注为公开接口。下面所有条目都来自源码实测，是第三方模组**可以实际调用或利用**的入口，按稳定性分三档：
 

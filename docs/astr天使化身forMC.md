@@ -1,6 +1,6 @@
 # AstrBot → 天使化身 兼容插件可行性报告
 
-调研日期：2026-11-27。目标：确定假人 AI 的实现设计。基线：Minecraft 26.1.2 / NeoForge 26.1.2.130 / Java 25，强制前置 Fox Model Loader: Revival 2.1.1。AstrBot 侧按主线 v4.30.0-beta.2（2026-11-26 发布，https://github.com/AstrBotDevs/AstrBot/releases/tag/v4.30.0-beta.2）与稳定版评估；兼容插件建议声明 `astrbot_version: ">=4.24,<5>"`。
+调研日期：2026-11-27。目标：确定假人 AI 的实现设计。基线：Minecraft 26.1.2 / NeoForge 26.1.2.130 / Java 25，强制前置 Fox Model Loader: Revival 2.0。AstrBot 侧按主线 v4.30.0-beta.2（2026-11-26 发布，https://github.com/AstrBotDevs/AstrBot/releases/tag/v4.30.0-beta.2）与稳定版评估；兼容插件建议声明 `astrbot_version: ">=4.24,<5>"`。
 
 检索范围：AstrBot 官方文档站 https://docs.astrbot.app 、官方仓库 https://github.com/AstrBotDevs/AstrBot 、插件市场 https://cloud.astrbot.app/market 、GitHub 关键词 `astrbot_plugin` + `minecraft` / `天使之魂` / `angel_memory` / `soul` / `persona` / `spirit`。未找到的项目在对应节明确标注。
 

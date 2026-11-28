@@ -258,7 +258,7 @@ idle_dura_minu: 10
 ### 10.3 外部依赖与许可
 
 - Fox Model Loader: Revival 为强制前置依赖，缺失时阻止 Minecraft 启动（`neoforge.mods.toml` 中声明 `type="required"`）。
-- 版本锁定 `2.1.1`（NeoForge 26.1.x 构建），依赖范围 `[2.1.1,)`。
+- 版本锁定 `2.0`（NeoForge 26.1.x 构建），依赖范围 `[2.0,)`。
 - 采用外部依赖方式使用，不 fork、不改写其代码；本项目不内部分发其代码或二进制。
 - 导入方式为CurseMaven引用
 
