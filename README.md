@@ -46,4 +46,4 @@ JDK 与仓库配置说明：
 
 ## 许可
 
-本模组自身代码的许可待定（`gradle.properties` 当前为 `All Rights Reserved`）；运行时依赖的 Fox 遵循其自身的 MIT 许可。
+本模组代码以 MIT 许可证发布（见 `LICENSE`）。运行时依赖的 Fox Model Loader: Revival 同样为 MIT。`TEMPLATE_LICENSE.txt` 覆盖 NeoForge MDK 模板自带的示例文件。
