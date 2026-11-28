@@ -7,7 +7,7 @@
 
 ## 现状
 
-功能代码尚未开始编写。工程目前只有 NeoForge MDK 模板的示例内容（`example_block`、`example_item` 等），可编译可打包，用于验证开发环境。设计文档在 `docs/`。
+0.1 alpha 功能已实现：读取 YAML 配置生成假玩家、按账号拉取 2D 皮肤（失败降级内置占位）、管理员指令经 Fox 应用模型、被击杀自动复活。服务端冒烟通过，假人可被 Fox 识别渲染。设计文档在 `docs/`，配置示例在 `template/`。
 
 ## 运行环境
 
@@ -20,9 +20,9 @@
 | 依赖 | 类型 | 说明 |
 |---|---|---|
 | NeoForge | 必需 | `neoforge.mods.toml` 中声明 |
-| Fox Model Loader: Revival `2.1.1` | **强制前置** | 缺失时阻止游戏启动；假人的模型渲染依赖它 |
+| Fox Model Loader: Revival `2.0` | **强制前置** | 缺失时阻止游戏启动；假人的模型渲染依赖它 |
 
-Fox 为 MIT 许可（版权 Marciken, 2026），以外部依赖方式使用，不随本模组分发。安装时需自行放置对应版本的 `fox-model-loader-revival-2.1.1-neo26.1.x.jar`。
+Fox 为 MIT 许可（作者 Micaftic），以外部依赖方式使用，不随本模组分发。安装时需自行放置对应版本的 `fox-model-loader-revival-2.0-neo26.1.x.jar`。Fox 自带内置模型 `default`（默认贴图 `xiduo`），无需额外下载模型即可验证渲染。
 
 ## 构建
 
@@ -34,7 +34,7 @@ Fox 为 MIT 许可（版权 Marciken, 2026），以外部依赖方式使用，�
 
 JDK 与仓库配置说明：
 
-- `gradle.properties` 通过 `org.gradle.java.installations.paths` 指向仓库内的 `.jdk/jdk-25`（portable OpenJDK 25，已被 `.gitignore` 排除，需自行放置或改用本机 JDK 25）。
+- `gradle.properties` 通过 `org.gradle.java.installations.paths` 指向仓库内的 `.jdk/jdk-25` 与 `.jdk/jdk-21`（portable OpenJDK，已被 `.gitignore` 排除，需自行放置或改用本机同版本 JDK）。编译用 25，NeoForm 资源下载等服务端运行任务用 21。
 - `maven.neoforged.net` 在当前网络不可达，`settings.gradle` 把 ModDevGradle 注入的 NeoForged 仓库重写到 `https://neoforged.forgecdn.net`。
 - Gradle 发行包缓存在 `~/.gradle/wrapper/dists`，首次构建需要能访问 `services.gradle.org`。
 
