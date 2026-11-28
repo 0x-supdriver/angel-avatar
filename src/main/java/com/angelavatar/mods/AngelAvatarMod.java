@@ -23,6 +23,7 @@ public class AngelAvatarMod {
 
     public AngelAvatarMod(IEventBus modEventBus, ModContainer modContainer) {
         NeoForge.EVENT_BUS.register(this);
+        NeoForge.EVENT_BUS.addListener(com.angelavatar.mods.command.AngelAvatarCommands::register);
     }
 
     @SubscribeEvent

@@ -2,6 +2,7 @@ package com.angelavatar.mods.entity;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import org.slf4j.Logger;
 
@@ -18,7 +19,7 @@ import net.minecraft.world.phys.Vec3;
 
 import com.angelavatar.mods.config.ModelEntry;
 
-/** 按配置在主世界出生点生成假玩家。 */
+/** 按配置在主世界出生点生成假玩家，并按需拉取 2D 皮肤。 */
 public final class FakeAvatarSpawner {
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -33,21 +34,43 @@ public final class FakeAvatarSpawner {
 
         for (ModelEntry model : models) {
             UUID uuid = UUIDUtil.createOfflinePlayerUUID(model.playerId());
-            GameProfile profile = new GameProfile(uuid, model.displayName());
-
-            AngelFakePlayer player = new AngelFakePlayer(server, overworld, profile, ClientInformation.createDefault());
-            player.setHome(home);
-
-            server.getPlayerList()
-                    .placeNewPlayer(new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND), player,
-                            CommonListenerCookie.createInitial(profile, false));
-
-            player.snapTo(home.x, home.y, home.z);
-            player.setGameMode(GameType.SURVIVAL);
-            player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
-            player.setHealth(healthLimit);
-
-            LOGGER.info("已生成假人 {}（player_id={}）于 {}", model.displayName(), model.playerId(), homePos);
+            if (model.skinId().isEmpty()) {
+                GameProfile profile = new GameProfile(uuid, model.displayName());
+                server.execute(() -> place(server, overworld, home, model, profile, healthLimit));
+            } else {
+                CompletableFuture.supplyAsync(() -> resolveSkin(server, model, uuid))
+                        .thenAcceptAsync(profile -> place(server, overworld, home, model, profile, healthLimit), server);
+            }
         }
+    }
+
+    /** 按 Minecraft ID 拉取对应账号的皮肤属性，写入假人 GameProfile。 */
+    private static GameProfile resolveSkin(MinecraftServer server, ModelEntry model, UUID uuid) {
+        GameProfile profile = new GameProfile(uuid, model.displayName());
+        var resolved = server.services().profileResolver().fetchByName(model.skinId());
+        if (resolved.isPresent()) {
+            profile.properties().putAll(resolved.get().properties());
+            LOGGER.info("已为假人 {} 应用账号 {} 的皮肤。", model.displayName(), model.skinId());
+        } else {
+            LOGGER.warn("无法拉取账号 {} 的皮肤，假人 {} 改用内置占位皮肤。", model.skinId(), model.displayName());
+        }
+        return profile;
+    }
+
+    private static void place(MinecraftServer server, ServerLevel overworld, Vec3 home,
+                              ModelEntry model, GameProfile profile, int healthLimit) {
+        AngelFakePlayer player = new AngelFakePlayer(server, overworld, profile, ClientInformation.createDefault());
+        player.setHome(home);
+
+        server.getPlayerList()
+                .placeNewPlayer(new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND), player,
+                        CommonListenerCookie.createInitial(profile, false));
+
+        player.snapTo(home.x, home.y, home.z);
+        player.setGameMode(GameType.SURVIVAL);
+        player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
+        player.setHealth(healthLimit);
+
+        LOGGER.info("已生成假人 {}（player_id={}）于 {}", model.displayName(), model.playerId(), overworld.getRespawnData().pos());
     }
 }

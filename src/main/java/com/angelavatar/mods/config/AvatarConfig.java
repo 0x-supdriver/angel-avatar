@@ -77,6 +77,15 @@ public final class AvatarConfig {
         LOGGER.info("已加载 {} 个假人模型配置。", models.size());
     }
 
+    public static ModelEntry findByPlayerId(String playerId) {
+        for (ModelEntry entry : models) {
+            if (entry.playerId().equals(playerId)) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
     private static ModelEntry parse(Map<String, Object> entry) {
         String displayName = str(entry.get("display_name"));
         String playerId = str(entry.get("player_id"));
