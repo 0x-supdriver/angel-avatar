@@ -13,6 +13,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 
 import com.angelavatar.mods.config.AvatarConfig;
+import com.angelavatar.mods.entity.FakeAvatarSpawner;
 
 @Mod(AngelAvatarMod.MODID)
 public class AngelAvatarMod {
@@ -27,6 +28,7 @@ public class AngelAvatarMod {
     @SubscribeEvent
     public void onServerStarted(ServerStartedEvent event) {
         AvatarConfig.load(FMLPaths.CONFIGDIR.get());
+        FakeAvatarSpawner.spawn(event.getServer(), AvatarConfig.models, AvatarConfig.settings.healthLimit());
         LOGGER.info("天使化身：已加载 {} 个假人配置。", AvatarConfig.models.size());
     }
 }
