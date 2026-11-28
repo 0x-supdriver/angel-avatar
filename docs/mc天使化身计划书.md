@@ -128,7 +128,7 @@
 
 ### 4.3 技术选型与依赖关系
 
-- 前置模组Fox Model Loader: Revival放在工程文件的libs/目录中
+- 前置走courseMaven导入
 
 ## 5. 实体层设计
 
@@ -198,6 +198,8 @@ models:
     2d_skin_id:
     # url link to astrbot plugin server address, the port number will be shown in the our plugin
     astrbot_url:
+
+    astrbot_id:
 ```
 
 这个是模组配置文件:
