@@ -27,6 +27,7 @@ sourceSets.main.resources {
 }
 
 repositories {
+    mavenCentral()
     maven {
         name = 'CurseMaven'
         url = 'https://cursemaven.com'
@@ -127,6 +128,9 @@ dependencies {
     // Fox Model Loader: Revival (CurseForge project 1729309, file 9074964 = 2.0, NeoForge 26.1.x).
     compileOnly "curse.maven:fox-model-loader-revival-1729309:9074964"
     localRuntime "curse.maven:fox-model-loader-revival-1729309:9074964"
+
+    // YAML 配置解析
+    implementation 'org.yaml:snakeyaml:2.2'
 
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
