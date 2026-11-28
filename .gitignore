@@ -48,3 +48,10 @@ repo/
 ### Local scratch ###
 task.md
 tmp/
+
+### Java build outputs ###
+*.class
+*.hprof
+*.log
+hs_err_pid*
+replay_pid*
