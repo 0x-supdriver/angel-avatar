@@ -24,6 +24,9 @@ public final class FakeAvatarSpawner {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    /** 2D 皮肤账号解析超时；超时按内置占位皮肤处理，不阻断假人生成。 */
+    private static final long SKIN_FETCH_TIMEOUT_SECONDS = 10L;
+
     private FakeAvatarSpawner() {
     }
 
@@ -39,6 +42,15 @@ public final class FakeAvatarSpawner {
                 server.execute(() -> place(server, overworld, home, model, profile, healthLimit));
             } else {
                 CompletableFuture.supplyAsync(() -> resolveSkin(server, model, uuid))
+                        .orTimeout(SKIN_FETCH_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+                        .handle((profile, error) -> {
+                            if (error != null) {
+                                LOGGER.warn("拉取账号 {} 的皮肤超时或失败，假人 {} 改用内置占位皮肤。",
+                                        model.skinId(), model.displayName());
+                                return new GameProfile(uuid, model.displayName());
+                            }
+                            return profile;
+                        })
                         .thenAcceptAsync(profile -> place(server, overworld, home, model, profile, healthLimit), server);
             }
         }

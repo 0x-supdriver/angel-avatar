@@ -1,6 +1,8 @@
 package com.angelavatar.mods.entity;
 
+import io.netty.channel.Channel;
 import io.netty.channel.ChannelFutureListener;
+import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketListener;
 import net.minecraft.network.ProtocolInfo;
@@ -13,8 +15,16 @@ import net.minecraft.network.protocol.PacketFlow;
  */
 public class FakeClientConnection extends Connection {
 
+    private final EmbeddedChannel embeddedChannel = new EmbeddedChannel();
+
     public FakeClientConnection(PacketFlow receiving) {
         super(receiving);
+    }
+
+    @Override
+    public Channel channel() {
+        // NeoForge 在登录流程中会读取 channel 属性，必须提供一个非空通道。
+        return this.embeddedChannel;
     }
 
     @Override
