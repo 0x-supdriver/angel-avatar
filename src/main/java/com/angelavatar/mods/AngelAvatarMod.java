@@ -4,11 +4,13 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 
+import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 
@@ -22,8 +24,10 @@ public class AngelAvatarMod {
     public static final Logger LOGGER = LogUtils.getLogger();
 
     public AngelAvatarMod(IEventBus modEventBus, ModContainer modContainer) {
-        NeoForge.EVENT_BUS.register(this);
-        NeoForge.EVENT_BUS.addListener(com.angelavatar.mods.command.AngelAvatarCommands::register);
+        if (FMLEnvironment.getDist() == Dist.DEDICATED_SERVER) {
+            NeoForge.EVENT_BUS.register(this);
+            NeoForge.EVENT_BUS.addListener(com.angelavatar.mods.command.AngelAvatarCommands::register);
+        }
     }
 
     @SubscribeEvent

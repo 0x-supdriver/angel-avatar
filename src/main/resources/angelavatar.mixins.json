@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "com.angelavatar.mods.client.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "SkinManagerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

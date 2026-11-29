@@ -43,6 +43,10 @@ description='''
 把 AstrBot 的机器人接入 Minecraft：按配置生成假玩家作为机器人在游戏里的化身身体，由 AstrBot 从外部驱动。模型渲染依赖 Fox Model Loader: Revival。
 '''
 
+# 客户端皮肤覆盖 mixin
+[[mixins]]
+config="angelavatar.mixins.json"
+
 # The [[mixins]] block allows you to declare your mixin config to FML so that it gets loaded.
 #[[mixins]]
 #config="${mod_id}.mixins.json"
