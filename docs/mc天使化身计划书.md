@@ -111,6 +111,16 @@
 
 1. 皮肤加载器: 2d皮肤调用，内置皮肤调用， fox接口调用覆盖2d皮肤
 
+三级降级链路，顶层是 YSM 模型，中层是指定 ID 的 2D 皮肤，兜底是模组内置的 2D 问号人皮肤：
+
+- 生成假人时先校验 `2d_skin_id`：配置了就按该 Minecraft ID 拉取对应账号皮肤生成假玩家，未配置则直接用内置皮肤。
+- 模型应用由本模组注册的指令触发，仅管理员可执行；指令内部调用 Fox 的 `FakePlayerAppearanceService.apply` 渲染 `ysm_model_name` 指定的模型与贴图，覆盖 2D 皮肤。
+- 以 `apply` 返回值判断是否成功：成功即完成；失败就停止本次尝试，按链路降级到 2D 皮肤或内置皮肤。
+- `ysm_model_name` 为空、模型不存在或贴图缺失，都按失败处理并打警告日志，随后降级。
+- 模组不自动重试；需要再次应用时仍由管理员执行该指令。
+- 皮肤通过 Fox 同步给所有客户端；客户端重载资源、重新进服后外观保持一致。
+
+
 #### 内置行为AI层
 
 1. 行为AI模块：包括各个子模块的编排和能力集上报
@@ -147,6 +157,14 @@ astrbot握手模块与abstrbot兼容插件创建独占websocket
   - 渲染皮肤：生成后立即试图渲染皮肤
   - 下线： 指令下线/服务器内无玩家10min(默认)以上下线
 - 保活由模组实现
+- 服务器启动时按配置生成假玩家。
+- 假人为 `ServerPlayer` 子类，类名包含 `fakeplayer`，让 Fox 自动识别并渲染。
+- 假人有固定名字、UUID、外观，UUID 由 `player_id` 派生；出现在玩家列表、记分板和世界中。
+- 生成方式与普通玩家一致，默认在主世界出生点；之后位置固定、不可动。
+- 假人被击杀后自动复活，重生回生成位置，流程与普通玩家一致。
+- 每个 AstrBot（`astrbot_url` + `astrbot_id`）只允许一个假人实例；重复召唤不执行并打警告。
+- 实现参照 Carpet `EntityPlayerMPFake`：假人继承 `ServerPlayer`，经 `FakeClientConnection` 与 `CommonListenerCookie` 由 `server.getPlayerList().placeNewPlayer(...)` 放入世界；连接与位置保活沿用其 tick 逻辑（`connection.resetPosition()` 并移动区块源），`getIpAddress()` 返回 `127.0.0.1`。
+- Carpet 为 MIT 许可（Copyright (c) 2020 gnembon）；参照或移植其代码须保留其版权与许可声明并随分发提供，详见 
 
 ### 5.4 唯一性与并发
 
@@ -170,19 +188,31 @@ TODO
 ### 6.3 感知与事件回传
 
 1. 感知：游戏状态建模与维持
-2. 同步强度多档切换：以游戏一秒20tick为准
-   1. 默认档：10tick上报一次
+2. 同步强度多档切换：以游戏一秒20tick为准，假人处于不同状态时自动调整同步强度，期望达到及时性的表现与token消耗兼顾，todo:具体速率需要调优测试。
+   1. 默认档/IDLE：10tick上报一次。假人没有执行高强度动作，自行探索世界的状态
+   2. 低速档：10tick上报一次，假人执行长时间低互动任务的档位，比如长距离赶路，等待熔炉等
+   3. 高速档:5tick上报一次当模型需要做高强度实时性动作的时候，目前没想到场景
+
 
 ### 6.4 权限与安全
 
+1. 加密传输：自签署https证书，与兼容插件握手的websocket底层走https加密通信
+2. url安全性：由用户自行配置，模组不保证也不做安全性检查
+3. 握手重试：服务器启动时，和每一次用户打指令试图生成假人时，如果没有已有的连接，会尝试一次握手，最多三次重试，依然失败则告警和停止握手。模组强制限速握手请求，防止高频指令造成网络拥塞
 
 ## 7. 表现与模型
 
 ### 7.1 名牌与皮肤
 
+就是走玩家模型渲染，这里不赘述了
+
 ### 7.2 YSM 模型接入
 
+全权交给前置模组，这里只做接口调用和引用
+
 ### 7.3 动作与动画演出
+
+本模组只负责触发和调用Fox的接口，不负责接入和实现
 
 ## 8. 配置文件
 
@@ -209,6 +239,7 @@ models:
     # url link to astrbot plugin server address, the port number will be shown in the our plugin
     astrbot_url:
 
+    # unique_id reffering to bot in astrbot， whitch will be shown in astrbot plugin
     astrbot_id:
 ```
 
@@ -237,14 +268,15 @@ idle_dura_minu: 10
 |---|---|
 | `display_name` | 游戏内显示名，出现在聊天、玩家列表等处，允许中文。 |
 | `player_id` | Minecraft ID，服务端据此生成假人 UUID。改动会连带清空假人数据，建议只设定一次。 |
-| `ysm_model_name` | YSM 模型名，取自 Fox 模型库；Fox 自带内置模型 `default`（默认贴图 `xiduo`），可直接使用，无需额外下载。 |
+| `ysm_model_name` | YSM 模型名，取自 Fox 模型库。 |
 | `2d_skin_id` | 用户自定义的2D 皮肤 ID，按 Minecraft ID。ysm模型失效时降级到这个皮肤，如果这个皮肤也失效，就降级到内置皮肤 |
 | `astrbot_url` | 占位字段；后续阶段用于填写 AstrBot 插件服务地址。 |
+| `astrbot_id` | AstrBot 实例 ID，与 `astrbot_url` 共同唯一标识一个 AstrBot。 |
 
 ### 8.3 校验规则与默认值
 
 - 只做基础校验：字段非空、ID 合法。非法实例跳过并打日志，不阻断启动。
-- 模型或贴图缺失时显示默认 2D 皮肤：用户通过 `2d_skin_id` 自定义，未配置则使用模组内置的 2D 问号人皮肤。
+- Fox应用模型失败时显示默认 2D 皮肤：用户通过 `2d_skin_id` 自定义，未配置则使用模组内置的 2D 问号人皮肤。
 - 内置默认皮肤以资源文件形式随 jar 打包。
 
 ## 9. 数据与状态
@@ -256,6 +288,8 @@ idle_dura_minu: 10
 ### 9.3 重启恢复
 
 ## 10. 运行环境与依赖
+
+- neoforge26.1.2.130
 
 ### 10.1 版本矩阵
 
