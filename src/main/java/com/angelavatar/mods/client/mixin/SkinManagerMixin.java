@@ -26,7 +26,7 @@ public abstract class SkinManagerMixin {
                                          CallbackInfoReturnable<Supplier<PlayerSkin>> callback) {
         if (profile != null && ClientFakeSkin.isFake(profile.id())) {
             callback.setReturnValue(() -> PlayerSkin.insecure(
-                    new ClientAsset.ResourceTexture(Identifier.parse("angelavatar:textures/entity/skin_unkonwn_fish")),
+                    new ClientAsset.ResourceTexture(Identifier.parse("angelavatar:textures/entity/skin_unknown_fish")),
                     null, null, PlayerModelType.WIDE));
         }
     }
