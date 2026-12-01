@@ -227,12 +227,19 @@ public final class CapabilitySet {
     }
 
     /**
-     * 导出面向 LLM 的运行时状态（任务队列能力名与时序 + 仅在存在时附带冷却信息，不重复能力定义）。
+     * 导出面向 LLM 的运行时状态（任务队列能力名与时序 + 完成态队列 + 仅在存在时附带冷却信息，不重复能力定义）。
      */
     public Map<String, Object> exportRuntimeStateForModel(long currentTick) {
+        return exportRuntimeStateForModel(currentTick, false);
+    }
+
+    /**
+     * 导出面向 LLM 的运行时状态；{@code drainDone=true} 时消费清空完成态任务队列，避免重复上报。
+     */
+    public Map<String, Object> exportRuntimeStateForModel(long currentTick, boolean drainDone) {
         Map<String, Object> state = new LinkedHashMap<>();
         state.put("player_id", ownerPlayerId);
-        state.putAll(runtime.exportStateForModel(registry, currentTick));
+        state.putAll(runtime.exportStateForModel(registry, currentTick, drainDone));
 
         Map<String, Long> cooldowns = new LinkedHashMap<>();
         for (Capability cap : registry.all()) {
@@ -254,9 +261,14 @@ public final class CapabilitySet {
         return state;
     }
 
-    /** 生成面向 LLM 的运行时状态紧凑单行 JSON 字符串。 */
+    /** 生成面向 LLM 的运行时状态紧凑单行 JSON 字符串（默认不清空完成态队列）。 */
     public String formatRuntimeStateForModel(long currentTick) {
-        return COMPACT_GSON.toJson(exportRuntimeStateForModel(currentTick));
+        return formatRuntimeStateForModel(currentTick, false);
+    }
+
+    /** 生成面向 LLM 的运行时状态紧凑单行 JSON；{@code drainDone=true} 时同时清空完成态队列。 */
+    public String formatRuntimeStateForModel(long currentTick, boolean drainDone) {
+        return COMPACT_GSON.toJson(exportRuntimeStateForModel(currentTick, drainDone));
     }
 
     /** 在假人主线程 tick 中调用，推进任务并刷新冷却。 */

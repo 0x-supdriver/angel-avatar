@@ -1,7 +1,9 @@
 package com.angelavatar.mods.capability;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
@@ -25,9 +27,11 @@ public final class RuntimeContext {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson COMPACT_GSON = new GsonBuilder().disableHtmlEscaping().create();
+    private static final int MAX_DONE_QUEUE_SIZE = 32;
 
     private final LinkedList<Task> taskQ = new LinkedList<>();
     private final List<Task> curTaskQ = new ArrayList<>();
+    private final Deque<CompletedTask> doneTaskQ = new ArrayDeque<>();
 
     public List<Task> taskQueue() {
         return Collections.unmodifiableList(taskQ);
@@ -35,6 +39,35 @@ public final class RuntimeContext {
 
     public List<Task> currentTasks() {
         return Collections.unmodifiableList(curTaskQ);
+    }
+
+    /** 只读查看当前缓存的完成态任务队列（按完成顺序排列，最多保留最近 32 条）。 */
+    public List<CompletedTask> completedTasks() {
+        return List.copyOf(doneTaskQ);
+    }
+
+    /** 取出并清空完成态任务队列（供上报给 LLM 时消费，避免重复上报）。 */
+    public List<CompletedTask> drainCompletedTasks() {
+        if (doneTaskQ.isEmpty()) {
+            return List.of();
+        }
+        List<CompletedTask> drained = new ArrayList<>(doneTaskQ);
+        doneTaskQ.clear();
+        return drained;
+    }
+
+    private void recordDone(String actionName, CompletedTask.Outcome outcome, long tick, String reason) {
+        if (doneTaskQ.size() >= MAX_DONE_QUEUE_SIZE) {
+            doneTaskQ.pollFirst();
+        }
+        String compactReason = outcome == CompletedTask.Outcome.FAILED ? reason : "";
+        doneTaskQ.addLast(new CompletedTask(actionName, outcome, tick, compactReason));
+    }
+
+    private static String resolveActionName(int capabilityId, CapabilityRegistry registry) {
+        return registry.findById(capabilityId)
+                .map(Capability::name)
+                .orElse(CapabilityId.formatHex(capabilityId));
     }
 
     /** 将任务加入等待队列并刷新 {@code next_task_uuid} 链。 */
@@ -83,6 +116,7 @@ public final class RuntimeContext {
                 task.setState(Task.State.IDLE);
                 runningIt.remove();
                 finishEntry(set, cap, gameTime, false, null);
+                recordDone(cap.name(), CompletedTask.Outcome.TIMEOUT, gameTime, "");
                 continue;
             }
             // 正常 tick 推进
@@ -92,6 +126,7 @@ public final class RuntimeContext {
                     task.setState(Task.State.IDLE);
                     runningIt.remove();
                     finishEntry(set, cap, gameTime, false, null);
+                    recordDone(cap.name(), CompletedTask.Outcome.COMPLETED, gameTime, "");
                 }
             } catch (RuntimeException e) {
                 LOGGER.warn("假人 {} 能力 {} tick 执行异常：{}", set.ownerPlayerId(), cap.name(), e.toString());
@@ -99,6 +134,7 @@ public final class RuntimeContext {
                 task.setState(Task.State.IDLE);
                 runningIt.remove();
                 finishEntry(set, cap, gameTime, true, e.getMessage());
+                recordDone(cap.name(), CompletedTask.Outcome.FAILED, gameTime, e.getMessage());
             }
         }
 
@@ -111,6 +147,8 @@ public final class RuntimeContext {
             if (task.startTime() > 0 && gameTime > task.startTime()) {
                 pendingIt.remove();
                 queueChanged = true;
+                recordDone(resolveActionName(task.capabilityId(), set.registry()),
+                        CompletedTask.Outcome.SKIPPED, gameTime, "");
                 continue;
             }
             Capability cap = set.registry().findById(task.capabilityId()).orElse(null);
@@ -145,6 +183,7 @@ public final class RuntimeContext {
     /** 中止指定能力 ID 的所有运行中与排队中任务。 */
     public int stopByCapability(int capabilityId, CapabilitySet set, AvatarRuntimeContext ctx) {
         int stopped = 0;
+        String actionName = resolveActionName(capabilityId, set.registry());
         Iterator<Task> runningIt = curTaskQ.iterator();
         while (runningIt.hasNext()) {
             Task task = runningIt.next();
@@ -156,6 +195,7 @@ public final class RuntimeContext {
                 }
                 task.setState(Task.State.IDLE);
                 runningIt.remove();
+                recordDone(actionName, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "");
                 stopped++;
             }
         }
@@ -165,6 +205,7 @@ public final class RuntimeContext {
             if (pendingIt.next().capabilityId() == capabilityId) {
                 pendingIt.remove();
                 queueChanged = true;
+                recordDone(actionName, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "");
                 stopped++;
             }
         }
@@ -177,13 +218,20 @@ public final class RuntimeContext {
     /** 中止所有运行中与排队中的任务。 */
     public int stopAll(CapabilitySet set, AvatarRuntimeContext ctx) {
         int stopped = curTaskQ.size() + taskQ.size();
+        long now = ctx.gameTime();
         for (Task task : new ArrayList<>(curTaskQ)) {
             Capability cap = set.registry().findById(task.capabilityId()).orElse(null);
             if (cap != null) {
                 safeCancel(cap, task, ctx);
-                finishEntry(set, cap, ctx.gameTime(), false, null);
+                finishEntry(set, cap, now, false, null);
             }
             task.setState(Task.State.IDLE);
+            recordDone(resolveActionName(task.capabilityId(), set.registry()),
+                    CompletedTask.Outcome.CANCELLED, now, "");
+        }
+        for (Task task : taskQ) {
+            recordDone(resolveActionName(task.capabilityId(), set.registry()),
+                    CompletedTask.Outcome.CANCELLED, now, "");
         }
         curTaskQ.clear();
         taskQ.clear();
@@ -205,14 +253,17 @@ public final class RuntimeContext {
             } else if (result.status() == CapabilityResult.Status.SUCCESS) {
                 task.setState(Task.State.IDLE);
                 finishEntry(set, capability, now, false, null);
+                recordDone(capability.name(), CompletedTask.Outcome.COMPLETED, now, "");
             } else if (result.status() == CapabilityResult.Status.FAILED) {
                 task.setState(Task.State.IDLE);
                 finishEntry(set, capability, now, true, result.message());
+                recordDone(capability.name(), CompletedTask.Outcome.FAILED, now, result.message());
             }
             return result;
         } catch (RuntimeException e) {
             LOGGER.warn("假人 {} 能力 {} 启动异常：{}", set.ownerPlayerId(), capability.name(), e.toString());
             finishEntry(set, capability, now, true, e.getMessage());
+            recordDone(capability.name(), CompletedTask.Outcome.FAILED, now, e.getMessage());
             return CapabilityResult.failed("执行异常: " + e.getMessage());
         }
     }
@@ -238,6 +289,8 @@ public final class RuntimeContext {
             finishEntry(set, cap, ctx.gameTime(), false, null);
         }
         task.setState(Task.State.IDLE);
+        recordDone(resolveActionName(task.capabilityId(), set.registry()),
+                CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "");
         LOGGER.debug("假人 {} 任务 {} 已取消：{}", set.ownerPlayerId(), task.uuid(), reason);
     }
 
@@ -273,9 +326,16 @@ public final class RuntimeContext {
     }
 
     /**
-     * 导出面向 LLM 的精简运行时状态（仅含当前 tick、运行中与排队中任务的能力名及时序，不重复能力定义、隐藏 UUID 与内部参数）。
+     * 导出面向 LLM 的精简运行时状态（仅含当前 tick、运行中/排队中/完成态任务的能力名及时序，不重复能力定义）。
      */
     public Map<String, Object> exportStateForModel(CapabilityRegistry registry, long currentTick) {
+        return exportStateForModel(registry, currentTick, false);
+    }
+
+    /**
+     * 导出面向 LLM 的精简运行时状态；{@code drainDone=true} 时会消费清空 {@code done_task_q}，避免重复上报。
+     */
+    public Map<String, Object> exportStateForModel(CapabilityRegistry registry, long currentTick, boolean drainDone) {
         Map<String, Object> state = new LinkedHashMap<>();
         state.put("tick", currentTick);
 
@@ -290,12 +350,26 @@ public final class RuntimeContext {
             queued.add(compactTaskSummary(task, registry, true));
         }
         state.put("queued", queued);
+
+        List<CompletedTask> doneList = drainDone ? drainCompletedTasks() : completedTasks();
+        if (!doneList.isEmpty()) {
+            List<Map<String, Object>> done = new ArrayList<>(doneList.size());
+            for (CompletedTask item : doneList) {
+                done.add(item.toCompactMap());
+            }
+            state.put("done", done);
+        }
         return state;
     }
 
-    /** 将运行时状态序列化为面向 LLM 的紧凑单行 JSON 字符串。 */
+    /** 将运行时状态序列化为面向 LLM 的紧凑单行 JSON 字符串（默认不清空完成态队列）。 */
     public String formatStateForModel(CapabilityRegistry registry, long currentTick) {
-        return COMPACT_GSON.toJson(exportStateForModel(registry, currentTick));
+        return formatStateForModel(registry, currentTick, false);
+    }
+
+    /** 将运行时状态序列化为紧凑单行 JSON；{@code drainDone=true} 时同时消费清空完成态队列。 */
+    public String formatStateForModel(CapabilityRegistry registry, long currentTick, boolean drainDone) {
+        return COMPACT_GSON.toJson(exportStateForModel(registry, currentTick, drainDone));
     }
 
     private static Map<String, Object> compactTaskSummary(Task task, CapabilityRegistry registry, boolean includeStartTime) {

@@ -77,7 +77,9 @@ public final class CapabilityFrameworkTest {
         testGameInteractionMathHelpers();
         testJsonSchemaExportForLlm();
         testRuntimeStateCompactJsonExport();
-        System.out.println("ALL 12 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testCompletedTaskQueueAndDrain();
+        testAstrbotTokenFallbackResolution();
+        System.out.println("ALL 14 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testCapabilityIdCodeSegments() {
@@ -422,6 +424,71 @@ public final class CapabilityFrameworkTest {
         String fullStateJson = set.formatRuntimeStateForModel(100L);
         assertTrue(fullStateJson.contains("\"player_id\":\"angel_state\""), "应包含 player_id");
         assertTrue(fullStateJson.contains("\"cooldowns\":{\"ping\":15}"), "仅在存在冷却时附带剩余冷却 tick");
+        assertTrue(fullStateJson.contains("\"done\":[{\"action\":\"ping\",\"status\":\"completed\",\"tick\":100}]"),
+                "瞬时完成的 ping 应进入 done 队列");
+    }
+
+    private static void testCompletedTaskQueueAndDrain() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        int capHold = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x0);
+        int capErr = CapabilityId.encode(CapabilityId.MODULE_DEBUG, 0x1);
+
+        registry.register(new Capability(capHold, "hold", "", CapabilityChannel.LOCOMOTION, false, true, 0, List.of(),
+                new CapabilityHandler() {
+                    @Override
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        return CapabilityResult.accepted(task.uuid(), "holding");
+                    }
+
+                    @Override
+                    public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                        return false;
+                    }
+                }));
+        registry.register(new Capability(capErr, "boom", "", CapabilityChannel.NONE, true, true, 0, List.of(),
+                (ctx, task, args) -> CapabilityResult.failed("目标不可达")));
+
+        CapabilitySet set = new CapabilitySet("p_done", registry);
+        FakeContext ctx = new FakeContext("p_done", set, 10L);
+
+        // 1. hold(end=15) 超时 + 2. hold(start=12) 过期跳过 + 3. boom 失败
+        set.execute(capHold, Map.of(), ctx, 0L, 15L);
+        set.execute(capHold, Map.of(), ctx, 12L, 0L);
+        set.execute(capErr, Map.of(), ctx, 0L, 0L);
+
+        ctx.setGameTime(15L);
+        set.tick(15L, ctx);
+
+        String drainedJson = set.formatRuntimeStateForModel(15L, true);
+        assertTrue(drainedJson.contains("\"action\":\"boom\",\"status\":\"failed\",\"tick\":10,\"reason\":\"目标不可达\""),
+                "失败任务应附带 reason");
+        assertTrue(drainedJson.contains("\"action\":\"hold\",\"status\":\"timeout\",\"tick\":15"),
+                "超时任务应记录为 timeout");
+        assertTrue(drainedJson.contains("\"action\":\"hold\",\"status\":\"skipped\",\"tick\":15"),
+                "过期排队任务应记录为 skipped");
+
+        // drainDone=true 消费后再次上报不再重复输出 done
+        String secondJson = set.formatRuntimeStateForModel(16L, true);
+        assertTrue(!secondJson.contains("\"done\""), "消费后不应重复上报已清空的 done 队列");
+    }
+
+    private static void testAstrbotTokenFallbackResolution() {
+        var prev = com.angelavatar.mods.config.AvatarConfig.settings;
+        try {
+            com.angelavatar.mods.config.AvatarConfig.settings =
+                    new com.angelavatar.mods.config.ModSettings(20, true, false, 10, "global-secret");
+            var withInstanceToken = new com.angelavatar.mods.config.ModelEntry(
+                    "一号", "a1", "default", "", "ws://127.0.0.1:6199", "bot_1", "instance-secret");
+            var withoutInstanceToken = new com.angelavatar.mods.config.ModelEntry(
+                    "二号", "a2", "default", "", "ws://127.0.0.1:6199", "bot_2", "");
+
+            assertEq("instance-secret", com.angelavatar.mods.config.AvatarConfig.resolveToken(withInstanceToken),
+                    "实例级 astrbot_token 应优先");
+            assertEq("global-secret", com.angelavatar.mods.config.AvatarConfig.resolveToken(withoutInstanceToken),
+                    "实例未配置时应回退 common.yml 全局默认 token");
+        } finally {
+            com.angelavatar.mods.config.AvatarConfig.settings = prev;
+        }
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {
