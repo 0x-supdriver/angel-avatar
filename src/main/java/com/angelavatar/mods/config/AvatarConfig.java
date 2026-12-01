@@ -86,6 +86,14 @@ public final class AvatarConfig {
         return null;
     }
 
+    /** 解析指定假人的生效鉴权 Token：实例级 {@code models.yml} 优先，未填则回退 {@code common.yml} 全局默认。 */
+    public static String resolveToken(ModelEntry model) {
+        if (model != null && !model.astrbotToken().isEmpty()) {
+            return model.astrbotToken();
+        }
+        return settings.astrbotToken();
+    }
+
     private static ModelEntry parse(Map<String, Object> entry) {
         String displayName = str(entry.get("display_name"));
         String playerId = str(entry.get("player_id"));
@@ -93,6 +101,7 @@ public final class AvatarConfig {
         String skinId = str(entry.get("2d_skin_id"));
         String astrbotUrl = str(entry.get("astrbot_url"));
         String astrbotId = str(entry.get("astrbot_id"));
+        String astrbotToken = str(entry.get("astrbot_token"));
 
         if (displayName.isEmpty() || playerId.isEmpty()) {
             LOGGER.warn("跳过非法模型条目：display_name、player_id 不能为空。");
@@ -106,7 +115,7 @@ public final class AvatarConfig {
             LOGGER.warn("跳过非法模型条目：2d_skin_id 不是合法 Minecraft ID：{}", skinId);
             return null;
         }
-        return new ModelEntry(displayName, playerId, ysmModelName, skinId, astrbotUrl, astrbotId);
+        return new ModelEntry(displayName, playerId, ysmModelName, skinId, astrbotUrl, astrbotId, astrbotToken);
     }
 
     /** player_id 用于派生 UUID 并作为名字，规则与离线用户名一致。 */
@@ -158,7 +167,8 @@ public final class AvatarConfig {
         boolean enablePvp = boolValue(root.get("enable_pvp"), ModSettings.DEFAULTS.enablePvp());
         boolean invulnerable = boolValue(root.get("invulnerable"), ModSettings.DEFAULTS.invulnerable());
         int idleDuraMinu = intValue(root.get("idle_dura_minu"), ModSettings.DEFAULTS.idleDuraMinu());
-        return new SettingsRead(new ModSettings(healthLimit, enablePvp, invulnerable, idleDuraMinu));
+        String astrbotToken = str(root.get("astrbot_token"));
+        return new SettingsRead(new ModSettings(healthLimit, enablePvp, invulnerable, idleDuraMinu, astrbotToken));
     }
 
     private static int intValue(Object o, int fallback) {

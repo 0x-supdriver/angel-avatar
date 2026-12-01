@@ -11,3 +11,6 @@ invulnerable: false
 # IDLE duration: when there's no true player in server, fake player will stay for certain minutes
 # 空闲时间： 当服务器内无玩家时，假人会停留的分钟数
 idle_dura_minu: 10
+
+# AstrBot 插件首帧 auth 鉴权默认 Token（与插件面板 ws_token 一致，可被 models.yml 单实例 astrbot_token 覆盖）
+astrbot_token:
