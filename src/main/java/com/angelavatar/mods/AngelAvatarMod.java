@@ -13,8 +13,11 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 
+import com.angelavatar.mods.capability.modules.BuiltinCapabilities;
 import com.angelavatar.mods.config.AvatarConfig;
+import com.angelavatar.mods.entity.AvatarManager;
 import com.angelavatar.mods.entity.FakeAvatarSpawner;
 
 @Mod(AngelAvatarMod.MODID)
@@ -32,8 +35,15 @@ public class AngelAvatarMod {
 
     @SubscribeEvent
     public void onServerStarted(ServerStartedEvent event) {
+        BuiltinCapabilities.registerDefaults();
         AvatarConfig.load(FMLPaths.CONFIGDIR.get());
         FakeAvatarSpawner.spawn(event.getServer(), AvatarConfig.models, AvatarConfig.settings.healthLimit());
-        LOGGER.info("天使化身：已加载 {} 个假人配置。", AvatarConfig.models.size());
+        LOGGER.info("天使化身：已加载 {} 个假人配置，注册 {} 项内置能力。",
+                AvatarConfig.models.size(), com.angelavatar.mods.capability.CapabilityRegistry.global().size());
+    }
+
+    @SubscribeEvent
+    public void onServerStopped(ServerStoppedEvent event) {
+        AvatarManager.clear();
     }
 }

@@ -71,7 +71,8 @@ public final class FakeAvatarSpawner {
 
     private static void place(MinecraftServer server, ServerLevel overworld, Vec3 home,
                               ModelEntry model, GameProfile profile, int healthLimit) {
-        AngelFakePlayer player = new AngelFakePlayer(server, overworld, profile, ClientInformation.createDefault());
+        AngelFakePlayer player = new AngelFakePlayer(server, overworld, profile,
+                ClientInformation.createDefault(), model.playerId());
         player.setHome(home);
 
         server.getPlayerList()
@@ -82,6 +83,7 @@ public final class FakeAvatarSpawner {
         player.setGameMode(GameType.SURVIVAL);
         player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
         player.setHealth(healthLimit);
+        AvatarManager.register(player);
 
         LOGGER.info("已生成假人 {}（player_id={}）于 {}", model.displayName(), model.playerId(), overworld.getRespawnData().pos());
     }

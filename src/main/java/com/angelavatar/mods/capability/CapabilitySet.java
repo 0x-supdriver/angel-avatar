@@ -1,0 +1,201 @@
+package com.angelavatar.mods.capability;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+
+/**
+ * 单个假人实例 1:1 私有持有的能力集。
+ *
+ * <p>初始化时从 {@link CapabilityRegistry} 克隆条目状态与私有 {@link CommandSet}，
+ * 负责实例级的启用/禁用、冷却与状态维护、以及指令路由执行。
+ */
+public final class CapabilitySet {
+
+    private final String ownerPlayerId;
+    private final CapabilityRegistry registry;
+    private final Map<Integer, CapabilityEntry> entries = new LinkedHashMap<>();
+    private final CommandSet commandSet;
+    private final RuntimeContext runtime = new RuntimeContext();
+
+    public CapabilitySet(String ownerPlayerId, CapabilityRegistry registry) {
+        this.ownerPlayerId = ownerPlayerId;
+        this.registry = registry;
+        this.commandSet = registry.createDefaultCommandSet();
+        for (Capability cap : registry.all()) {
+            entries.put(cap.id(), new CapabilityEntry(cap.id(), cap.defaultEnabled()));
+        }
+    }
+
+    public String ownerPlayerId() {
+        return ownerPlayerId;
+    }
+
+    public CapabilityRegistry registry() {
+        return registry;
+    }
+
+    public CommandSet commandSet() {
+        return commandSet;
+    }
+
+    public RuntimeContext runtime() {
+        return runtime;
+    }
+
+    public Optional<CapabilityEntry> entry(int capabilityId) {
+        return Optional.ofNullable(entries.get(capabilityId));
+    }
+
+    public Map<Integer, CapabilityEntry> entries() {
+        return Collections.unmodifiableMap(entries);
+    }
+
+    /** 按动作原语执行能力（使用默认 startTime=0, endTime=0）。 */
+    public CapabilityResult executeByAction(String action, Map<String, Object> rawArgs, AvatarRuntimeContext ctx) {
+        OptionalInt resolved = commandSet.resolve(action);
+        if (resolved.isEmpty()) {
+            return CapabilityResult.rejected("假人 " + ownerPlayerId + " 未注册动作原语: " + action);
+        }
+        return execute(resolved.getAsInt(), rawArgs, ctx, 0L, 0L);
+    }
+
+    /** 按能力 ID 执行能力。 */
+    public CapabilityResult execute(int capabilityId, Map<String, Object> rawArgs,
+                                    AvatarRuntimeContext ctx, long startTime, long endTime) {
+        Capability cap = registry.findById(capabilityId).orElse(null);
+        CapabilityEntry entry = entries.get(capabilityId);
+        if (cap == null || entry == null) {
+            return CapabilityResult.rejected("未找到能力: " + CapabilityId.formatHex(capabilityId));
+        }
+
+        long now = ctx.gameTime();
+        entry.refreshCooldown(now);
+
+        if (!entry.enabled()) {
+            return CapabilityResult.rejected("能力 " + cap.name() + " 已禁用。");
+        }
+        if (entry.state() == CapabilityEntry.State.COOLDOWN) {
+            long remain = Math.max(1L, entry.cooldownUntilTick() - now);
+            return CapabilityResult.rejected("能力 " + cap.name() + " 冷却中，剩余 " + remain + " tick。");
+        }
+
+        Map<String, Object> normalizedArgs;
+        try {
+            normalizedArgs = ParamSchema.validateAndNormalize(cap.paramsSchema(), rawArgs);
+        } catch (IllegalArgumentException e) {
+            return CapabilityResult.rejected("参数校验失败: " + e.getMessage());
+        }
+
+        // 支持通过通用参数 start_time / end_time / timeout_ticks 指定时间窗
+        long resolvedStart = startTime;
+        long resolvedEnd = endTime;
+        if (resolvedStart == 0L && normalizedArgs.get("start_time") instanceof Number n) {
+            resolvedStart = n.longValue();
+        }
+        if (resolvedEnd == 0L) {
+            if (normalizedArgs.get("end_time") instanceof Number n) {
+                resolvedEnd = n.longValue();
+            } else if (normalizedArgs.get("timeout_ticks") instanceof Number n && n.longValue() > 0) {
+                resolvedEnd = now + n.longValue();
+            }
+        }
+
+        Task task = new Task(capabilityId, normalizedArgs, resolvedStart, resolvedEnd);
+        return runtime.submit(cap, task, this, ctx);
+    }
+
+    /** 中止指定动作原语正在运行或排队中的任务。 */
+    public CapabilityResult stopByAction(String action, AvatarRuntimeContext ctx) {
+        OptionalInt resolved = commandSet.resolve(action);
+        if (resolved.isEmpty()) {
+            return CapabilityResult.rejected("假人 " + ownerPlayerId + " 未注册动作原语: " + action);
+        }
+        int id = resolved.getAsInt();
+        int stopped = runtime.stopByCapability(id, this, ctx);
+        if (stopped == 0) {
+            return CapabilityResult.success("能力 " + action + " 当前没有运行或排队中的任务。");
+        }
+        return CapabilityResult.cancelled(null, "已中止能力 " + action + " 的 " + stopped + " 个任务。");
+    }
+
+    /** 启用或禁用单项能力；禁用时自动中止其进行中的任务。 */
+    public CapabilityResult setEnabledByAction(String action, boolean enabled, AvatarRuntimeContext ctx) {
+        OptionalInt resolved = commandSet.resolve(action);
+        if (resolved.isEmpty()) {
+            return CapabilityResult.rejected("假人 " + ownerPlayerId + " 未注册动作原语: " + action);
+        }
+        int id = resolved.getAsInt();
+        CapabilityEntry entry = entries.get(id);
+        if (entry == null) {
+            return CapabilityResult.rejected("未找到能力条目: " + action);
+        }
+        if (!enabled) {
+            runtime.stopByCapability(id, this, ctx);
+        }
+        entry.setEnabled(enabled);
+        return CapabilityResult.success("已" + (enabled ? "启用" : "禁用") + "假人 " + ownerPlayerId + " 的能力 " + action + "。");
+    }
+
+    /** 按高 4 位子模块码段批量启用/禁用能力。 */
+    public int setModuleEnabled(int moduleId, boolean enabled, AvatarRuntimeContext ctx) {
+        int count = 0;
+        for (CapabilityEntry entry : entries.values()) {
+            if (CapabilityId.moduleId(entry.capabilityId()) == moduleId) {
+                if (!enabled) {
+                    runtime.stopByCapability(entry.capabilityId(), this, ctx);
+                }
+                entry.setEnabled(enabled);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** 查询单项能力状态。 */
+    public CapabilityResult statusByAction(String action, long currentTick) {
+        OptionalInt resolved = commandSet.resolve(action);
+        if (resolved.isEmpty()) {
+            return CapabilityResult.rejected("假人 " + ownerPlayerId + " 未注册动作原语: " + action);
+        }
+        int id = resolved.getAsInt();
+        Capability cap = registry.findById(id).orElse(null);
+        CapabilityEntry entry = entries.get(id);
+        if (cap == null || entry == null) {
+            return CapabilityResult.rejected("未找到能力条目: " + action);
+        }
+        Map<String, Object> snap = entry.toSnapshot(currentTick);
+        snap.put("action", cap.name());
+        snap.put("channel", cap.channel().name());
+        String summary = String.format("%s [%s] enabled=%s state=%s",
+                cap.name(), CapabilityId.formatHex(id), entry.enabled(), entry.state());
+        return CapabilityResult.success(summary, snap);
+    }
+
+    /** 获取整个能力集的状态快照（供调试或后续上报）。 */
+    public Map<String, Object> statusSnapshot(long currentTick) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("player_id", ownerPlayerId);
+        snapshot.put("running_tasks", runtime.currentTasks().size());
+        snapshot.put("queued_tasks", runtime.taskQueue().size());
+        Map<String, Object> caps = new LinkedHashMap<>();
+        for (Capability cap : registry.all()) {
+            CapabilityEntry entry = entries.get(cap.id());
+            if (entry != null) {
+                caps.put(cap.name(), entry.toSnapshot(currentTick));
+            }
+        }
+        snapshot.put("capabilities", caps);
+        return snapshot;
+    }
+
+    /** 在假人主线程 tick 中调用，推进任务并刷新冷却。 */
+    public void tick(long gameTime, AvatarRuntimeContext ctx) {
+        for (CapabilityEntry entry : entries.values()) {
+            entry.refreshCooldown(gameTime);
+        }
+        runtime.tick(gameTime, this, ctx);
+    }
+}

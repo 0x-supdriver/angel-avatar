@@ -1,0 +1,379 @@
+package com.angelavatar.mods;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import com.angelavatar.mods.capability.AvatarRuntimeContext;
+import com.angelavatar.mods.capability.Capability;
+import com.angelavatar.mods.capability.CapabilityChannel;
+import com.angelavatar.mods.capability.CapabilityEntry;
+import com.angelavatar.mods.capability.CapabilityHandler;
+import com.angelavatar.mods.capability.CapabilityId;
+import com.angelavatar.mods.capability.CapabilityRegistry;
+import com.angelavatar.mods.capability.CapabilityResult;
+import com.angelavatar.mods.capability.CapabilitySet;
+import com.angelavatar.mods.capability.ParamSchema;
+import com.angelavatar.mods.capability.Task;
+import com.angelavatar.mods.capability.modules.BuiltinCapabilities;
+import com.angelavatar.mods.capability.modules.GameInteractionHelper;
+import com.angelavatar.mods.capability.modules.LocomotionCapabilities;
+import com.angelavatar.mods.command.AngelAvatarCommands;
+import com.angelavatar.mods.command.AvatarCommand;
+import com.angelavatar.mods.command.CommandArgsParser;
+import com.angelavatar.mods.entity.AngelFakePlayer;
+
+/**
+ * v0.2 能力框架、指令解析、任务调度与内置子模块的无 GUI 单元测试套件。
+ */
+public final class CapabilityFrameworkTest {
+
+    private static final class FakeContext implements AvatarRuntimeContext {
+        private final String playerId;
+        private final CapabilitySet set;
+        private long gameTime;
+
+        FakeContext(String playerId, CapabilitySet set, long initialTick) {
+            this.playerId = playerId;
+            this.set = set;
+            this.gameTime = initialTick;
+        }
+
+        void setGameTime(long tick) {
+            this.gameTime = tick;
+        }
+
+        @Override
+        public String playerId() {
+            return playerId;
+        }
+
+        @Override
+        public long gameTime() {
+            return gameTime;
+        }
+
+        @Override
+        public AngelFakePlayer fakePlayer() {
+            return null;
+        }
+
+        @Override
+        public CapabilitySet capabilitySet() {
+            return set;
+        }
+    }
+
+    public static void main(String[] args) {
+        testCapabilityIdCodeSegments();
+        testCommandArgsParser();
+        testBuiltinCapabilitiesRegistration();
+        testInstanceIsolationAndModuleToggle();
+        testCommandDispatchLifecycle();
+        testParallelChannelsAndPreemption();
+        testNonInterruptibleQueueAndNextTaskLinks();
+        testStartTimeSkipAndEndTimeForceStop();
+        testCooldownAndExceptionIsolation();
+        testGameInteractionMathHelpers();
+        System.out.println("ALL 10 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+    }
+
+    private static void testCapabilityIdCodeSegments() {
+        int id = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x03);
+        assertEq(0x13, id, "encode(0x1, 0x3) 应为 0x13");
+        assertEq(0x1, CapabilityId.moduleId(id), "高 4 位子模块号应为 0x1");
+        assertEq(0x3, CapabilityId.localSeq(id), "低 4 位序号应为 0x3");
+        assertEq("0x13", CapabilityId.formatHex(id), "formatHex 应为 0x13");
+        assertThrows(() -> CapabilityId.encode(0x10, 0), IllegalArgumentException.class, "moduleId 越界应抛异常");
+        assertThrows(() -> CapabilityId.encode(0x1, 0x10), IllegalArgumentException.class, "localSeq 越界应抛异常");
+    }
+
+    private static void testCommandArgsParser() {
+        Map<String, Object> parsed = CommandArgsParser.parse("x=10 y=64 z=-5 mode=sprint text=\"你好 世界\"");
+        assertEq("10", parsed.get("x"), "x 解析");
+        assertEq("64", parsed.get("y"), "y 解析");
+        assertEq("-5", parsed.get("z"), "z 解析");
+        assertEq("sprint", parsed.get("mode"), "mode 解析");
+        assertEq("你好 世界", parsed.get("text"), "带空格双引号字符串解析");
+
+        Map<String, Object> escaped = CommandArgsParser.parse("text=\"a \\\"b\\\" c\"");
+        assertEq("a \"b\" c", escaped.get("text"), "转义双引号解析");
+
+        assertThrows(() -> CommandArgsParser.parse("badtoken"), IllegalArgumentException.class, "缺少 = 应报错");
+        assertThrows(() -> CommandArgsParser.parse("text=\"unclosed"), IllegalArgumentException.class, "未闭合引号应报错");
+    }
+
+    private static void testBuiltinCapabilitiesRegistration() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        BuiltinCapabilities.registerAll(registry);
+        assertEq(9, registry.size(), "v0.2 首批应注册 9 项内置能力");
+        assertTrue(registry.findByName("wait").isPresent(), "应包含 wait");
+        assertTrue(registry.findByName("stop_all").isPresent(), "应包含 stop_all");
+        assertTrue(registry.findByName("move").isPresent(), "应包含 move");
+        assertTrue(registry.findByName("follow").isPresent(), "应包含 follow");
+        assertTrue(registry.findByName("posture").isPresent(), "应包含 posture");
+        assertTrue(registry.findByName("look_at").isPresent(), "应包含 look_at");
+        assertTrue(registry.findByName("look_dir").isPresent(), "应包含 look_dir");
+        assertTrue(registry.findByName("say").isPresent(), "应包含 say");
+        assertTrue(registry.findByName("emote").isPresent(), "应包含 emote");
+    }
+
+    private static void testInstanceIsolationAndModuleToggle() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        BuiltinCapabilities.registerAll(registry);
+
+        CapabilitySet setA = new CapabilitySet("avatar_a", registry);
+        CapabilitySet setB = new CapabilitySet("avatar_b", registry);
+        FakeContext ctxA = new FakeContext("avatar_a", setA, 100L);
+        FakeContext ctxB = new FakeContext("avatar_b", setB, 100L);
+
+        // 禁用 A 的 move，不影响 B
+        CapabilityResult disRes = setA.setEnabledByAction("move", false, ctxA);
+        assertTrue(disRes.isOk(), "禁用应成功");
+        assertTrue(!setA.entry(LocomotionCapabilities.MOVE).orElseThrow().enabled(), "A.move 应禁用");
+        assertTrue(setB.entry(LocomotionCapabilities.MOVE).orElseThrow().enabled(), "B.move 应仍启用");
+
+        // 修改 A 的私有指令集，不影响 B
+        setA.commandSet().unbind("say");
+        assertTrue(!setA.commandSet().contains("say"), "A 已解绑 say");
+        assertTrue(setB.commandSet().contains("say"), "B 仍保有 say");
+
+        // 按子模块码段批量禁用 Locomotion (0x1)
+        int toggled = setB.setModuleEnabled(CapabilityId.MODULE_LOCOMOTION, false, ctxB);
+        assertEq(3, toggled, "0x1 子模块应批量禁用 3 项能力");
+        CapabilityResult rejected = setB.executeByAction("move", Map.of("x", 1, "y", 64, "z", 1), ctxB);
+        assertEq(CapabilityResult.Status.REJECTED, rejected.status(), "已禁用的能力应被拒绝");
+    }
+
+    private static void testCommandDispatchLifecycle() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        BuiltinCapabilities.registerAll(registry);
+
+        CapabilitySet set = new CapabilitySet("angel_01", registry);
+        FakeContext ctx = new FakeContext("angel_01", set, 10L);
+
+        // 非法参数应拒绝
+        CapabilityResult badArg = AngelAvatarCommands.dispatchTo(
+                new AvatarCommand("angel_01", "move", AvatarCommand.Act.ACT,
+                        Map.of("x", 10, "y", 64, "z", 0, "mode", "fly"),
+                        AvatarCommand.Source.MINECRAFT_COMMAND, 2),
+                set, ctx);
+        assertEq(CapabilityResult.Status.REJECTED, badArg.status(), "非法枚举 mode=fly 应拒绝");
+
+        // 启动持续任务 wait
+        CapabilityResult started = AngelAvatarCommands.dispatchTo(
+                new AvatarCommand("angel_01", "wait", AvatarCommand.Act.ACT,
+                        Map.of("duration_ticks", 50),
+                        AvatarCommand.Source.MINECRAFT_COMMAND, 2),
+                set, ctx);
+        assertEq(CapabilityResult.Status.ACCEPTED, started.status(), "wait 应返回 ACCEPTED");
+        assertEq(1, set.runtime().currentTasks().size(), "cur_task_q 应有 1 个运行中任务");
+
+        // 查询 status
+        CapabilityResult status = AngelAvatarCommands.dispatchTo(
+                new AvatarCommand("angel_01", "wait", AvatarCommand.Act.STATUS,
+                        Map.of(), AvatarCommand.Source.MINECRAFT_COMMAND, 2),
+                set, ctx);
+        assertEq(CapabilityResult.Status.SUCCESS, status.status(), "status 查询应成功");
+        assertEq("RUNNING", status.data().get("state"), "wait 状态应为 RUNNING");
+
+        // stop 中止任务
+        CapabilityResult stopped = AngelAvatarCommands.dispatchTo(
+                new AvatarCommand("angel_01", "wait", AvatarCommand.Act.STOP,
+                        Map.of(), AvatarCommand.Source.MINECRAFT_COMMAND, 2),
+                set, ctx);
+        assertEq(CapabilityResult.Status.CANCELLED, stopped.status(), "stop 应返回 CANCELLED");
+        assertEq(0, set.runtime().currentTasks().size(), "中止后 cur_task_q 应为空");
+        assertEq(CapabilityEntry.State.IDLE, set.entry(registry.findByName("wait").orElseThrow().id()).orElseThrow().state(),
+                "中止后状态应恢复 IDLE");
+    }
+
+    private static void testParallelChannelsAndPreemption() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        AtomicInteger cancelCount = new AtomicInteger(0);
+
+        int loco1 = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x0);
+        int loco2 = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x1);
+        int head1 = CapabilityId.encode(CapabilityId.MODULE_HEAD, 0x0);
+
+        CapabilityHandler endlessHandler = new CapabilityHandler() {
+            @Override
+            public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                return CapabilityResult.accepted(task.uuid(), "started");
+            }
+
+            @Override
+            public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                return false;
+            }
+
+            @Override
+            public void onCancel(AvatarRuntimeContext ctx, Task task) {
+                cancelCount.incrementAndGet();
+            }
+        };
+
+        registry.register(new Capability(loco1, "move_a", "", CapabilityChannel.LOCOMOTION, true, true, 0, List.of(), endlessHandler));
+        registry.register(new Capability(loco2, "move_b", "", CapabilityChannel.LOCOMOTION, true, true, 0, List.of(), endlessHandler));
+        registry.register(new Capability(head1, "look_a", "", CapabilityChannel.HEAD, true, true, 0, List.of(), endlessHandler));
+
+        CapabilitySet set = new CapabilitySet("p1", registry);
+        FakeContext ctx = new FakeContext("p1", set, 0L);
+
+        // LOCOMOTION + HEAD 并行
+        assertEq(CapabilityResult.Status.ACCEPTED, set.executeByAction("move_a", Map.of(), ctx).status(), "move_a 启动");
+        assertEq(CapabilityResult.Status.ACCEPTED, set.executeByAction("look_a", Map.of(), ctx).status(), "look_a 并行启动");
+        assertEq(2, set.runtime().currentTasks().size(), "不同通道任务应并行进入 cur_task_q");
+
+        // 同通道可打断任务抢占 move_a，但不影响 look_a
+        assertEq(CapabilityResult.Status.ACCEPTED, set.executeByAction("move_b", Map.of(), ctx).status(), "move_b 抢占 move_a");
+        assertEq(1, cancelCount.get(), "move_a 应触发 onCancel");
+        assertEq(2, set.runtime().currentTasks().size(), "cur_task_q 仍应为 move_b + look_a 共 2 个任务");
+    }
+
+    private static void testNonInterruptibleQueueAndNextTaskLinks() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        int capId = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x0);
+
+        registry.register(new Capability(capId, "hand_job", "", CapabilityChannel.HAND, false, true, 0,
+                List.of(ParamSchema.optional("ticks", ParamSchema.ParamType.INT, 2)),
+                new CapabilityHandler() {
+                    @Override
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        int ticks = ((Number) args.get("ticks")).intValue();
+                        task.putState("end", ctx.gameTime() + ticks);
+                        return CapabilityResult.accepted(task.uuid(), "running");
+                    }
+
+                    @Override
+                    public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                        return ctx.gameTime() >= task.getState("end", Long.class);
+                    }
+                }));
+
+        CapabilitySet set = new CapabilitySet("p1", registry);
+        FakeContext ctx = new FakeContext("p1", set, 0L);
+
+        // 第 1 个立即运行，第 2、3 个不可打断进入 task_q
+        CapabilityResult r1 = set.executeByAction("hand_job", Map.of("ticks", 2), ctx);
+        CapabilityResult r2 = set.executeByAction("hand_job", Map.of("ticks", 2), ctx);
+        CapabilityResult r3 = set.executeByAction("hand_job", Map.of("ticks", 2), ctx);
+
+        assertEq(1, set.runtime().currentTasks().size(), "运行中应为 1 个");
+        assertEq(2, set.runtime().taskQueue().size(), "排队中应为 2 个");
+        assertEq(r3.taskUuid(), set.runtime().taskQueue().get(0).nextTaskUuid(), "队首 next_task_uuid 应指向下一个任务");
+        assertTrue(set.runtime().taskQueue().get(1).nextTaskUuid() == null, "队尾 next_task_uuid 应为 null");
+
+        // 推进到 tick=2：r1 完成，r2 自动出队启动
+        ctx.setGameTime(2L);
+        set.tick(2L, ctx);
+        assertEq(1, set.runtime().currentTasks().size(), "r2 应已开始运行");
+        assertEq(r2.taskUuid(), set.runtime().currentTasks().get(0).uuid(), "当前运行应为 r2");
+        assertEq(1, set.runtime().taskQueue().size(), "剩余排队应为 1 个 (r3)");
+        assertTrue(r1.taskUuid() != null, "r1 uuid 非空");
+    }
+
+    private static void testStartTimeSkipAndEndTimeForceStop() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        AtomicInteger cancelCount = new AtomicInteger(0);
+        int capId = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x0);
+
+        registry.register(new Capability(capId, "hold", "", CapabilityChannel.LOCOMOTION, false, true, 0, List.of(),
+                new CapabilityHandler() {
+                    @Override
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        return CapabilityResult.accepted(task.uuid(), "holding");
+                    }
+
+                    @Override
+                    public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                        return false;
+                    }
+
+                    @Override
+                    public void onCancel(AvatarRuntimeContext ctx, Task task) {
+                        cancelCount.incrementAndGet();
+                    }
+                }));
+
+        CapabilitySet set = new CapabilitySet("p1", registry);
+        FakeContext ctx = new FakeContext("p1", set, 10L);
+
+        // 任务 1：end_time = 15
+        set.execute(capId, Map.of(), ctx, 0L, 15L);
+        // 任务 2：入队等待，但 start_time = 12（将在 tick=15 时过期被跳过）
+        set.execute(capId, Map.of(), ctx, 12L, 0L);
+        assertEq(1, set.runtime().currentTasks().size(), "任务 1 运行中");
+        assertEq(1, set.runtime().taskQueue().size(), "任务 2 排队中");
+
+        // tick=15：任务 1 到达 end_time 被强制终止；任务 2 因 15 > start_time(12) 被跳过
+        ctx.setGameTime(15L);
+        set.tick(15L, ctx);
+        assertEq(1, cancelCount.get(), "任务 1 应被超时强制终止");
+        assertEq(0, set.runtime().currentTasks().size(), "过期任务 2 应被跳过，不启动");
+        assertEq(0, set.runtime().taskQueue().size(), "队列应为空");
+    }
+
+    private static void testCooldownAndExceptionIsolation() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        int cdCap = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x0);
+        int errCap = CapabilityId.encode(CapabilityId.MODULE_DEBUG, 0x1);
+
+        registry.register(new Capability(cdCap, "ping", "", CapabilityChannel.NONE, true, true, 10, List.of(),
+                (ctx, task, args) -> CapabilityResult.success("pong")));
+        registry.register(new Capability(errCap, "boom", "", CapabilityChannel.NONE, true, true, 0, List.of(),
+                (ctx, task, args) -> {
+                    throw new IllegalStateException("模拟故障");
+                }));
+
+        CapabilitySet set = new CapabilitySet("p1", registry);
+        FakeContext ctx = new FakeContext("p1", set, 100L);
+
+        assertEq(CapabilityResult.Status.SUCCESS, set.executeByAction("ping", Map.of(), ctx).status(), "首次执行成功");
+        assertEq(CapabilityResult.Status.REJECTED, set.executeByAction("ping", Map.of(), ctx).status(), "冷却期内应拒绝");
+
+        ctx.setGameTime(110L);
+        set.tick(110L, ctx);
+        assertEq(CapabilityResult.Status.SUCCESS, set.executeByAction("ping", Map.of(), ctx).status(), "冷却到期后应可再次执行");
+
+        // 异常不崩服并记录 ERROR 状态
+        CapabilityResult errRes = set.executeByAction("boom", Map.of(), ctx);
+        assertEq(CapabilityResult.Status.FAILED, errRes.status(), "异常应转为 FAILED");
+        CapabilityEntry errEntry = set.entry(errCap).orElseThrow();
+        assertEq(CapabilityEntry.State.ERROR, errEntry.state(), "异常后条目应为 ERROR");
+        assertTrue(errEntry.lastError().contains("模拟故障"), "应记录 lastError");
+    }
+
+    private static void testGameInteractionMathHelpers() {
+        assertEq(3, GameInteractionHelper.safeFallHeightForLevel(0), "无摔落保护安全高度 3 格");
+        assertEq(7, GameInteractionHelper.safeFallHeightForLevel(4), "摔落保护 IV 安全高度 7 格");
+        assertEq(7, GameInteractionHelper.safeFallHeightForLevel(99), "超限等级应封顶 7 格");
+
+        float[] lookSouth = GameInteractionHelper.computeLookAngles(0, 64, 0, 0, 64, 10);
+        assertTrue(Math.abs(lookSouth[0]) < 0.01f && Math.abs(lookSouth[1]) < 0.01f, "朝正南 (+Z) 应为 yaw=0, pitch=0");
+    }
+
+    private static void assertEq(Object expected, Object actual, String msg) {
+        if (expected == null ? actual != null : !expected.equals(actual)) {
+            throw new AssertionError(msg + " | expected=" + expected + ", actual=" + actual);
+        }
+    }
+
+    private static void assertTrue(boolean cond, String msg) {
+        if (!cond) {
+            throw new AssertionError(msg);
+        }
+    }
+
+    private static void assertThrows(Runnable runnable, Class<? extends Throwable> expected, String msg) {
+        try {
+            runnable.run();
+        } catch (Throwable t) {
+            if (expected.isInstance(t)) {
+                return;
+            }
+            throw new AssertionError(msg + " | 抛出异常类型不符: " + t.getClass().getName(), t);
+        }
+        throw new AssertionError(msg + " | 未抛出预期异常 " + expected.getSimpleName());
+    }
+}

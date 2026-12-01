@@ -12,6 +12,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.phys.Vec3;
 
+import com.angelavatar.mods.capability.AvatarRuntimeContext;
+import com.angelavatar.mods.capability.CapabilityRegistry;
+import com.angelavatar.mods.capability.CapabilitySet;
+
 /**
  * 天使化身假玩家。类名包含 {@code fakeplayer}，供 Fox Model Loader 自动识别渲染。
  */
@@ -19,10 +23,47 @@ public class AngelFakePlayer extends ServerPlayer {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    private final String playerId;
+    private final CapabilitySet capabilitySet;
     private Vec3 home = Vec3.ZERO;
 
-    public AngelFakePlayer(MinecraftServer server, ServerLevel level, GameProfile profile, ClientInformation clientInformation) {
+    public AngelFakePlayer(MinecraftServer server, ServerLevel level, GameProfile profile,
+                           ClientInformation clientInformation, String playerId) {
         super(server, level, profile, clientInformation);
+        this.playerId = playerId;
+        this.capabilitySet = new CapabilitySet(playerId, CapabilityRegistry.global());
+    }
+
+    public String getPlayerId() {
+        return this.playerId;
+    }
+
+    public CapabilitySet getCapabilitySet() {
+        return this.capabilitySet;
+    }
+
+    public AvatarRuntimeContext createRuntimeContext() {
+        return new AvatarRuntimeContext() {
+            @Override
+            public String playerId() {
+                return AngelFakePlayer.this.playerId;
+            }
+
+            @Override
+            public long gameTime() {
+                return AngelFakePlayer.this.level().getGameTime();
+            }
+
+            @Override
+            public AngelFakePlayer fakePlayer() {
+                return AngelFakePlayer.this;
+            }
+
+            @Override
+            public CapabilitySet capabilitySet() {
+                return AngelFakePlayer.this.capabilitySet;
+            }
+        };
     }
 
     public void setHome(Vec3 home) {
@@ -40,6 +81,11 @@ public class AngelFakePlayer extends ServerPlayer {
             this.level().getChunkSource().move(this);
         }
         try {
+            this.capabilitySet.tick(this.level().getGameTime(), createRuntimeContext());
+        } catch (RuntimeException e) {
+            LOGGER.warn("假人 {} 能力调度 tick 异常：{}", this.playerId, e.toString());
+        }
+        try {
             super.tick();
         } catch (RuntimeException e) {
             // 假人没有真实客户端，容忍单人逻辑中的空指针。
@@ -49,6 +95,7 @@ public class AngelFakePlayer extends ServerPlayer {
 
     @Override
     public void die(DamageSource source) {
+        this.capabilitySet.runtime().stopAll(this.capabilitySet, createRuntimeContext());
         super.die(source);
         // 自动复活：回满生命并回到生成位置。
         this.setHealth(this.getMaxHealth());

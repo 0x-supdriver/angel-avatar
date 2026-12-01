@@ -1,0 +1,250 @@
+package com.angelavatar.mods.capability.modules;
+
+import java.util.Optional;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+
+import com.micaftic.morpher.capability.ModelInfoCapability;
+import com.micaftic.morpher.neoforge.NeoForgeCapabilityTypes;
+import com.mojang.logging.LogUtils;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.fml.ModList;
+
+import com.angelavatar.mods.entity.AngelFakePlayer;
+
+/**
+ * 公共底层 MC / Fox 交互适配工具类。
+ *
+ * <p>各能力子模块共享使用，避免重复实现实体查找、朝向计算、安全跌落判断与 Fox 动画调用。
+ */
+public final class GameInteractionHelper {
+
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final String FOX_MOD_ID = "foxmodelloader";
+
+    /** 无摔落保护时原版不会摔伤的安全跌落高度（格）。 */
+    public static final int BASE_SAFE_FALL_BLOCKS = 3;
+
+    private GameInteractionHelper() {
+    }
+
+    /**
+     * 计算当前假人允许的安全跌落格数（考虑摔落保护附魔等级）。
+     *
+     * <p>原版无附魔 3 格不掉血；摔落保护每级减伤 12%，每级适当放宽 1 格安全跌落高度（最高 7 格）。
+     */
+    public static int safeFallHeight(AngelFakePlayer player) {
+        if (player == null) {
+            return BASE_SAFE_FALL_BLOCKS;
+        }
+        int featherLevel = getFeatherFallingLevel(player);
+        return safeFallHeightForLevel(featherLevel);
+    }
+
+    /** 纯数值计算函数，便于单元测试直接校验摔落保护放宽规则。 */
+    public static int safeFallHeightForLevel(int featherFallingLevel) {
+        int clamped = Math.max(0, Math.min(4, featherFallingLevel));
+        return BASE_SAFE_FALL_BLOCKS + clamped;
+    }
+
+    public static int getFeatherFallingLevel(AngelFakePlayer player) {
+        try {
+            var registryOpt = player.level().registryAccess().lookup(Registries.ENCHANTMENT);
+            if (registryOpt.isEmpty()) {
+                return 0;
+            }
+            var holderOpt = registryOpt.get().get(Enchantments.FEATHER_FALLING);
+            return holderOpt.map(holder -> EnchantmentHelper.getEnchantmentLevel(holder, player)).orElse(0);
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * 检查目标水平步进位置下方是否安全（无超额跌落且非熔岩）。
+     */
+    public static boolean isSafeStep(ServerLevel level, double nextX, double currentY, double nextZ, int maxSafeFall) {
+        BlockPos base = BlockPos.containing(nextX, Math.floor(currentY), nextZ);
+        for (int drop = 0; drop <= maxSafeFall; drop++) {
+            BlockPos foot = base.below(drop);
+            BlockPos ground = foot.below();
+            BlockState groundState = level.getBlockState(ground);
+            if (!groundState.getFluidState().isEmpty()) {
+                // 避开熔岩；水视为可缓冲着陆
+                if (groundState.getFluidState().is(net.minecraft.tags.FluidTags.LAVA)) {
+                    return false;
+                }
+                return true;
+            }
+            if (!groundState.getCollisionShape(level, ground).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 朝目标点执行单 tick 水平步进，含自动 1 格跳跃越障与摔落伤害规避。
+     *
+     * @return {@code true} 表示本次推进成功移动；{@code false} 表示前方危险或被完全阻挡
+     */
+    public static boolean stepTowards(AngelFakePlayer player, Vec3 target, boolean sprint) {
+        ServerLevel level = player.level();
+        Vec3 pos = player.position();
+        double dx = target.x - pos.x;
+        double dz = target.z - pos.z;
+        double horizDist = Math.hypot(dx, dz);
+        if (horizDist < 1.0e-4) {
+            return true;
+        }
+
+        double speed = sprint ? 0.28D : 0.215D;
+        double step = Math.min(speed, horizDist);
+        double vx = (dx / horizDist) * step;
+        double vz = (dz / horizDist) * step;
+
+        int maxSafeFall = safeFallHeight(player);
+        double nextX = pos.x + vx;
+        double nextZ = pos.z + vz;
+
+        // 摔落规避检查
+        if (!isSafeStep(level, nextX, pos.y, nextZ, maxSafeFall)) {
+            player.setSprinting(false);
+            return false;
+        }
+
+        // 前方 1 格障碍自动跳跃检测
+        BlockPos frontFoot = BlockPos.containing(nextX, Math.floor(pos.y), nextZ);
+        BlockPos frontHead = frontFoot.above();
+        BlockPos frontAboveHead = frontHead.above();
+        boolean footBlocked = !level.getBlockState(frontFoot).getCollisionShape(level, frontFoot).isEmpty();
+        boolean headClear = level.getBlockState(frontHead).getCollisionShape(level, frontHead).isEmpty()
+                && level.getBlockState(frontAboveHead).getCollisionShape(level, frontAboveHead).isEmpty();
+
+        double vy = player.getDeltaMovement().y;
+        if (footBlocked && headClear && player.onGround()) {
+            vy = 0.42D; // 原版跳跃初速度
+        } else if (!player.onGround()) {
+            vy = Math.max(-0.8D, vy - 0.08D); // 重力模拟
+        } else {
+            vy = 0.0D;
+        }
+
+        player.setSprinting(sprint);
+        player.setShiftKeyDown(false);
+        player.setDeltaMovement(vx, vy, vz);
+        player.move(MoverType.SELF, new Vec3(vx, vy, vz));
+        // 若移动中未指定独立 look 任务，默认顺向调整身体 yaw
+        float moveYaw = (float) (Math.toDegrees(Math.atan2(-vx, vz)));
+        player.setYBodyRot(moveYaw);
+        return true;
+    }
+
+    /** 计算从 {@code eyePos} 看向 {@code target} 所需的 {@code [yaw, pitch]}。 */
+    public static float[] computeLookAngles(Vec3 eyePos, Vec3 target) {
+        return computeLookAngles(eyePos.x, eyePos.y, eyePos.z, target.x, target.y, target.z);
+    }
+
+    /** 纯坐标计算朝向角 {@code [yaw, pitch]}，便于脱离 MC 实体直接测试。 */
+    public static float[] computeLookAngles(double eyeX, double eyeY, double eyeZ,
+                                            double targetX, double targetY, double targetZ) {
+        double dx = targetX - eyeX;
+        double dy = targetY - eyeY;
+        double dz = targetZ - eyeZ;
+        double horiz = Math.hypot(dx, dz);
+        float yaw = (float) (Mth.atan2(dz, dx) * (180.0D / Math.PI)) - 90.0F;
+        float pitch = (float) (-(Mth.atan2(dy, horiz) * (180.0D / Math.PI)));
+        return new float[]{Mth.wrapDegrees(yaw), Mth.clamp(pitch, -90.0F, 90.0F)};
+    }
+
+    /** 应用假人朝向（同时同步头部 yaw）。 */
+    public static void applyLook(AngelFakePlayer player, float yaw, float pitch) {
+        float wrappedYaw = Mth.wrapDegrees(yaw);
+        float clampedPitch = Mth.clamp(pitch, -90.0F, 90.0F);
+        player.setYRot(wrappedYaw);
+        player.setXRot(clampedPitch);
+        player.setYHeadRot(wrappedYaw);
+        player.setYBodyRot(wrappedYaw);
+    }
+
+    /**
+     * 按玩家名或实体 UUID 在服务端查找目标实体（优先匹配在线玩家，再查当前维度实体）。
+     */
+    public static Optional<Entity> findEntity(AngelFakePlayer self, String identifier) {
+        if (self == null || identifier == null || identifier.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmed = identifier.trim();
+        var server = self.level().getServer();
+        if (server != null) {
+            ServerPlayer byName = server.getPlayerList().getPlayerByName(trimmed);
+            if (byName != null && byName != self) {
+                return Optional.of(byName);
+            }
+        }
+        try {
+            UUID uuid = UUID.fromString(trimmed);
+            Entity entity = self.level().getEntity(uuid);
+            if (entity != null && entity != self) {
+                return Optional.of(entity);
+            }
+        } catch (IllegalArgumentException ignored) {
+            // 非 UUID 字符串，忽略
+        }
+        // 在当前维度按显示名兜底查找附近实体
+        for (Entity entity : self.level().getAllEntities()) {
+            if (entity != self && trimmed.equalsIgnoreCase(entity.getName().getString())) {
+                return Optional.of(entity);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * 通过 Fox {@code MODEL_INFO} attachment 触发假人表情/动画（隔离 Fox 依赖）。
+     */
+    public static boolean playFoxEmote(AngelFakePlayer player, String animName) {
+        if (player == null || animName == null || animName.isBlank()) {
+            return false;
+        }
+        if (!ModList.get().isLoaded(FOX_MOD_ID)) {
+            LOGGER.warn("未加载 Fox Model Loader，无法播放表情动画: {}", animName);
+            return false;
+        }
+        try {
+            ModelInfoCapability cap = player.getData(NeoForgeCapabilityTypes.MODEL_INFO);
+            cap.playAnimation(player, animName);
+            cap.markDirty();
+            return true;
+        } catch (RuntimeException | LinkageError e) {
+            LOGGER.warn("调用 Fox 播放动画 {} 失败：{}", animName, e.toString());
+            return false;
+        }
+    }
+
+    /** 停止 Fox 当前播放的表情/动画。 */
+    public static void stopFoxEmote(AngelFakePlayer player) {
+        if (player == null || !ModList.get().isLoaded(FOX_MOD_ID)) {
+            return;
+        }
+        try {
+            ModelInfoCapability cap = player.getData(NeoForgeCapabilityTypes.MODEL_INFO);
+            cap.stopAnimation(player);
+            cap.markDirty();
+        } catch (RuntimeException | LinkageError e) {
+            LOGGER.warn("调用 Fox 停止动画失败：{}", e.toString());
+        }
+    }
+}
