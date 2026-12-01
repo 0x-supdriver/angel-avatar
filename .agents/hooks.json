@@ -1,0 +1,12 @@
+{
+  "auto-git-maintain": {
+    "enabled": true,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/auto-git-guard.py",
+        "timeout": 10
+      }
+    ]
+  }
+}

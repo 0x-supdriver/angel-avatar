@@ -53,5 +53,6 @@ tmp/
 *.class
 *.hprof
 *.log
+logs/
 hs_err_pid*
 replay_pid*
