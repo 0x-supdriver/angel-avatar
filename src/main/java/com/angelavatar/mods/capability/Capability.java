@@ -1,6 +1,9 @@
 package com.angelavatar.mods.capability;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -38,5 +41,37 @@ public record Capability(
 
     public int localSeq() {
         return CapabilityId.localSeq(id);
+    }
+
+    /**
+     * 导出为面向 LLM 的紧凑 JSON Schema 描述（不含 {@code handler} 及内部调度细节，不含示例）。
+     */
+    public Map<String, Object> toJsonSchema() {
+        Map<String, Object> schema = new LinkedHashMap<>();
+        schema.put("name", name);
+        if (!description.isEmpty()) {
+            schema.put("description", description);
+        }
+        if (channel != CapabilityChannel.NONE) {
+            schema.put("channel", channel.name());
+        }
+
+        Map<String, Object> properties = new LinkedHashMap<>();
+        List<String> requiredFields = new ArrayList<>();
+        for (ParamSchema param : paramsSchema) {
+            properties.put(param.name(), param.toJsonSchema());
+            if (param.required()) {
+                requiredFields.add(param.name());
+            }
+        }
+
+        Map<String, Object> parameters = new LinkedHashMap<>();
+        parameters.put("type", "object");
+        parameters.put("properties", properties);
+        if (!requiredFields.isEmpty()) {
+            parameters.put("required", requiredFields);
+        }
+        schema.put("parameters", parameters);
+        return schema;
     }
 }

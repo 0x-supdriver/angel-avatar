@@ -75,7 +75,9 @@ public final class CapabilityFrameworkTest {
         testStartTimeSkipAndEndTimeForceStop();
         testCooldownAndExceptionIsolation();
         testGameInteractionMathHelpers();
-        System.out.println("ALL 10 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testJsonSchemaExportForLlm();
+        testRuntimeStateCompactJsonExport();
+        System.out.println("ALL 12 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testCapabilityIdCodeSegments() {
@@ -351,6 +353,75 @@ public final class CapabilityFrameworkTest {
 
         float[] lookSouth = GameInteractionHelper.computeLookAngles(0, 64, 0, 0, 64, 10);
         assertTrue(Math.abs(lookSouth[0]) < 0.01f && Math.abs(lookSouth[1]) < 0.01f, "朝正南 (+Z) 应为 yaw=0, pitch=0");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void testJsonSchemaExportForLlm() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        BuiltinCapabilities.registerAll(registry);
+        CapabilitySet set = new CapabilitySet("angel_llm", registry);
+        FakeContext ctx = new FakeContext("angel_llm", set, 0L);
+
+        // 禁用 move、解绑 emote，均不应出现在导出结果中
+        set.setEnabledByAction("move", false, ctx);
+        set.commandSet().unbind("emote");
+
+        Map<String, Object> manifest = set.exportEnabledJsonSchema();
+        assertEq("angel_llm", manifest.get("player_id"), "player_id 匹配");
+        List<Map<String, Object>> caps = (List<Map<String, Object>>) manifest.get("capabilities");
+        assertEq(7, caps.size(), "9 项内置能力禁用 1 项并解绑 1 项后应导出 7 项");
+
+        String json = set.formatEnabledJsonSchema();
+        assertTrue(!json.contains("\n"), "紧凑 JSON 不应包含换行缩进");
+        assertTrue(!json.contains("\"handler\""), "导出结果绝不能包含 handler");
+        assertTrue(!json.contains("\"name\":\"move\""), "被禁用的 move 不应导出");
+        assertTrue(!json.contains("\"name\":\"emote\""), "未绑定指令集的 emote 不应导出");
+        assertTrue(json.contains("\"task_queue_format\""), "应包含面向任务队列生成的格式说明");
+        assertTrue(json.contains("\"name\":\"follow\""), "已启用的 follow 应导出");
+        assertTrue(json.contains("\"enum\":[\"walk\",\"sprint\"]"), "ENUM 约束应转为标准 JSON Schema enum");
+        assertTrue(json.contains("\"minimum\":1") && json.contains("\"maximum\":72000"), "数值范围应转为 minimum/maximum");
+        assertTrue(!json.contains("examples"), "不附带示例字段以控制上下文长度");
+    }
+
+    private static void testRuntimeStateCompactJsonExport() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        int capA = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x0);
+        int capB = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x0);
+
+        registry.register(new Capability(capA, "move", "移动到目标", CapabilityChannel.LOCOMOTION, false, true, 0, List.of(),
+                new CapabilityHandler() {
+                    @Override
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        return CapabilityResult.accepted(task.uuid(), "moving");
+                    }
+
+                    @Override
+                    public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                        return false;
+                    }
+                }));
+        registry.register(new Capability(capB, "ping", "冷却测试", CapabilityChannel.NONE, true, true, 15, List.of(),
+                (ctx, task, args) -> CapabilityResult.success("pong")));
+
+        CapabilitySet set = new CapabilitySet("angel_state", registry);
+        FakeContext ctx = new FakeContext("angel_state", set, 100L);
+
+        // 1 个运行中（end_time=200），1 个排队中（start_time=150），1 个进入冷却（剩余 15 tick）
+        set.execute(capA, Map.of(), ctx, 0L, 200L);
+        set.execute(capA, Map.of(), ctx, 150L, 0L);
+        set.execute(capB, Map.of(), ctx, 0L, 0L);
+
+        String runtimeJson = set.runtime().formatStateForModel(registry, 100L);
+        assertTrue(!runtimeJson.contains("\n"), "RuntimeContext 状态应为紧凑单行 JSON");
+        assertTrue(runtimeJson.contains("\"tick\":100"), "应包含当前服务端 tick");
+        assertTrue(runtimeJson.contains("\"running\":[{\"action\":\"move\",\"end_time\":200}]"), "running 仅含能力名与非零时序");
+        assertTrue(runtimeJson.contains("\"queued\":[{\"action\":\"move\",\"start_time\":150}]"), "queued 仅含能力名与非零时序");
+        assertTrue(!runtimeJson.contains("uuid"), "应隐藏 UUID 节省 token");
+        assertTrue(!runtimeJson.contains("parameters"), "不应重复上报能力定义");
+
+        String fullStateJson = set.formatRuntimeStateForModel(100L);
+        assertTrue(fullStateJson.contains("\"player_id\":\"angel_state\""), "应包含 player_id");
+        assertTrue(fullStateJson.contains("\"cooldowns\":{\"ping\":15}"), "仅在存在冷却时附带剩余冷却 tick");
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {

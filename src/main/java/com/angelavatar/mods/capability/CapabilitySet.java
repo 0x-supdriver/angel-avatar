@@ -1,10 +1,15 @@
 package com.angelavatar.mods.capability;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 
 /**
  * 单个假人实例 1:1 私有持有的能力集。
@@ -13,6 +18,8 @@ import java.util.OptionalInt;
  * 负责实例级的启用/禁用、冷却与状态维护、以及指令路由执行。
  */
 public final class CapabilitySet {
+
+    private static final Gson COMPACT_GSON = new GsonBuilder().disableHtmlEscaping().create();
 
     private final String ownerPlayerId;
     private final CapabilityRegistry registry;
@@ -189,6 +196,67 @@ public final class CapabilitySet {
         }
         snapshot.put("capabilities", caps);
         return snapshot;
+    }
+
+    /**
+     * 导出当前假人所有已启用能力的紧凑 JSON Schema 结构（面向 LLM 生成任务队列）。
+     *
+     * <p>不含 {@code handler}，不导出被禁用或未绑定指令集的能力，不附加示例以控制上下文 token。
+     */
+    public Map<String, Object> exportEnabledJsonSchema() {
+        List<Map<String, Object>> enabledCaps = new ArrayList<>();
+        for (Capability cap : registry.all()) {
+            CapabilityEntry entry = entries.get(cap.id());
+            if (entry == null || !entry.enabled() || !commandSet.contains(cap.name())) {
+                continue;
+            }
+            enabledCaps.add(cap.toJsonSchema());
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("player_id", ownerPlayerId);
+        payload.put("task_queue_format", "{\"tasks\":[{\"action\":\"<name>\",\"args\":{},\"start_time\":0,\"end_time\":0}]}");
+        payload.put("capabilities", enabledCaps);
+        return payload;
+    }
+
+    /**
+     * 生成面向 LLM 的紧凑 JSON Schema 字符串（单行无缩进，不含被禁用能力与示例）。
+     */
+    public String formatEnabledJsonSchema() {
+        return COMPACT_GSON.toJson(exportEnabledJsonSchema());
+    }
+
+    /**
+     * 导出面向 LLM 的运行时状态（任务队列能力名与时序 + 仅在存在时附带冷却信息，不重复能力定义）。
+     */
+    public Map<String, Object> exportRuntimeStateForModel(long currentTick) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("player_id", ownerPlayerId);
+        state.putAll(runtime.exportStateForModel(registry, currentTick));
+
+        Map<String, Long> cooldowns = new LinkedHashMap<>();
+        for (Capability cap : registry.all()) {
+            CapabilityEntry entry = entries.get(cap.id());
+            if (entry == null || !entry.enabled()) {
+                continue;
+            }
+            entry.refreshCooldown(currentTick);
+            if (entry.state() == CapabilityEntry.State.COOLDOWN) {
+                long remain = entry.cooldownUntilTick() - currentTick;
+                if (remain > 0L) {
+                    cooldowns.put(cap.name(), remain);
+                }
+            }
+        }
+        if (!cooldowns.isEmpty()) {
+            state.put("cooldowns", cooldowns);
+        }
+        return state;
+    }
+
+    /** 生成面向 LLM 的运行时状态紧凑单行 JSON 字符串。 */
+    public String formatRuntimeStateForModel(long currentTick) {
+        return COMPACT_GSON.toJson(exportRuntimeStateForModel(currentTick));
     }
 
     /** 在假人主线程 tick 中调用，推进任务并刷新冷却。 */

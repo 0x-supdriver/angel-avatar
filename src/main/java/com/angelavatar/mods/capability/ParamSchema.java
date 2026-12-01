@@ -44,6 +44,49 @@ public record ParamSchema(
     }
 
     /**
+     * 导出为面向 LLM 的紧凑 JSON Schema 属性对象（省略冗余字段，控制 token）。
+     */
+    public Map<String, Object> toJsonSchema() {
+        Map<String, Object> prop = new LinkedHashMap<>();
+        prop.put("type", switch (type) {
+            case INT -> "integer";
+            case FLOAT -> "number";
+            case BOOL -> "boolean";
+            case STRING, ENUM -> "string";
+            case VEC3 -> "array";
+        });
+        if (type == ParamType.VEC3) {
+            prop.put("items", Map.of("type", "number"));
+            prop.put("minItems", 3);
+            prop.put("maxItems", 3);
+        }
+        if (constraints != null && !constraints.isBlank()) {
+            if (type == ParamType.ENUM && constraints.contains("|")) {
+                List<String> enumValues = Arrays.stream(constraints.split("\\|"))
+                        .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                        .toList();
+                prop.put("enum", enumValues);
+            } else if ((type == ParamType.INT || type == ParamType.FLOAT) && constraints.contains("..")) {
+                String[] bounds = constraints.split("\\.\\.", 2);
+                if (!bounds[0].isBlank()) {
+                    prop.put("minimum", parseBound(bounds[0].trim()));
+                }
+                if (!bounds[1].isBlank()) {
+                    prop.put("maximum", parseBound(bounds[1].trim()));
+                }
+            }
+        }
+        if (!required && defaultValue != null && !(defaultValue instanceof String s && s.isEmpty())) {
+            prop.put("default", defaultValue);
+        }
+        return prop;
+    }
+
+    private Number parseBound(String raw) {
+        return type == ParamType.INT ? Integer.parseInt(raw) : Double.parseDouble(raw);
+    }
+
+    /**
      * 按能力声明的参数 schema 校验并规范化外部传入参数（补默认值、类型转换与约束检查）。
      *
      * @throws IllegalArgumentException 参数缺失、类型错误或违反约束时抛出

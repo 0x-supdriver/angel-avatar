@@ -3,13 +3,17 @@ package com.angelavatar.mods.capability;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 import org.slf4j.Logger;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.mojang.logging.LogUtils;
 
 /**
@@ -20,6 +24,7 @@ import com.mojang.logging.LogUtils;
 public final class RuntimeContext {
 
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final Gson COMPACT_GSON = new GsonBuilder().disableHtmlEscaping().create();
 
     private final LinkedList<Task> taskQ = new LinkedList<>();
     private final List<Task> curTaskQ = new ArrayList<>();
@@ -265,6 +270,47 @@ public final class RuntimeContext {
                 entry.setCooldownUntilTick(0L);
             }
         });
+    }
+
+    /**
+     * 导出面向 LLM 的精简运行时状态（仅含当前 tick、运行中与排队中任务的能力名及时序，不重复能力定义、隐藏 UUID 与内部参数）。
+     */
+    public Map<String, Object> exportStateForModel(CapabilityRegistry registry, long currentTick) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("tick", currentTick);
+
+        List<Map<String, Object>> running = new ArrayList<>(curTaskQ.size());
+        for (Task task : curTaskQ) {
+            running.add(compactTaskSummary(task, registry, false));
+        }
+        state.put("running", running);
+
+        List<Map<String, Object>> queued = new ArrayList<>(taskQ.size());
+        for (Task task : taskQ) {
+            queued.add(compactTaskSummary(task, registry, true));
+        }
+        state.put("queued", queued);
+        return state;
+    }
+
+    /** 将运行时状态序列化为面向 LLM 的紧凑单行 JSON 字符串。 */
+    public String formatStateForModel(CapabilityRegistry registry, long currentTick) {
+        return COMPACT_GSON.toJson(exportStateForModel(registry, currentTick));
+    }
+
+    private static Map<String, Object> compactTaskSummary(Task task, CapabilityRegistry registry, boolean includeStartTime) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        String actionName = registry.findById(task.capabilityId())
+                .map(Capability::name)
+                .orElse(CapabilityId.formatHex(task.capabilityId()));
+        item.put("action", actionName);
+        if (includeStartTime && task.startTime() > 0L) {
+            item.put("start_time", task.startTime());
+        }
+        if (task.endTime() > 0L) {
+            item.put("end_time", task.endTime());
+        }
+        return item;
     }
 
     private void refreshNextLinks() {
