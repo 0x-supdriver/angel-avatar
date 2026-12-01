@@ -111,10 +111,9 @@ tags: [minecraft, astrbot, avatar, ai]
 
 ```json
 {
-  "ws_host": {"description": "WS 监听地址，跨机器用 0.0.0.0", "type": "string", "default": "127.0.0.1"},
-  "ws_port": {"description": "WS 端口", "type": "int", "default": 8765, "slider": {"min": 1024, "max": 65535, "step": 1}},
-  "ws_path": {"description": "WS 路径", "type": "string", "default": "/ws"},
-  "token": {"description": "两端一致的 Bearer Token", "type": "string", "default": "", "secret": true},
+  "ws_host": {"description": "WS 监听地址，跨机器用 0.0.0.0", "type": "string", "default": "0.0.0.0"},
+  "ws_port": {"description": "WS 端口", "type": "int", "default": 6199, "slider": {"min": 1024, "max": 65535, "step": 1}},
+  "ws_token": {"description": "首帧 auth 鉴权 Token（与模组配置一致）", "type": "string", "default": "", "secret": true},
   "avatar_umo": {"description": "承载假人会话的 UMO", "type": "string", "default": ""},
   "persona_id": {"description": "假人使用的人格 ID", "type": "string", "default": "", "_special": "select_persona"},
   "decision_provider_id": {"description": "门控用判断提供商", "type": "string", "default": "", "_special": "select_provider"},
@@ -278,11 +277,11 @@ default_v3 = self.context.persona_manager.get_default_persona_v3(event.unified_m
 
 ### 4.2 推荐架构
 
-沿用 MineAstr 已验证的形态：AstrBot 插件侧开 WS 服务端，MC 服务端内的模组主动外连。参考 https://github.com/Hgit-1/MineAstr/tree/astrbot-plugin 与 https://github.com/Hgit-1/MineAstr/tree/minecraft-mod ，默认 `ws://127.0.0.1:8765/ws`，鉴权 `Authorization: Bearer <token>`，断开按 `reconnectSeconds=5` 重连。另一个同类实现是 astrbot_plugin_minecraft_adapter（https://github.com/Railgun19457/astrbot_plugin_minecraft_adapter ），插件与 MC 端用 WebSocket + REST，token 鉴权，多服务器，当前插件 v2.0.2 / 端 v2.0.5。
+沿用 MineAstr 已验证的形态：AstrBot 插件侧开 WS 服务端，MC 服务端内的模组主动外连。参考 https://github.com/Hgit-1/MineAstr/tree/astrbot-plugin 与 https://github.com/Hgit-1/MineAstr/tree/minecraft-mod ，本项目约定默认地址为 `ws://127.0.0.1:6199/`（根路径 `/`），鉴权由首帧 `auth` JSON 消息携带 `token`，断开按指数退避重连（初始 5 s）。另一个同类实现是 astrbot_plugin_minecraft_adapter（https://github.com/Railgun19457/astrbot_plugin_minecraft_adapter ），插件与 MC 端用 WebSocket + REST，token 鉴权，多服务器，当前插件 v2.0.2 / 端 v2.0.5。
 
 选 Mod 主动外连的理由：MC 侧不用监听端口，跨机器只需 AstrBot 侧放行一个端口；符合租赁服常见网络结构；断线重连逻辑集中在 Mod。代价是 AstrBot 必须对 MC 可达；若 MC 在公网红墙后而 AstrBot 在内网，可改用反向模式（插件连 Mod 的 WS 服务端），MineAstr 与 mcqq 都支持正/反两向。
 
-默认参数建议：端口 `8765`（避开 MC 25565 与查询 25565/25575），路径 `/ws`；同机 `127.0.0.1`，跨机 `0.0.0.0`；公网必须经反向代理上 `wss://`，不要把明文监听口暴露公网。
+默认参数约定：端口 `6199`（避开 MC 25565 与查询 25565/25575），路径 `/`（默认根路径）；同机 `127.0.0.1`，跨机 `0.0.0.0`；公网必须经反向代理上 `wss://`，不要把明文监听口暴露公网。
 
 ### 4.3 JSON 协议草案
 
@@ -334,7 +333,7 @@ default_v3 = self.context.persona_manager.get_default_persona_v3(event.unified_m
 }}
 ```
 
-鉴权建议：token 用长随机串，随 `auth` 首帧或 `Authorization` 头发送；插件校验通过后才允许 `action`/`query`。每个 AstrBot 机器人实例对应一个 `instance_id` 与假人 UUID，映射持久化在插件 `data/plugin_data/` 下，服务器重启后可恢复绑定。协议带 `protocol_min/max` 协商，版本变动时降级并保留连接。
+鉴权约定：token 用长随机串，在首帧 `auth` payload 中携带完成鉴权，不使用 HTTP Header `Authorization`；插件校验通过后才允许 `action`/`query`。每个假人配置项以插件配置面板里的 `astrbot_id`（默认由插件生成，用户可修改）作为唯一事实源，模组与插件均按该 ID 路由与绑定假人实体。协议带 `protocol_min/max` 协商，版本变动时降级并保留连接。
 
 ### 4.4 并发与线程安全（MC 主线程约束）
 
