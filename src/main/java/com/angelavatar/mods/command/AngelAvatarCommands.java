@@ -25,7 +25,7 @@ public final class AngelAvatarCommands {
 
     public static void register(RegisterCommandsEvent event) {
         event.getDispatcher().register(
-                Commands.literal("angelavatar")
+                Commands.literal("angela")
                         .requires(source -> source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
                         .then(Commands.literal("model")
                                 .then(Commands.argument("player_id", StringArgumentType.string())
