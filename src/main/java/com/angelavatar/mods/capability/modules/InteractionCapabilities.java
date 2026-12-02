@@ -32,6 +32,7 @@ public final class InteractionCapabilities {
     public static final int ID_ATTACK = 0x00300002;
     public static final int ID_USE_ITEM = 0x00300003;
     public static final int ID_KITE = 0x00300004;
+    public static final int ID_JUMP_ATTACK = 0x00300005;
 
     private InteractionCapabilities() {
     }
@@ -94,6 +95,20 @@ public final class InteractionCapabilities {
                         ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 100, "20..600")
                 ),
                 new KiteHandler()
+        ));
+
+        registry.register(new Capability(
+                ID_JUMP_ATTACK,
+                "jump_attack",
+                "主动跳劈：起跳并在下落瞬间攻击目标以触发暴击",
+                CapabilityChannel.LOCOMOTION,
+                true,
+                true,
+                15,
+                List.of(
+                        ParamSchema.optional("target", ParamSchema.ParamType.STRING, "", "len:0..64")
+                ),
+                new JumpAttackHandler()
         ));
     }
 
@@ -231,6 +246,65 @@ public final class InteractionCapabilities {
                 player.swing(InteractionHand.MAIN_HAND, true);
                 player.attack(target);
                 task.putState(KEY_LAST_ATTACK, ctx.gameTime());
+            }
+            return false;
+        }
+    }
+
+    private static final class JumpAttackHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_TARGET_NAME = "jump_atk_target";
+        private static final String KEY_START_TICK = "jump_atk_start";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
+            task.putState(KEY_TARGET_NAME, targetName);
+            task.putState(KEY_START_TICK, ctx.gameTime());
+            if (player.onGround()) {
+                player.jumpFromGround();
+            }
+            return CapabilityResult.accepted(task.uuid(), "起跳准备跳劈。");
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            Long startTick = task.getState(KEY_START_TICK, Long.class);
+            long elapsed = startTick != null ? (ctx.gameTime() - startTick) : 0L;
+            if (elapsed > 25L) {
+                return true;
+            }
+            String targetName = task.getState(KEY_TARGET_NAME, String.class);
+            LivingEntity target = player.level().getEntitiesOfClass(
+                            LivingEntity.class,
+                            player.getBoundingBox().inflate(4.5D),
+                            e -> e != player && e.isAlive()
+                    ).stream()
+                    .filter(e -> targetName == null || targetName.isEmpty()
+                            || e.getName().getString().equalsIgnoreCase(targetName))
+                    .min(Comparator.comparingDouble(e -> e.distanceToSqr(player)))
+                    .orElse(null);
+
+            if (target == null) {
+                return true;
+            }
+
+            if ((player.fallDistance > 0.0F && !player.onGround()) || (elapsed > 5L && player.onGround())) {
+                double dx = player.getX() - target.getX();
+                double dz = player.getZ() - target.getZ();
+                float yaw = (float) (Math.toDegrees(Math.atan2(-dx, dz)) + 180.0D);
+                player.setYRot(yaw);
+                player.setYHeadRot(yaw);
+                player.swing(InteractionHand.MAIN_HAND, true);
+                player.attack(target);
+                return true;
             }
             return false;
         }
