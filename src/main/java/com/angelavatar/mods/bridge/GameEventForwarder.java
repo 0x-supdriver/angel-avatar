@@ -106,6 +106,11 @@ public final class GameEventForwarder {
             vitals.put("hp", round1(fake.getHealth()));
             vitals.put("max_hp", round1(fake.getMaxHealth()));
             vitals.put("food", fake.getFoodData().getFoodLevel());
+            vitals.put("armor", fake.getArmorValue());
+            if (fake.isUnderWater() || fake.getAirSupply() < fake.getMaxAirSupply()) {
+                vitals.put("air", fake.getAirSupply());
+                vitals.put("max_air", fake.getMaxAirSupply());
+            }
             BridgeManager.sendStateReport(playerId, "vitals", "periodic", vitals);
         }
     }
