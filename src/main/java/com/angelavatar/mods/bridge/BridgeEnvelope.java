@@ -37,13 +37,16 @@ public record BridgeEnvelope(
     public static final String TYPE_ACTION = "action";
     public static final String TYPE_STATE_REPORT = "state_report";
     public static final String TYPE_EVENT = "event";
+    public static final String TYPE_QUERY = "query";
+    public static final String TYPE_QUERY_RESULT = "query_result";
     public static final String TYPE_BATCH = "batch";
     public static final String TYPE_ERROR = "error";
 
     private static final Set<String> VALID_DIRS = Set.of(DIR_C2S, DIR_S2C);
     private static final Set<String> VALID_TYPES = Set.of(
             TYPE_AUTH, TYPE_AUTH_RESULT, TYPE_HEARTBEAT, TYPE_ACTION,
-            TYPE_STATE_REPORT, TYPE_EVENT, TYPE_BATCH, TYPE_ERROR
+            TYPE_STATE_REPORT, TYPE_EVENT, TYPE_QUERY, TYPE_QUERY_RESULT,
+            TYPE_BATCH, TYPE_ERROR
     );
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();

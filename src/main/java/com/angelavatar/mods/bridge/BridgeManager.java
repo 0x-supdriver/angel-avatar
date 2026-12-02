@@ -58,6 +58,7 @@ public final class BridgeManager {
                             .orElse(null),
                     tasks -> server.execute(() -> executeIncomingTasks(playerId, tasks))
             );
+            client.setQueryHandler(TelemetryCollectors::handleQuery);
             CLIENTS.put(playerId, client);
             client.start();
         }

@@ -10,18 +10,20 @@ import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
+import com.angelavatar.mods.config.AvatarConfig;
+import com.angelavatar.mods.config.CollectorPolicy;
+import com.angelavatar.mods.config.TelemetryConfig;
 import com.angelavatar.mods.entity.AngelFakePlayer;
 import com.angelavatar.mods.entity.AvatarManager;
 
 /**
  * 服务端游戏事件与低频状态转发器。
  *
- * <p>捕获聊天、假人受击/死亡、玩家进出事件，以及按低频节流上报 {@code pose}/{@code vitals}/{@code runtime}。
+ * <p>捕获聊天、假人受击/死亡、玩家进出事件，以及按可配置策略上报各类游戏状态。
  */
 public final class GameEventForwarder {
 
-    /** 每 20 tick（1 秒）检查一次运行态/位置/生命节流上报。 */
-    private static final int REPORT_INTERVAL_TICKS = 20;
+    private final TelemetryScheduler scheduler = new TelemetryScheduler();
     private long tickCounter = 0L;
 
     @SubscribeEvent
@@ -79,43 +81,33 @@ public final class GameEventForwarder {
     @SubscribeEvent
     public void onServerTickPost(ServerTickEvent.Post event) {
         tickCounter++;
-        if (tickCounter % REPORT_INTERVAL_TICKS != 0) {
-            return;
-        }
+        TelemetryConfig config = AvatarConfig.telemetry;
         for (AngelFakePlayer fake : AvatarManager.all()) {
             String playerId = fake.getPlayerId();
             if (BridgeManager.findClient(playerId).map(c -> c.state() != AvatarBridgeClient.State.CONNECTED).orElse(true)) {
                 continue;
             }
-            long gameTime = fake.level().getGameTime();
-            // 1. 运行态与完成态队列（消费式清空 done_task_q）
-            Map<String, Object> runtimeState = fake.getCapabilitySet().exportRuntimeStateForModel(gameTime, true);
-            BridgeManager.sendStateReport(playerId, "runtime", "periodic", runtimeState);
-
-            // 2. 精简坐标与生命（保留 1 位小数，节省 token）
-            Map<String, Object> pose = new LinkedHashMap<>();
-            pose.put("x", round1(fake.getX()));
-            pose.put("y", round1(fake.getY()));
-            pose.put("z", round1(fake.getZ()));
-            pose.put("yaw", round1(fake.getYRot()));
-            pose.put("pitch", round1(fake.getXRot()));
-            pose.put("dim", fake.level().dimension().identifier().toString());
-            BridgeManager.sendStateReport(playerId, "pose", "periodic", pose);
-
-            Map<String, Object> vitals = new LinkedHashMap<>();
-            vitals.put("hp", round1(fake.getHealth()));
-            vitals.put("max_hp", round1(fake.getMaxHealth()));
-            vitals.put("food", fake.getFoodData().getFoodLevel());
-            vitals.put("armor", fake.getArmorValue());
-            if (fake.isUnderWater() || fake.getAirSupply() < fake.getMaxAirSupply()) {
-                vitals.put("air", fake.getAirSupply());
-                vitals.put("max_air", fake.getMaxAirSupply());
+            for (String target : TelemetryCollectors.PERIODIC_OR_CHANGE_TARGETS) {
+                CollectorPolicy policy = config.policy(target);
+                if (!policy.periodic() && !policy.onChange()) {
+                    continue;
+                }
+                boolean consumeDone = "runtime".equals(target);
+                Map<String, Object> data = TelemetryCollectors.collect(fake, target, Map.of(), consumeDone);
+                String reason = scheduler.evaluate(playerId, target, tickCounter, policy, config, data);
+                if (reason != null) {
+                    BridgeManager.sendStateReport(playerId, target, reason, data);
+                }
             }
-            BridgeManager.sendStateReport(playerId, "vitals", "periodic", vitals);
-        }
-    }
 
-    private static double round1(double val) {
-        return Math.round(val * 10.0D) / 10.0D;
+            CollectorPolicy sightPolicy = config.policy("sight_player");
+            if (sightPolicy.periodic() || sightPolicy.onChange()) {
+                Map<String, Object> sightData = TelemetryCollectors.collectSightPlayers(fake);
+                String sightReason = scheduler.evaluate(playerId, "sight_player", tickCounter, sightPolicy, config, sightData);
+                if (sightReason != null) {
+                    BridgeManager.sendGameEvent(playerId, "sight_player", sightData);
+                }
+            }
+        }
     }
 }

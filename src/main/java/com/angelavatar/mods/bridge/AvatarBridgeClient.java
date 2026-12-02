@@ -59,9 +59,15 @@ public final class AvatarBridgeClient {
     private final String mcVersion;
     private final String modVersion;
 
+    @FunctionalInterface
+    public interface QueryHandler {
+        Map<String, Object> handle(String playerId, String target, Map<String, Object> params);
+    }
+
     private final Supplier<Map<String, Object>> capabilitiesSupplier;
     private final Supplier<Map<String, Object>> runtimeStateSupplier;
     private final Consumer<List<IncomingTask>> onIncomingTasks;
+    private volatile QueryHandler queryHandler;
 
     private final HttpClient httpClient;
     private final ScheduledExecutorService scheduler;
@@ -196,6 +202,10 @@ public final class AvatarBridgeClient {
         }
     }
 
+    public void setQueryHandler(QueryHandler queryHandler) {
+        this.queryHandler = queryHandler;
+    }
+
     /** 主动上报一次 {@code state_report}。 */
     public boolean sendStateReport(String kind, String reason, Map<String, Object> data) {
         if (state != State.CONNECTED || data == null) {
@@ -278,6 +288,7 @@ public final class AvatarBridgeClient {
                 // 心跳回包，连接正常
             }
             case BridgeEnvelope.TYPE_ACTION -> handleActionPayload(env.payload());
+            case BridgeEnvelope.TYPE_QUERY -> handleQueryPayload(env.id(), env.payload());
             case BridgeEnvelope.TYPE_ERROR -> {
                 String code = String.valueOf(env.payload().getOrDefault("code", ""));
                 String msg = String.valueOf(env.payload().getOrDefault("message", ""));
@@ -286,6 +297,37 @@ public final class AvatarBridgeClient {
             }
             default -> LOGGER.debug("假人 {} 忽略未处理下行消息类型：{}", playerId, env.type());
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void handleQueryPayload(String envelopeId, Map<String, Object> payload) {
+        String requestId = payload.get("request_id") != null
+                ? String.valueOf(payload.get("request_id"))
+                : envelopeId;
+        String target = payload.get("target") != null
+                ? String.valueOf(payload.get("target")).trim()
+                : "";
+        Map<String, Object> params = payload.get("params") instanceof Map<?, ?> rawParams
+                ? (Map<String, Object>) rawParams
+                : Map.of();
+
+        Map<String, Object> result;
+        if (queryHandler == null) {
+            result = new LinkedHashMap<>();
+            result.put("ok", false);
+            result.put("error", "query_handler_not_configured");
+        } else {
+            try {
+                result = new LinkedHashMap<>(queryHandler.handle(playerId, target, params));
+            } catch (RuntimeException e) {
+                result = new LinkedHashMap<>();
+                result.put("ok", false);
+                result.put("error", "query_failed: " + e.getMessage());
+            }
+        }
+        result.put("request_id", requestId);
+        result.put("target", target);
+        sendEnvelope(BridgeEnvelope.c2s(BridgeEnvelope.TYPE_QUERY_RESULT, result));
     }
 
     private void handleAuthResult(Map<String, Object> payload) {

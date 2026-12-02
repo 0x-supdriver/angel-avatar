@@ -1,0 +1,235 @@
+package com.angelavatar.mods.bridge;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+
+import com.angelavatar.mods.config.AvatarConfig;
+import com.angelavatar.mods.config.CollectorPolicy;
+import com.angelavatar.mods.entity.AngelFakePlayer;
+import com.angelavatar.mods.entity.AvatarManager;
+
+/**
+ * 游戏数据采集器集合与统一主动查询路由。
+ */
+public final class TelemetryCollectors {
+
+    public static final List<String> PERIODIC_OR_CHANGE_TARGETS = List.of(
+            "pose", "vitals", "runtime", "hands", "hotbar", "inventory", "world_env", "surroundings"
+    );
+
+    private static final double DEFAULT_SURROUNDINGS_RADIUS = 8.0D;
+    private static final double SIGHT_PLAYER_RADIUS = 16.0D;
+
+    private TelemetryCollectors() {
+    }
+
+    /** 统一主动查询入口（供 {@link AvatarBridgeClient} 路由 {@code type="query"}）。 */
+    public static Map<String, Object> handleQuery(String playerId, String target, Map<String, Object> params) {
+        Map<String, Object> resp = new LinkedHashMap<>();
+        if (target == null || target.isBlank()) {
+            resp.put("ok", false);
+            resp.put("error", "missing_target");
+            return resp;
+        }
+        CollectorPolicy policy = AvatarConfig.telemetry.policy(target);
+        if (!policy.queryable()) {
+            resp.put("ok", false);
+            resp.put("error", "query_disabled");
+            return resp;
+        }
+        AngelFakePlayer fake = AvatarManager.findByPlayerId(playerId).orElse(null);
+        if (fake == null) {
+            resp.put("ok", false);
+            resp.put("error", "avatar_offline");
+            return resp;
+        }
+        Map<String, Object> data = collect(fake, target, params, false);
+        if (data == null) {
+            resp.put("ok", false);
+            resp.put("error", "unknown_target");
+            return resp;
+        }
+        resp.put("ok", true);
+        resp.put("data", data);
+        return resp;
+    }
+
+    public static Map<String, Object> collect(
+            AngelFakePlayer fake,
+            String target,
+            Map<String, Object> params,
+            boolean consumeDoneTasks
+    ) {
+        return switch (target) {
+            case "pose" -> collectPose(fake);
+            case "vitals" -> collectVitals(fake);
+            case "runtime" -> fake.getCapabilitySet()
+                    .exportRuntimeStateForModel(fake.level().getGameTime(), consumeDoneTasks);
+            case "hands" -> collectHands(fake);
+            case "hotbar" -> collectHotbar(fake);
+            case "inventory" -> collectInventory(fake);
+            case "world_env" -> collectWorldEnv(fake);
+            case "surroundings" -> collectSurroundings(fake, params);
+            case "sight_player" -> collectSightPlayers(fake);
+            default -> null;
+        };
+    }
+
+    public static Map<String, Object> collectPose(AngelFakePlayer fake) {
+        Map<String, Object> pose = new LinkedHashMap<>();
+        pose.put("x", round1(fake.getX()));
+        pose.put("y", round1(fake.getY()));
+        pose.put("z", round1(fake.getZ()));
+        pose.put("yaw", round1(fake.getYRot()));
+        pose.put("pitch", round1(fake.getXRot()));
+        pose.put("dim", fake.level().dimension().identifier().toString());
+        return pose;
+    }
+
+    public static Map<String, Object> collectVitals(AngelFakePlayer fake) {
+        Map<String, Object> vitals = new LinkedHashMap<>();
+        vitals.put("hp", round1(fake.getHealth()));
+        vitals.put("max_hp", round1(fake.getMaxHealth()));
+        vitals.put("food", fake.getFoodData().getFoodLevel());
+        vitals.put("armor", fake.getArmorValue());
+        if (fake.isUnderWater() || fake.getAirSupply() < fake.getMaxAirSupply()) {
+            vitals.put("air", fake.getAirSupply());
+            vitals.put("max_air", fake.getMaxAirSupply());
+        }
+        return vitals;
+    }
+
+    public static Map<String, Object> collectHands(AngelFakePlayer fake) {
+        Map<String, Object> hands = new LinkedHashMap<>();
+        hands.put("main_hand", describeStack(fake.getMainHandItem()));
+        hands.put("off_hand", describeStack(fake.getOffhandItem()));
+        return hands;
+    }
+
+    public static Map<String, Object> collectHotbar(AngelFakePlayer fake) {
+        Inventory inv = fake.getInventory();
+        Map<String, Object> hotbar = new LinkedHashMap<>();
+        hotbar.put("selected_slot", inv.getSelectedSlot());
+        List<Map<String, Object>> slots = new ArrayList<>();
+        for (int i = 0; i < 9; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (!stack.isEmpty()) {
+                Map<String, Object> item = describeStack(stack);
+                item.put("slot", i);
+                slots.add(item);
+            }
+        }
+        hotbar.put("slots", slots);
+        return hotbar;
+    }
+
+    public static Map<String, Object> collectInventory(AngelFakePlayer fake) {
+        Inventory inv = fake.getInventory();
+        Map<String, Object> data = new LinkedHashMap<>();
+        List<Map<String, Object>> armor = new ArrayList<>();
+        for (EquipmentSlot slot : List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)) {
+            ItemStack stack = fake.getItemBySlot(slot);
+            if (!stack.isEmpty()) {
+                Map<String, Object> item = describeStack(stack);
+                item.put("slot", slot.getName());
+                armor.add(item);
+            }
+        }
+        data.put("armor", armor);
+        data.put("off_hand", describeStack(fake.getOffhandItem()));
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (!stack.isEmpty()) {
+                Map<String, Object> item = describeStack(stack);
+                item.put("slot", i);
+                items.add(item);
+            }
+        }
+        data.put("items", items);
+        return data;
+    }
+
+    public static Map<String, Object> collectWorldEnv(AngelFakePlayer fake) {
+        Level level = fake.level();
+        Map<String, Object> env = new LinkedHashMap<>();
+        env.put("day_time", level.getGameTime() % 24000L);
+        env.put("is_day", level.isBrightOutside());
+        env.put("raining", level.isRaining());
+        env.put("thundering", level.isThundering());
+        var biomeKey = level.getBiome(fake.blockPosition()).unwrapKey();
+        env.put("biome", biomeKey.map(k -> k.identifier().toString()).orElse("unknown"));
+        return env;
+    }
+
+    public static Map<String, Object> collectSurroundings(AngelFakePlayer fake, Map<String, Object> params) {
+        double radius = DEFAULT_SURROUNDINGS_RADIUS;
+        if (params != null && params.get("radius") instanceof Number n) {
+            radius = Math.max(1.0D, Math.min(24.0D, n.doubleValue()));
+        }
+        AABB box = fake.getBoundingBox().inflate(radius);
+        List<Entity> entities = fake.level().getEntities(fake, box);
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Entity e : entities) {
+            if (list.size() >= 24) {
+                break;
+            }
+            Map<String, Object> info = new LinkedHashMap<>();
+            info.put("name", e.getName().getString());
+            info.put("type", BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).toString());
+            info.put("dist", round1(Math.sqrt(e.distanceToSqr(fake))));
+            info.put("x", round1(e.getX()));
+            info.put("y", round1(e.getY()));
+            info.put("z", round1(e.getZ()));
+            list.add(info);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("radius", radius);
+        out.put("entities", list);
+        return out;
+    }
+
+    public static Map<String, Object> collectSightPlayers(AngelFakePlayer fake) {
+        AABB box = fake.getBoundingBox().inflate(SIGHT_PLAYER_RADIUS);
+        List<Player> players = fake.level().getEntitiesOfClass(
+                Player.class,
+                box,
+                p -> p != fake && !(p instanceof AngelFakePlayer)
+        );
+        List<String> names = new ArrayList<>();
+        for (Player p : players) {
+            names.add(p.getName().getString());
+        }
+        names.sort(String::compareTo);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("players", names);
+        return out;
+    }
+
+    private static Map<String, Object> describeStack(ItemStack stack) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        if (stack == null || stack.isEmpty()) {
+            map.put("item", "minecraft:air");
+            map.put("count", 0);
+            return map;
+        }
+        map.put("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+        map.put("count", stack.getCount());
+        return map;
+    }
+
+    private static double round1(double val) {
+        return Math.round(val * 10.0D) / 10.0D;
+    }
+}
