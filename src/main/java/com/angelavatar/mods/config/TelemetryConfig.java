@@ -23,6 +23,7 @@ public final class TelemetryConfig {
 
     public static final TelemetryConfig DEFAULTS = createDefaults();
 
+    private final boolean debug;
     private final double minReportIntervalSeconds;
     private final boolean backoffEnabled;
     private final double backoffMultiplier;
@@ -30,17 +31,23 @@ public final class TelemetryConfig {
     private final Map<String, CollectorPolicy> collectors;
 
     public TelemetryConfig(
+            boolean debug,
             double minReportIntervalSeconds,
             boolean backoffEnabled,
             double backoffMultiplier,
             double maxBackoffIntervalSeconds,
             Map<String, CollectorPolicy> collectors
     ) {
+        this.debug = debug;
         this.minReportIntervalSeconds = Math.max(0.0D, minReportIntervalSeconds);
         this.backoffEnabled = backoffEnabled;
         this.backoffMultiplier = Math.max(1.0D, backoffMultiplier);
         this.maxBackoffIntervalSeconds = Math.max(1.0D, maxBackoffIntervalSeconds);
         this.collectors = Collections.unmodifiableMap(new LinkedHashMap<>(collectors));
+    }
+
+    public boolean debug() {
+        return debug;
     }
 
     public double minReportIntervalSeconds() {
@@ -103,6 +110,7 @@ public final class TelemetryConfig {
 
     @SuppressWarnings("unchecked")
     public static TelemetryConfig fromMap(Map<String, Object> root) {
+        boolean debug = DEFAULTS.debug;
         double minInterval = DEFAULTS.minReportIntervalSeconds;
         boolean backoffEnabled = DEFAULTS.backoffEnabled;
         double backoffMultiplier = DEFAULTS.backoffMultiplier;
@@ -111,6 +119,7 @@ public final class TelemetryConfig {
         Object globalObj = root.get("global");
         if (globalObj instanceof Map<?, ?> globalRaw) {
             Map<String, Object> global = (Map<String, Object>) globalRaw;
+            debug = asBoolean(global.get("debug"), debug);
             minInterval = asDouble(global.get("min_report_interval_seconds"), minInterval);
             Object backoffObj = global.get("backoff");
             if (backoffObj instanceof Map<?, ?> backoffRaw) {
@@ -143,7 +152,7 @@ public final class TelemetryConfig {
                 ));
             }
         }
-        return new TelemetryConfig(minInterval, backoffEnabled, backoffMultiplier, maxBackoff, merged);
+        return new TelemetryConfig(debug, minInterval, backoffEnabled, backoffMultiplier, maxBackoff, merged);
     }
 
     private static TelemetryConfig createDefaults() {
@@ -157,7 +166,7 @@ public final class TelemetryConfig {
         map.put("world_env", new CollectorPolicy(true, false, true, 15.0D, 0.0D));
         map.put("surroundings", new CollectorPolicy(false, false, true, 5.0D, 0.5D));
         map.put("sight_player", new CollectorPolicy(false, true, false, 1.0D, 0.5D));
-        return new TelemetryConfig(0.2D, true, 2.0D, 30.0D, map);
+        return new TelemetryConfig(false, 0.2D, true, 2.0D, 30.0D, map);
     }
 
     private static void writeDefaultYaml(Path file) {
@@ -178,6 +187,7 @@ public final class TelemetryConfig {
                 # 模组会自动将秒数（支持小数）对齐换算为服务端 tick（1秒 = 20 ticks）
 
                 global:
+                  debug: false
                   min_report_interval_seconds: 0.2
                   backoff:
                     enabled: true

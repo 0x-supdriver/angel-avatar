@@ -62,6 +62,10 @@ public final class TelemetryCollectors {
         }
         resp.put("ok", true);
         resp.put("data", data);
+        if (AvatarConfig.telemetry.debug()) {
+            com.angelavatar.mods.AngelAvatarMod.LOGGER.info(
+                    "[Telemetry-Debug] query player={} target={} ok=true", playerId, target);
+        }
         return resp;
     }
 

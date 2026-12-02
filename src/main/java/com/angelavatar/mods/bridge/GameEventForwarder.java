@@ -96,6 +96,10 @@ public final class GameEventForwarder {
                 Map<String, Object> data = TelemetryCollectors.collect(fake, target, Map.of(), consumeDone);
                 String reason = scheduler.evaluate(playerId, target, tickCounter, policy, config, data);
                 if (reason != null) {
+                    if (config.debug()) {
+                        com.angelavatar.mods.AngelAvatarMod.LOGGER.info(
+                                "[Telemetry-Debug] report player={} target={} reason={}", playerId, target, reason);
+                    }
                     BridgeManager.sendStateReport(playerId, target, reason, data);
                 }
             }
