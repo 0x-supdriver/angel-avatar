@@ -31,6 +31,7 @@ public final class InteractionCapabilities {
     public static final int ID_INTERACT_BLOCK = 0x00300001;
     public static final int ID_ATTACK = 0x00300002;
     public static final int ID_USE_ITEM = 0x00300003;
+    public static final int ID_KITE = 0x00300004;
 
     private InteractionCapabilities() {
     }
@@ -78,6 +79,21 @@ public final class InteractionCapabilities {
                         ParamSchema.optional("hand", ParamSchema.ParamType.ENUM, "main", "main|off")
                 ),
                 InteractionCapabilities::handleUseItem
+        ));
+
+        registry.register(new Capability(
+                ID_KITE,
+                "kite",
+                "自动放风筝战斗：根据敌怪速度一边后退拉扯一边攻击",
+                CapabilityChannel.LOCOMOTION,
+                true,
+                true,
+                20,
+                List.of(
+                        ParamSchema.optional("target", ParamSchema.ParamType.STRING, "", "len:0..64"),
+                        ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 100, "20..600")
+                ),
+                new KiteHandler()
         ));
     }
 
@@ -137,5 +153,86 @@ public final class InteractionCapabilities {
         player.swing(hand, true);
         player.gameMode.useItem(player, player.level(), player.getItemInHand(hand), hand);
         return CapabilityResult.success("已使用 " + (hand == InteractionHand.OFF_HAND ? "副手" : "主手") + " 物品。");
+    }
+
+    private static final class KiteHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_TARGET_NAME = "kite_target_name";
+        private static final String KEY_END_TICK = "kite_end_tick";
+        private static final String KEY_LAST_ATTACK = "kite_last_attack";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
+            int duration = args.get("duration_ticks") instanceof Number n ? n.intValue() : 100;
+            task.putState(KEY_TARGET_NAME, targetName);
+            task.putState(KEY_END_TICK, ctx.gameTime() + duration);
+            task.putState(KEY_LAST_ATTACK, ctx.gameTime() - 20L);
+            return CapabilityResult.accepted(task.uuid(), "开始自动放风筝战斗（持续 " + duration + " tick）。");
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            Long endTick = task.getState(KEY_END_TICK, Long.class);
+            if (endTick != null && ctx.gameTime() >= endTick) {
+                return true;
+            }
+            String targetName = task.getState(KEY_TARGET_NAME, String.class);
+            LivingEntity target = player.level().getEntitiesOfClass(
+                            LivingEntity.class,
+                            player.getBoundingBox().inflate(8.0D),
+                            e -> e != player && e.isAlive()
+                    ).stream()
+                    .filter(e -> targetName == null || targetName.isEmpty()
+                            || e.getName().getString().equalsIgnoreCase(targetName))
+                    .min(Comparator.comparingDouble(e -> e.distanceToSqr(player)))
+                    .orElse(null);
+
+            if (target == null) {
+                return true;
+            }
+
+            double dx = player.getX() - target.getX();
+            double dz = player.getZ() - target.getZ();
+            double dist = Math.hypot(dx, dz);
+            double mobSpeed = target.getDeltaMovement().horizontalDistance();
+            double idealDist = Math.max(2.6D, Math.min(4.0D, 2.5D + mobSpeed * 4.0D));
+
+            // 面向目标
+            float yaw = (float) (Math.toDegrees(Math.atan2(-dx, dz)) + 180.0D);
+            player.setYRot(yaw);
+            player.setYHeadRot(yaw);
+
+            // 根据敌怪速度自适应拉扯移动
+            if (dist < idealDist && dist > 0.01D) {
+                double retreatSpeed = Math.max(0.22D, Math.min(0.32D, mobSpeed * 1.15D + 0.12D));
+                double nx = dx / dist;
+                double nz = dz / dist;
+                player.setDeltaMovement(nx * retreatSpeed, player.getDeltaMovement().y, nz * retreatSpeed);
+                if (player.horizontalCollision && player.onGround()) {
+                    player.jumpFromGround();
+                }
+            } else if (dist > 4.8D && dist > 0.01D) {
+                double nx = -dx / dist;
+                double nz = -dz / dist;
+                player.setDeltaMovement(nx * 0.22D, player.getDeltaMovement().y, nz * 0.22D);
+            }
+
+            // 攻击冷却就绪且在攻击距离内则挥手攻击
+            Long lastAttack = task.getState(KEY_LAST_ATTACK, Long.class);
+            if (dist <= 4.0D && (lastAttack == null || (ctx.gameTime() - lastAttack) >= 12L)) {
+                player.swing(InteractionHand.MAIN_HAND, true);
+                player.attack(target);
+                task.putState(KEY_LAST_ATTACK, ctx.gameTime());
+            }
+            return false;
+        }
     }
 }
