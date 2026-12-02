@@ -1,0 +1,117 @@
+package com.angelavatar.mods.bridge;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.ServerChatEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+import com.angelavatar.mods.config.AvatarConfig;
+import com.angelavatar.mods.config.CollectorPolicy;
+import com.angelavatar.mods.config.TelemetryConfig;
+import com.angelavatar.mods.entity.AngelFakePlayer;
+import com.angelavatar.mods.entity.AvatarManager;
+
+/**
+ * 服务端游戏事件与低频状态转发器。
+ *
+ * <p>捕获聊天、假人受击/死亡、玩家进出事件，以及按可配置策略上报各类游戏状态。
+ */
+public final class GameEventForwarder {
+
+    private final TelemetryScheduler scheduler = new TelemetryScheduler();
+    private long tickCounter = 0L;
+
+    @SubscribeEvent
+    public void onServerChat(ServerChatEvent event) {
+        if (event.getPlayer() instanceof AngelFakePlayer) {
+            return; // 过滤假人自身发言，避免回环
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("sender_name", event.getPlayer().getGameProfile().name());
+        data.put("sender_id", event.getPlayer().getUUID().toString());
+        data.put("text", event.getRawText());
+        data.put("channel", "global");
+        BridgeManager.broadcastGameEvent("chat", data);
+    }
+
+    @SubscribeEvent
+    public void onLivingDamage(LivingDamageEvent.Post event) {
+        if (!(event.getEntity() instanceof AngelFakePlayer fake)) {
+            return;
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("amount", Math.round(event.getOriginalDamage() * 10.0F) / 10.0F);
+        data.put("health_after", Math.round(fake.getHealth() * 10.0F) / 10.0F);
+        var attacker = event.getSource().getEntity();
+        data.put("source", attacker != null ? attacker.getName().getString() : event.getSource().getMsgId());
+        BridgeManager.sendGameEvent(fake.getPlayerId(), "damage", data);
+    }
+
+    @SubscribeEvent
+    public void onLivingDeath(LivingDeathEvent event) {
+        if (!(event.getEntity() instanceof AngelFakePlayer fake)) {
+            return;
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("message", event.getSource().getLocalizedDeathMessage(fake).getString());
+        BridgeManager.sendGameEvent(fake.getPlayerId(), "death", data);
+    }
+
+    @SubscribeEvent
+    public void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof AngelFakePlayer) {
+            return;
+        }
+        BridgeManager.broadcastGameEvent("join", Map.of("player_name", event.getEntity().getName().getString()));
+    }
+
+    @SubscribeEvent
+    public void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof AngelFakePlayer) {
+            return;
+        }
+        BridgeManager.broadcastGameEvent("leave", Map.of("player_name", event.getEntity().getName().getString()));
+    }
+
+    @SubscribeEvent
+    public void onServerTickPost(ServerTickEvent.Post event) {
+        tickCounter++;
+        TelemetryConfig config = AvatarConfig.telemetry;
+        for (AngelFakePlayer fake : AvatarManager.all()) {
+            String playerId = fake.getPlayerId();
+            if (BridgeManager.findClient(playerId).map(c -> c.state() != AvatarBridgeClient.State.CONNECTED).orElse(true)) {
+                continue;
+            }
+            for (String target : TelemetryCollectors.PERIODIC_OR_CHANGE_TARGETS) {
+                CollectorPolicy policy = config.policy(target);
+                if (!policy.periodic() && !policy.onChange()) {
+                    continue;
+                }
+                boolean consumeDone = "runtime".equals(target);
+                Map<String, Object> data = TelemetryCollectors.collect(fake, target, Map.of(), consumeDone);
+                String reason = scheduler.evaluate(playerId, target, tickCounter, policy, config, data);
+                if (reason != null) {
+                    if (config.debug()) {
+                        com.angelavatar.mods.AngelAvatarMod.LOGGER.info(
+                                "[Telemetry-Debug] report player={} target={} reason={}", playerId, target, reason);
+                    }
+                    BridgeManager.sendStateReport(playerId, target, reason, data);
+                }
+            }
+
+            CollectorPolicy sightPolicy = config.policy("sight_player");
+            if (sightPolicy.periodic() || sightPolicy.onChange()) {
+                Map<String, Object> sightData = TelemetryCollectors.collectSightPlayers(fake);
+                String sightReason = scheduler.evaluate(playerId, "sight_player", tickCounter, sightPolicy, config, sightData);
+                if (sightReason != null) {
+                    BridgeManager.sendGameEvent(playerId, "sight_player", sightData);
+                }
+            }
+        }
+    }
+}

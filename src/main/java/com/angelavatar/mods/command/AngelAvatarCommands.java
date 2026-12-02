@@ -15,6 +15,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
+import com.angelavatar.mods.bridge.AvatarBridgeClient;
+import com.angelavatar.mods.bridge.BridgeManager;
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.CapabilityResult;
 import com.angelavatar.mods.capability.CapabilitySet;
@@ -46,6 +48,11 @@ public final class AngelAvatarCommands {
                         .then(Commands.argument("player_id", StringArgumentType.word())
                                 .then(Commands.literal("model")
                                         .executes(AngelAvatarCommands::applyModel))
+                                .then(Commands.literal("bridge")
+                                        .then(Commands.literal("status")
+                                                .executes(AngelAvatarCommands::bridgeStatus))
+                                        .then(Commands.literal("reconnect")
+                                                .executes(AngelAvatarCommands::bridgeReconnect)))
                                 .then(Commands.argument("action", StringArgumentType.word())
                                         .then(Commands.argument("act", StringArgumentType.word())
                                                 .executes(ctx -> handleActionCommand(ctx, ""))
@@ -105,6 +112,9 @@ public final class AngelAvatarCommands {
                 playerId, action, act, parsedArgs,
                 AvatarCommand.Source.MINECRAFT_COMMAND, DEFAULT_PERMISSION_LEVEL);
         CapabilityResult result = dispatch(command);
+        if (result.isOk() && (act == AvatarCommand.Act.ENABLE || act == AvatarCommand.Act.DISABLE)) {
+            BridgeManager.notifyCapabilitiesChanged(playerId);
+        }
         if (result.isOk() || result.status() == CapabilityResult.Status.CANCELLED) {
             context.getSource().sendSuccess(() -> Component.literal(result.message()), false);
             return Command.SINGLE_SUCCESS;
@@ -140,5 +150,31 @@ public final class AngelAvatarCommands {
                     Component.literal("应用模型失败，假人 " + playerId + " 保留当前皮肤（已降级）。"));
         }
         return applied ? Command.SINGLE_SUCCESS : 0;
+    }
+
+    private static int bridgeStatus(CommandContext<CommandSourceStack> context) {
+        String playerId = StringArgumentType.getString(context, "player_id");
+        AvatarBridgeClient client = BridgeManager.findClient(playerId).orElse(null);
+        if (client == null) {
+            context.getSource().sendFailure(Component.literal("假人 " + playerId + " 未配置 AstrBot WS 桥接。"));
+            return 0;
+        }
+        String msg = String.format("假人 %s WS 状态: %s (%s)%s",
+                playerId, client.state(), client.wsUri(),
+                client.lastError().isEmpty() ? "" : " | lastError=" + client.lastError());
+        context.getSource().sendSuccess(() -> Component.literal(msg), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int bridgeReconnect(CommandContext<CommandSourceStack> context) {
+        String playerId = StringArgumentType.getString(context, "player_id");
+        AvatarBridgeClient client = BridgeManager.findClient(playerId).orElse(null);
+        if (client == null) {
+            context.getSource().sendFailure(Component.literal("假人 " + playerId + " 未配置 AstrBot WS 桥接。"));
+            return 0;
+        }
+        client.reconnectNow();
+        context.getSource().sendSuccess(() -> Component.literal("已触发假人 " + playerId + " 重新连接 AstrBot WS。"), false);
+        return Command.SINGLE_SUCCESS;
     }
 }
