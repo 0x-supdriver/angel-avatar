@@ -17,6 +17,7 @@ public final class CapabilityId {
     public static final int MODULE_SOCIAL = 0x5;
     public static final int MODULE_WORLD = 0x6;
     public static final int MODULE_PRESET = 0x7;
+    public static final int MODULE_SURVIVAL = 0x9;
     public static final int MODULE_DEBUG = 0xF;
 
     private CapabilityId() {

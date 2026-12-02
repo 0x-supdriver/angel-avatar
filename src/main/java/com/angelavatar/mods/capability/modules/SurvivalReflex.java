@@ -1,0 +1,106 @@
+package com.angelavatar.mods.capability.modules;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import net.minecraft.world.entity.projectile.Projectile;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+
+import com.angelavatar.mods.AngelAvatarMod;
+import com.angelavatar.mods.capability.AvatarRuntimeContext;
+import com.angelavatar.mods.capability.CapabilityEntry;
+import com.angelavatar.mods.capability.CapabilityResult;
+import com.angelavatar.mods.capability.CapabilitySet;
+import com.angelavatar.mods.entity.AngelFakePlayer;
+
+/**
+ * 本地自主保命反射层（SurvivalReflex）。
+ *
+ * <p>在假人突发低血量受击时，不等待 LLM 响应，由本地算法直接决策并触发 {@code 0x9} 保命原语：
+ * <ol>
+ *   <li>若附近检测到宽度小于 3 格的通道入口 → 优先 {@code seal_entrance}（堵洞）</li>
+ *   <li>若为近战威胁且头顶有空间 → 优先 {@code pillar_up}（原地垫高）</li>
+ *   <li>若脚下 3 格可安全挖掘 → 兜底 {@code bury_shelter}（挖三填一）</li>
+ * </ol>
+ * 触发后经由 {@link CapabilitySet} 正常调度执行，结果自动进入 {@code done_task_q} 同步给 LLM。
+ */
+public final class SurvivalReflex {
+
+    private static final float LOW_HEALTH_RATIO = 0.35F;
+    private static final float LOW_HEALTH_ABSOLUTE = 7.0F;
+    private static final long REFLEX_COOLDOWN_TICKS = 100L;
+
+    private final Map<String, Long> lastTriggerTick = new ConcurrentHashMap<>();
+
+    @SubscribeEvent
+    public void onLivingDamage(LivingDamageEvent.Post event) {
+        if (!(event.getEntity() instanceof AngelFakePlayer fake) || !fake.isAlive()) {
+            return;
+        }
+        float hp = fake.getHealth();
+        float maxHp = Math.max(1.0F, fake.getMaxHealth());
+        if (hp > LOW_HEALTH_ABSOLUTE && (hp / maxHp) > LOW_HEALTH_RATIO) {
+            return;
+        }
+
+        long now = fake.level().getGameTime();
+        String playerId = fake.getPlayerId();
+        long prev = lastTriggerTick.getOrDefault(playerId, -REFLEX_COOLDOWN_TICKS);
+        if ((now - prev) < REFLEX_COOLDOWN_TICKS) {
+            return;
+        }
+
+        if (!SurvivalCapabilities.hasSolidBlockInInventory(fake)) {
+            return;
+        }
+
+        CapabilitySet capSet = fake.getCapabilitySet();
+        boolean isRanged = event.getSource().getDirectEntity() instanceof Projectile;
+
+        String chosenAction = chooseSurvivalAction(fake, capSet, isRanged);
+        if (chosenAction == null) {
+            return;
+        }
+
+        lastTriggerTick.put(playerId, now);
+        AvatarRuntimeContext ctx = fake.createRuntimeContext();
+        capSet.runtime().stopAll(capSet, ctx);
+
+        Map<String, Object> args = switch (chosenAction) {
+            case "pillar_up" -> Map.of("height", 3);
+            case "seal_entrance" -> Map.of("max_range", 4);
+            default -> Map.of();
+        };
+
+        CapabilityResult res = capSet.executeByAction(chosenAction, args, ctx);
+        AngelAvatarMod.LOGGER.info(
+                "假人 {} 触发本地保命反射 [{}]（hp={}/{}）：{}",
+                playerId, chosenAction, Math.round(hp * 10.0F) / 10.0F, Math.round(maxHp * 10.0F) / 10.0F, res.message()
+        );
+    }
+
+    private static String chooseSurvivalAction(AngelFakePlayer fake, CapabilitySet capSet, boolean isRanged) {
+        // 1. 窄通道入口优先堵洞
+        if (isEnabled(capSet, SurvivalCapabilities.SEAL_ENTRANCE)
+                && SurvivalCapabilities.findNarrowEntrance(fake, 4).isPresent()) {
+            return "seal_entrance";
+        }
+        // 2. 近战威胁优先原地垫高
+        if (!isRanged
+                && isEnabled(capSet, SurvivalCapabilities.PILLAR_UP)
+                && SurvivalCapabilities.canPillarHere(fake)) {
+            return "pillar_up";
+        }
+        // 3. 远程威胁或无高空空间时，兜底挖三填一
+        if (isEnabled(capSet, SurvivalCapabilities.BURY_SHELTER)
+                && SurvivalCapabilities.canBuryHere(fake)) {
+            return "bury_shelter";
+        }
+        return null;
+    }
+
+    private static boolean isEnabled(CapabilitySet capSet, int capabilityId) {
+        return capSet.entry(capabilityId).map(CapabilityEntry::enabled).orElse(false);
+    }
+}

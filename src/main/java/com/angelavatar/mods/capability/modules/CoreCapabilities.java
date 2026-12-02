@@ -20,6 +20,7 @@ public final class CoreCapabilities {
 
     public static final int WAIT = CapabilityId.encode(CapabilityId.MODULE_CORE, 0x01);
     public static final int STOP_ALL = CapabilityId.encode(CapabilityId.MODULE_CORE, 0x02);
+    public static final int RUN_COMMAND = CapabilityId.encode(CapabilityId.MODULE_CORE, 0x03);
 
     private CoreCapabilities() {
     }
@@ -50,12 +51,12 @@ public final class CoreCapabilities {
         ));
 
         registry.register(new Capability(
-                0x00000003,
+                RUN_COMMAND,
                 "run_command",
                 "以假人身份执行一条 Minecraft 指令（无需带前导斜杠）",
                 CapabilityChannel.NONE,
-                true,
                 false,
+                true,
                 10,
                 List.of(
                         ParamSchema.required("command", ParamSchema.ParamType.STRING, "len:1..256")

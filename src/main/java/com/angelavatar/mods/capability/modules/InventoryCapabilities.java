@@ -23,9 +23,9 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
  */
 public final class InventoryCapabilities {
 
-    public static final int ID_SELECT_SLOT = 0x00400001;
-    public static final int ID_DROP_ITEM = 0x00400002;
-    public static final int ID_EAT = 0x00400003;
+    public static final int ID_SELECT_SLOT = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x00);
+    public static final int ID_DROP_ITEM = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x02);
+    public static final int ID_EAT = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x03);
 
     private InventoryCapabilities() {
     }

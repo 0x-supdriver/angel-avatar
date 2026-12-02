@@ -28,10 +28,10 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
  */
 public final class InteractionCapabilities {
 
-    public static final int ID_INTERACT_BLOCK = 0x00300001;
-    public static final int ID_ATTACK = 0x00300002;
-    public static final int ID_USE_ITEM = 0x00300003;
-    public static final int ID_KITE = 0x00300004;
+    public static final int ID_INTERACT_BLOCK = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x00);
+    public static final int ID_USE_ITEM = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x02);
+    public static final int ID_ATTACK = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x03);
+    public static final int ID_KITE = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x04);
 
     private InteractionCapabilities() {
     }

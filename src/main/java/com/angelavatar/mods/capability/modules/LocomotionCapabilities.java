@@ -90,7 +90,7 @@ public final class LocomotionCapabilities {
         ));
 
         registry.register(new Capability(
-                0x00100004,
+                WANDER,
                 "wander",
                 "在当前位置周围随机漫步一小段距离",
                 CapabilityChannel.LOCOMOTION,
@@ -104,7 +104,7 @@ public final class LocomotionCapabilities {
         ));
 
         registry.register(new Capability(
-                0x00100005,
+                FLEE,
                 "flee",
                 "向远离最近威胁（或指定方向）的方向疾跑逃离",
                 CapabilityChannel.LOCOMOTION,

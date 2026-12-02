@@ -110,7 +110,10 @@ public final class CapabilityFrameworkTest {
     private static void testBuiltinCapabilitiesRegistration() {
         CapabilityRegistry registry = new CapabilityRegistry();
         BuiltinCapabilities.registerAll(registry);
-        assertEq(19, registry.size(), "v0.2.1 应注册 19 项内置能力");
+        assertEq(22, registry.size(), "v0.2.1 应注册 22 项内置能力");
+        assertTrue(registry.findByName("bury_shelter").isPresent(), "应包含 bury_shelter");
+        assertTrue(registry.findByName("pillar_up").isPresent(), "应包含 pillar_up");
+        assertTrue(registry.findByName("seal_entrance").isPresent(), "应包含 seal_entrance");
         assertTrue(registry.findByName("wait").isPresent(), "应包含 wait");
         assertTrue(registry.findByName("stop_all").isPresent(), "应包含 stop_all");
         assertTrue(registry.findByName("move").isPresent(), "应包含 move");
@@ -144,7 +147,7 @@ public final class CapabilityFrameworkTest {
 
         // 按子模块码段批量禁用 Locomotion (0x1)
         int toggled = setB.setModuleEnabled(CapabilityId.MODULE_LOCOMOTION, false, ctxB);
-        assertEq(3, toggled, "0x1 子模块应批量禁用 3 项能力");
+        assertEq(5, toggled, "0x1 子模块应批量禁用 5 项能力");
         CapabilityResult rejected = setB.executeByAction("move", Map.of("x", 1, "y", 64, "z", 1), ctxB);
         assertEq(CapabilityResult.Status.REJECTED, rejected.status(), "已禁用的能力应被拒绝");
     }
@@ -371,7 +374,7 @@ public final class CapabilityFrameworkTest {
         Map<String, Object> manifest = set.exportEnabledJsonSchema();
         assertEq("angel_llm", manifest.get("player_id"), "player_id 匹配");
         List<Map<String, Object>> caps = (List<Map<String, Object>>) manifest.get("capabilities");
-        assertEq(16, caps.size(), "19 项内置能力禁用/解绑部分后应导出 16 项");
+        assertEq(20, caps.size(), "22 项内置能力禁用 1 项并解绑 1 项后应导出 20 项");
 
         String json = set.formatEnabledJsonSchema();
         assertTrue(!json.contains("\n"), "紧凑 JSON 不应包含换行缩进");

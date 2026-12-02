@@ -29,6 +29,7 @@ public class AngelAvatarMod {
     public AngelAvatarMod(IEventBus modEventBus, ModContainer modContainer) {
         if (FMLEnvironment.getDist() == Dist.DEDICATED_SERVER) {
             NeoForge.EVENT_BUS.register(this);
+            NeoForge.EVENT_BUS.register(new com.angelavatar.mods.capability.modules.SurvivalReflex());
             NeoForge.EVENT_BUS.addListener(com.angelavatar.mods.command.AngelAvatarCommands::register);
         }
     }
