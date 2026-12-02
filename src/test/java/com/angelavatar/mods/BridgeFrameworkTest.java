@@ -1,0 +1,306 @@
+package com.angelavatar.mods;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+import com.angelavatar.mods.bridge.AvatarBridgeClient;
+import com.angelavatar.mods.bridge.BridgeEnvelope;
+import com.angelavatar.mods.capability.AvatarRuntimeContext;
+import com.angelavatar.mods.capability.Capability;
+import com.angelavatar.mods.capability.CapabilityRegistry;
+import com.angelavatar.mods.capability.CapabilityResult;
+import com.angelavatar.mods.capability.CapabilitySet;
+import com.angelavatar.mods.capability.modules.BuiltinCapabilities;
+import com.angelavatar.mods.entity.AngelFakePlayer;
+
+/**
+ * v0.3 AstrBot WS 桥接层无 GUI 单元测试与本地回环联调套件。
+ */
+public final class BridgeFrameworkTest {
+
+    public static void main(String[] args) throws Exception {
+        testEnvelopeCodecAndValidation();
+        testNormalizeWsUri();
+        testWsAuthSuccessAndCapabilitiesRuntimeAndTasks();
+        testWsAuthRejected();
+        System.out.println("ALL 4 v0.3 BRIDGE FRAMEWORK TESTS PASSED.");
+    }
+
+    private static void testEnvelopeCodecAndValidation() {
+        BridgeEnvelope env = BridgeEnvelope.c2s(BridgeEnvelope.TYPE_AUTH, Map.of("astrbot_id", "bot_1", "token", "sec"));
+        String json = env.toJson();
+        BridgeEnvelope parsed = BridgeEnvelope.parse(json);
+        assertEq(1, parsed.v(), "协议版本应为 1");
+        assertEq("c2s", parsed.dir(), "方向应为 c2s");
+        assertEq("auth", parsed.type(), "类型应为 auth");
+        assertEq("bot_1", parsed.payload().get("astrbot_id"), "astrbot_id 应还原");
+
+        assertThrows(() -> BridgeEnvelope.parse("{\"v\":2,\"id\":\"1\",\"type\":\"auth\"}"),
+                IllegalArgumentException.class, "不支持的协议版本应报错");
+        assertThrows(() -> BridgeEnvelope.parse("{\"v\":1,\"id\":\"1\",\"type\":\"unknown_type\"}"),
+                IllegalArgumentException.class, "未知消息类型应报错");
+    }
+
+    private static void testNormalizeWsUri() {
+        assertEq("ws://127.0.0.1:6199/", AvatarBridgeClient.normalizeWsUri("ws://127.0.0.1:6199").toString(),
+                "无路径时应自动补 /");
+        assertEq("ws://127.0.0.1:6199/", AvatarBridgeClient.normalizeWsUri("ws://127.0.0.1:6199/").toString(),
+                "已有 / 时保持不变");
+        assertThrows(() -> AvatarBridgeClient.normalizeWsUri("  "), IllegalArgumentException.class, "空 URL 应报错");
+    }
+
+    private static void testWsAuthSuccessAndCapabilitiesRuntimeAndTasks() throws Exception {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        BuiltinCapabilities.registerAll(registry);
+        CapabilitySet capSet = new CapabilitySet("angel_ws", registry);
+        AvatarRuntimeContext runtimeCtx = new AvatarRuntimeContext() {
+            @Override public String playerId() { return "angel_ws"; }
+            @Override public long gameTime() { return 100L; }
+            @Override public AngelFakePlayer fakePlayer() { return null; }
+            @Override public CapabilitySet capabilitySet() { return capSet; }
+        };
+
+        try (MiniWsServer server = new MiniWsServer()) {
+            server.start();
+            BlockingQueue<List<AvatarBridgeClient.IncomingTask>> receivedTasks = new LinkedBlockingQueue<>();
+
+            AvatarBridgeClient client = new AvatarBridgeClient(
+                    "angel_ws",
+                    "bot_ws_01",
+                    "ws://127.0.0.1:" + server.port(),
+                    "secret-123",
+                    "26.1.2",
+                    "1.0.0",
+                    capSet::exportEnabledJsonSchema,
+                    () -> capSet.exportRuntimeStateForModel(100L, true),
+                    receivedTasks::offer
+            );
+
+            try {
+                client.start();
+
+                // 1. 校验首帧 auth
+                BridgeEnvelope auth = BridgeEnvelope.parse(server.takeText(5));
+                assertEq(BridgeEnvelope.TYPE_AUTH, auth.type(), "首帧必须为 auth");
+                assertEq("bot_ws_01", auth.payload().get("astrbot_id"), "auth astrbot_id");
+                assertEq("secret-123", auth.payload().get("token"), "auth token");
+
+                // 2. 服务端返回 auth_result(ok=true)
+                server.sendText(BridgeEnvelope.s2c(BridgeEnvelope.TYPE_AUTH_RESULT,
+                        Map.of("ok", true, "astrbot_id", "bot_ws_01", "protocol", 1)).toJson());
+
+                // 3. 模组自动上报 capabilities 与 runtime
+                BridgeEnvelope capReport = BridgeEnvelope.parse(server.takeText(5));
+                assertEq(BridgeEnvelope.TYPE_STATE_REPORT, capReport.type(), "应收到 capabilities 上报");
+                assertEq("capabilities", capReport.payload().get("kind"), "kind 应为 capabilities");
+
+                BridgeEnvelope rtReport = BridgeEnvelope.parse(server.takeText(5));
+                assertEq("runtime", rtReport.payload().get("kind"), "kind 应为 runtime");
+                assertEq(AvatarBridgeClient.State.CONNECTED, client.state(), "客户端应进入 CONNECTED 状态");
+
+                // 4. 服务端下发任务队列 action -> 模组路由至 CapabilitySet -> done_task_q 记录终态
+                server.sendText(BridgeEnvelope.s2c(BridgeEnvelope.TYPE_ACTION, Map.of(
+                        "tasks", List.of(Map.of("action", "say", "args", Map.of("text", "hello")))
+                )).toJson());
+
+                List<AvatarBridgeClient.IncomingTask> tasks = receivedTasks.poll(5, TimeUnit.SECONDS);
+                assertTrue(tasks != null && tasks.size() == 1, "应收到 1 条下行任务");
+                Capability cap = registry.findByName(tasks.get(0).action()).orElseThrow();
+                CapabilityResult res = capSet.execute(cap.id(), tasks.get(0).args(), runtimeCtx, 0L, 0L);
+                assertTrue(res.isOk(), "say 任务应执行成功");
+
+                // 5. 再次上报 runtime，done 队列应包含已完成的 say
+                client.sendStateReport("runtime", "periodic", capSet.exportRuntimeStateForModel(101L, true));
+                BridgeEnvelope rtAfter = BridgeEnvelope.parse(server.takeText(5));
+                String rtJson = rtAfter.toJson();
+                assertTrue(rtJson.contains("\"action\":\"say\",\"status\":\"completed\""), "done 队列应包含已完成的 say");
+            } finally {
+                client.stop();
+            }
+        }
+    }
+
+    private static void testWsAuthRejected() throws Exception {
+        try (MiniWsServer server = new MiniWsServer()) {
+            server.start();
+            AvatarBridgeClient client = new AvatarBridgeClient(
+                    "angel_bad", "bot_bad", "ws://127.0.0.1:" + server.port(),
+                    "wrong-token", "26.1.2", "1.0.0",
+                    Map::of, Map::of, tasks -> {}
+            );
+            try {
+                client.start();
+                server.takeText(5); // auth
+                server.sendText(BridgeEnvelope.s2c(BridgeEnvelope.TYPE_AUTH_RESULT,
+                        Map.of("ok", false, "error", "token 无效")).toJson());
+
+                long deadline = System.currentTimeMillis() + 3000L;
+                while (client.state() != AvatarBridgeClient.State.AUTH_REJECTED && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(20L);
+                }
+                assertEq(AvatarBridgeClient.State.AUTH_REJECTED, client.state(), "鉴权失败应进入 AUTH_REJECTED");
+                assertTrue(client.lastError().contains("token 无效"), "应记录失败原因");
+            } finally {
+                client.stop();
+            }
+        }
+    }
+
+    /** 轻量级纯 Java RFC 6455 测试用 WebSocket 服务端。 */
+    private static final class MiniWsServer implements AutoCloseable {
+        private ServerSocket serverSocket;
+        private Socket clientSocket;
+        private InputStream in;
+        private OutputStream out;
+        private final BlockingQueue<String> incoming = new LinkedBlockingQueue<>();
+        private Thread acceptThread;
+
+        void start() throws IOException {
+            serverSocket = new ServerSocket(0);
+            acceptThread = new Thread(this::runLoop, "mini-ws-server");
+            acceptThread.setDaemon(true);
+            acceptThread.start();
+        }
+
+        int port() {
+            return serverSocket.getLocalPort();
+        }
+
+        String takeText(long timeoutSec) throws InterruptedException {
+            String msg = incoming.poll(timeoutSec, TimeUnit.SECONDS);
+            if (msg == null) {
+                throw new AssertionError("等待客户端 WS 消息超时");
+            }
+            return msg;
+        }
+
+        synchronized void sendText(String text) throws IOException {
+            byte[] data = text.getBytes(StandardCharsets.UTF_8);
+            ByteArrayOutputStream frame = new ByteArrayOutputStream();
+            frame.write(0x81); // FIN + text
+            if (data.length <= 125) {
+                frame.write(data.length);
+            } else {
+                frame.write(126);
+                frame.write((data.length >> 8) & 0xFF);
+                frame.write(data.length & 0xFF);
+            }
+            frame.write(data);
+            out.write(frame.toByteArray());
+            out.flush();
+        }
+
+        private void runLoop() {
+            try {
+                clientSocket = serverSocket.accept();
+                in = clientSocket.getInputStream();
+                out = clientSocket.getOutputStream();
+
+                StringBuilder headers = new StringBuilder();
+                int b;
+                while ((b = in.read()) != -1) {
+                    headers.append((char) b);
+                    if (headers.toString().endsWith("\r\n\r\n")) {
+                        break;
+                    }
+                }
+                String key = "";
+                for (String line : headers.toString().split("\r\n")) {
+                    if (line.toLowerCase().startsWith("sec-websocket-key:")) {
+                        key = line.substring("sec-websocket-key:".length()).trim();
+                        break;
+                    }
+                }
+                byte[] hash = MessageDigest.getInstance("SHA-1")
+                        .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(StandardCharsets.UTF_8));
+                String accept = Base64.getEncoder().encodeToString(hash);
+                String resp = "HTTP/1.1 101 Switching Protocols\r\n"
+                        + "Upgrade: websocket\r\n"
+                        + "Connection: Upgrade\r\n"
+                        + "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
+                out.write(resp.getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+
+                while (!clientSocket.isClosed()) {
+                    int first = in.read();
+                    if (first == -1) {
+                        break;
+                    }
+                    int opcode = first & 0x0F;
+                    int second = in.read();
+                    if (second == -1) {
+                        break;
+                    }
+                    boolean masked = (second & 0x80) != 0;
+                    int len = second & 0x7F;
+                    if (len == 126) {
+                        len = ((in.read() & 0xFF) << 8) | (in.read() & 0xFF);
+                    }
+                    byte[] mask = new byte[4];
+                    if (masked) {
+                        in.readNBytes(mask, 0, 4);
+                    }
+                    byte[] payload = in.readNBytes(len);
+                    if (masked) {
+                        for (int i = 0; i < payload.length; i++) {
+                            payload[i] ^= mask[i % 4];
+                        }
+                    }
+                    if (opcode == 0x8) {
+                        break;
+                    }
+                    if (opcode == 0x1) {
+                        incoming.offer(new String(payload, StandardCharsets.UTF_8));
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (clientSocket != null) {
+                clientSocket.close();
+            }
+            if (serverSocket != null) {
+                serverSocket.close();
+            }
+        }
+    }
+
+    private static void assertEq(Object expected, Object actual, String msg) {
+        if (expected == null ? actual != null : !expected.equals(actual)) {
+            throw new AssertionError(msg + " | expected=" + expected + ", actual=" + actual);
+        }
+    }
+
+    private static void assertTrue(boolean cond, String msg) {
+        if (!cond) {
+            throw new AssertionError(msg);
+        }
+    }
+
+    private static void assertThrows(Runnable runnable, Class<? extends Throwable> expected, String msg) {
+        try {
+            runnable.run();
+        } catch (Throwable t) {
+            if (expected.isInstance(t)) {
+                return;
+            }
+            throw new AssertionError(msg + " | 抛出异常类型不符: " + t.getClass().getName(), t);
+        }
+        throw new AssertionError(msg + " | 未抛出预期异常 " + expected.getSimpleName());
+    }
+}

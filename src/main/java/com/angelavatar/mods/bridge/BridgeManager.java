@@ -1,0 +1,122 @@
+package com.angelavatar.mods.bridge;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.slf4j.Logger;
+
+import com.mojang.logging.LogUtils;
+
+import net.minecraft.server.MinecraftServer;
+
+import com.angelavatar.mods.capability.AvatarRuntimeContext;
+import com.angelavatar.mods.capability.Capability;
+import com.angelavatar.mods.capability.CapabilityResult;
+import com.angelavatar.mods.capability.CapabilitySet;
+import com.angelavatar.mods.capability.CompletedTask;
+import com.angelavatar.mods.config.AvatarConfig;
+import com.angelavatar.mods.config.ModelEntry;
+import com.angelavatar.mods.entity.AngelFakePlayer;
+import com.angelavatar.mods.entity.AvatarManager;
+
+/**
+ * 服务端 AstrBot WS 桥接管理器（按 {@code player_id} 管理 {@link AvatarBridgeClient} 生命周期）。
+ */
+public final class BridgeManager {
+
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final Map<String, AvatarBridgeClient> CLIENTS = new ConcurrentHashMap<>();
+
+    private BridgeManager() {
+    }
+
+    /** 为所有配置了 {@code astrbot_url} 与 {@code astrbot_id} 的假人启动 WS 客户端。 */
+    public static void startAll(MinecraftServer server, List<ModelEntry> models, String modVersion) {
+        stopAll();
+        String mcVersion = server.getServerVersion();
+        for (ModelEntry model : models) {
+            if (model.astrbotUrl().isEmpty() || model.astrbotId().isEmpty()) {
+                continue;
+            }
+            String token = AvatarConfig.resolveToken(model);
+            String playerId = model.playerId();
+
+            AvatarBridgeClient client = new AvatarBridgeClient(
+                    playerId,
+                    model.astrbotId(),
+                    model.astrbotUrl(),
+                    token,
+                    mcVersion,
+                    modVersion,
+                    () -> AvatarManager.findByPlayerId(playerId)
+                            .map(p -> p.getCapabilitySet().exportEnabledJsonSchema())
+                            .orElse(null),
+                    () -> AvatarManager.findByPlayerId(playerId)
+                            .map(p -> p.getCapabilitySet().exportRuntimeStateForModel(p.level().getGameTime(), true))
+                            .orElse(null),
+                    tasks -> server.execute(() -> executeIncomingTasks(playerId, tasks))
+            );
+            CLIENTS.put(playerId, client);
+            client.start();
+        }
+    }
+
+    public static void stopAll() {
+        for (AvatarBridgeClient client : CLIENTS.values()) {
+            client.stop();
+        }
+        CLIENTS.clear();
+    }
+
+    public static Optional<AvatarBridgeClient> findClient(String playerId) {
+        return playerId == null ? Optional.empty() : Optional.ofNullable(CLIENTS.get(playerId));
+    }
+
+    /** 能力启用/禁用状态变化时，主动向插件重新上报一次能力集。 */
+    public static void notifyCapabilitiesChanged(String playerId) {
+        findClient(playerId).ifPresent(client -> AvatarManager.findByPlayerId(playerId).ifPresent(player ->
+                client.sendStateReport("capabilities", "delta", player.getCapabilitySet().exportEnabledJsonSchema())));
+    }
+
+    /** 在 MC 服务端主线程将插件下发的 {@code tasks} 依次路由至目标假人 {@link CapabilitySet}。 */
+    public static void executeIncomingTasks(String playerId, List<AvatarBridgeClient.IncomingTask> tasks) {
+        AngelFakePlayer player = AvatarManager.findByPlayerId(playerId).orElse(null);
+        if (player == null) {
+            LOGGER.warn("收到下发任务但假人 {} 当前不在线。", playerId);
+            return;
+        }
+        CapabilitySet set = player.getCapabilitySet();
+        AvatarRuntimeContext ctx = player.createRuntimeContext();
+
+        for (AvatarBridgeClient.IncomingTask incoming : tasks) {
+            Capability cap = set.registry().findByName(incoming.action()).orElse(null);
+            if (cap == null) {
+                LOGGER.warn("假人 {} 收到未知动作原语: {}", playerId, incoming.action());
+                continue;
+            }
+            CapabilityResult res = set.execute(cap.id(), incoming.args(), ctx, incoming.startTime(), incoming.endTime());
+            if (!res.isOk()) {
+                LOGGER.debug("假人 {} 下行动作 {} 被拒绝/失败: {}", playerId, incoming.action(), res.message());
+            }
+        }
+    }
+
+    /** 供 {@link GameEventForwarder} 向所有已连接的假人客户端广播游戏事件（如聊天、玩家进出）。 */
+    public static void broadcastGameEvent(String eventName, Map<String, Object> data) {
+        for (AvatarBridgeClient client : CLIENTS.values()) {
+            client.sendGameEvent(eventName, data);
+        }
+    }
+
+    /** 向指定假人的桥接客户端发送事件（如受击、死亡）。 */
+    public static void sendGameEvent(String playerId, String eventName, Map<String, Object> data) {
+        findClient(playerId).ifPresent(client -> client.sendGameEvent(eventName, data));
+    }
+
+    /** 向指定假人的桥接客户端上报运行态/位置/生命。 */
+    public static void sendStateReport(String playerId, String kind, String reason, Map<String, Object> data) {
+        findClient(playerId).ifPresent(client -> client.sendStateReport(kind, reason, data));
+    }
+}

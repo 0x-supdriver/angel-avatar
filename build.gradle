@@ -214,6 +214,14 @@ tasks.register('verifyFramework', JavaExec) {
     dependsOn tasks.named('compileTestJava')
 }
 
+tasks.register('verifyBridge', JavaExec) {
+    group = 'verification'
+    description = '运行无 GUI 的 v0.3 WS 桥接与握手回环测试'
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.main.compileClasspath
+    mainClass = 'com.angelavatar.mods.BridgeFrameworkTest'
+    dependsOn tasks.named('compileTestJava')
+}
+
 // IDEA no longer automatically downloads sources/javadoc jars for dependencies, so we need to explicitly enable the behavior.
 idea {
     module {
