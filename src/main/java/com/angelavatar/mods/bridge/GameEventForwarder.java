@@ -92,15 +92,18 @@ public final class GameEventForwarder {
                 if (!policy.periodic() && !policy.onChange()) {
                     continue;
                 }
-                boolean consumeDone = "runtime".equals(target);
-                Map<String, Object> data = TelemetryCollectors.collect(fake, target, Map.of(), consumeDone);
+                // 评估阶段不消费 done_task_q，避免因限速/防抖/未到周期而丢失完成态任务
+                Map<String, Object> data = TelemetryCollectors.collect(fake, target, Map.of(), false);
                 String reason = scheduler.evaluate(playerId, target, tickCounter, policy, config, data);
                 if (reason != null) {
+                    Map<String, Object> payloadToSend = "runtime".equals(target)
+                            ? TelemetryCollectors.collect(fake, target, Map.of(), true)
+                            : data;
                     if (config.debug()) {
                         com.angelavatar.mods.AngelAvatarMod.LOGGER.info(
                                 "[Telemetry-Debug] report player={} target={} reason={}", playerId, target, reason);
                     }
-                    BridgeManager.sendStateReport(playerId, target, reason, data);
+                    BridgeManager.sendStateReport(playerId, target, reason, payloadToSend);
                 }
             }
 

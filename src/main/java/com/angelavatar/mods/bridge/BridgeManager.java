@@ -50,15 +50,25 @@ public final class BridgeManager {
                     token,
                     mcVersion,
                     modVersion,
-                    () -> AvatarManager.findByPlayerId(playerId)
+                    () -> supplyOnServerThread(server, () -> AvatarManager.findByPlayerId(playerId)
                             .map(p -> p.getCapabilitySet().exportEnabledJsonSchema())
-                            .orElse(null),
-                    () -> AvatarManager.findByPlayerId(playerId)
+                            .orElse(null)),
+                    () -> supplyOnServerThread(server, () -> AvatarManager.findByPlayerId(playerId)
                             .map(p -> p.getCapabilitySet().exportRuntimeStateForModel(p.level().getGameTime(), true))
-                            .orElse(null),
+                            .orElse(null)),
                     tasks -> server.execute(() -> executeIncomingTasks(playerId, tasks))
             );
-            client.setQueryHandler(TelemetryCollectors::handleQuery);
+            client.setQueryHandler((pid, target, params) -> {
+                Map<String, Object> res = supplyOnServerThread(server,
+                        () -> TelemetryCollectors.handleQuery(pid, target, params));
+                if (res == null) {
+                    Map<String, Object> err = new java.util.LinkedHashMap<>();
+                    err.put("ok", false);
+                    err.put("error", "server_thread_timeout");
+                    return err;
+                }
+                return res;
+            });
             CLIENTS.put(playerId, client);
             client.start();
         }
@@ -119,5 +129,25 @@ public final class BridgeManager {
     /** 向指定假人的桥接客户端上报运行态/位置/生命。 */
     public static void sendStateReport(String playerId, String kind, String reason, Map<String, Object> data) {
         findClient(playerId).ifPresent(client -> client.sendStateReport(kind, reason, data));
+    }
+
+    /** 将对 MC 服务端世界/实体/能力集的读取统一切换回主线程执行，避免跨线程并发风险。 */
+    private static <T> T supplyOnServerThread(MinecraftServer server, java.util.function.Supplier<T> supplier) {
+        if (server == null) {
+            return null;
+        }
+        if (server.isSameThread()) {
+            return supplier.get();
+        }
+        try {
+            return server.submit(supplier::get).get(2, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOGGER.warn("主线程状态采样被中断：{}", e.toString());
+            return null;
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            LOGGER.warn("主线程状态采样超时或失败：{}", e.toString());
+            return null;
+        }
     }
 }

@@ -311,23 +311,25 @@ public final class AvatarBridgeClient {
                 ? (Map<String, Object>) rawParams
                 : Map.of();
 
-        Map<String, Object> result;
-        if (queryHandler == null) {
-            result = new LinkedHashMap<>();
-            result.put("ok", false);
-            result.put("error", "query_handler_not_configured");
-        } else {
-            try {
-                result = new LinkedHashMap<>(queryHandler.handle(playerId, target, params));
-            } catch (RuntimeException e) {
+        scheduler.execute(() -> {
+            Map<String, Object> result;
+            if (queryHandler == null) {
                 result = new LinkedHashMap<>();
                 result.put("ok", false);
-                result.put("error", "query_failed: " + e.getMessage());
+                result.put("error", "query_handler_not_configured");
+            } else {
+                try {
+                    result = new LinkedHashMap<>(queryHandler.handle(playerId, target, params));
+                } catch (RuntimeException e) {
+                    result = new LinkedHashMap<>();
+                    result.put("ok", false);
+                    result.put("error", "query_failed: " + e.getMessage());
+                }
             }
-        }
-        result.put("request_id", requestId);
-        result.put("target", target);
-        sendEnvelope(BridgeEnvelope.c2s(BridgeEnvelope.TYPE_QUERY_RESULT, result));
+            result.put("request_id", requestId);
+            result.put("target", target);
+            sendEnvelope(BridgeEnvelope.c2s(BridgeEnvelope.TYPE_QUERY_RESULT, result));
+        });
     }
 
     private void handleAuthResult(Map<String, Object> payload) {
@@ -346,13 +348,18 @@ public final class AvatarBridgeClient {
         lastError = "";
         LOGGER.info("假人 {}（astrbot_id={}）WS 鉴权接入成功。", playerId, astrbotId);
 
-        // 建连/重连后主动上报一次能力集与运行时状态
-        if (capabilitiesSupplier != null) {
-            sendStateReport("capabilities", "delta", capabilitiesSupplier.get());
-        }
-        if (runtimeStateSupplier != null) {
-            sendStateReport("runtime", "delta", runtimeStateSupplier.get());
-        }
+        // 建连/重连后异步上报一次能力集与运行时状态（避免在 WS IO 线程阻塞等待 MC 主线程）
+        scheduler.execute(() -> {
+            if (state != State.CONNECTED) {
+                return;
+            }
+            if (capabilitiesSupplier != null) {
+                sendStateReport("capabilities", "delta", capabilitiesSupplier.get());
+            }
+            if (runtimeStateSupplier != null) {
+                sendStateReport("runtime", "delta", runtimeStateSupplier.get());
+            }
+        });
         startHeartbeat();
     }
 
@@ -371,11 +378,6 @@ public final class AvatarBridgeClient {
                         tasks.add(parsed);
                     }
                 }
-            }
-        } else if (payload.containsKey("action")) {
-            IncomingTask parsed = parseSingleTask(payload);
-            if (parsed != null) {
-                tasks.add(parsed);
             }
         }
 
@@ -398,8 +400,6 @@ public final class AvatarBridgeClient {
         Object argsObj = map.get("args");
         if (argsObj instanceof Map<?, ?> rawArgs) {
             args = new LinkedHashMap<>((Map<String, Object>) rawArgs);
-        } else if (map.get("params") instanceof Map<?, ?> rawParams) {
-            args = new LinkedHashMap<>((Map<String, Object>) rawParams);
         }
         long startTime = toLong(map.get("start_time"));
         long endTime = toLong(map.get("end_time"));
