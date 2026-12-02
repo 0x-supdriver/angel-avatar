@@ -121,15 +121,23 @@
 - 皮肤通过 Fox 同步给所有客户端；客户端重载资源、重新进服后外观保持一致。
 
 
-#### 内置行为AI层
+#### 内置行为AI层（已按 v0.2 定稿同步）
 
-1. 行为AI模块：包括各个子模块的编排和能力集上报
-    1. 寻路AI模块
-    2. ysm表情触发模块
-    3. 特殊动作触发模块（比如反复shift）
-    4. 游戏内对话模块（对话框+气泡）
-    5. 游戏内容执行模块（砍树，收菜，喂小动物）
-    6. 拟人动作执行模块（逛街，翻箱倒柜，放方块）
+- **架构原则**：核心框架按**类**组织，不额外拆模块；具体动作能力按**平级子模块**划分，并与 8 位能力 ID 码段（高 4 位子模块号 `0x0`–`0xF` + 低 4 位能力序号 `0x0`–`0xF`）一一对应。
+- **核心类**：
+  1. `Capability` / `CapabilityHandler`：统一能力元数据与执行回调接口（瞬时动作直接返回 `SUCCESS`，持续动作创建 `Task` 交由主线程调度）。
+  2. `CapabilityRegistry` / `CapabilitySet`：服务端只读注册表母版 + 假人实例 1:1 私有能力集；支持单项或按子模块码段批量启停、冷却维护，并支持向 LLM 导出紧凑 JSON Schema 能力集（不含 `handler`、禁用项与示例）。
+  3. `CommandSet` / `AngelAvatarCommands`：假人实例私有指令集（`hash_map<string, int>`）与统一指令入口，不含决策逻辑。
+  4. `RuntimeContext` / `Task` / `CompletedTask`：挂载于 `AngelFakePlayer.tick()`，维护 `task_q`（等待队列）、`cur_task_q`（按 `channel` 互斥的并行队列）与 `done_task_q`（有界完成态队列），支持 `start_time` 过期跳过、`end_time` 强停与精简紧凑 JSON 运行态上报。
+- **能力子模块划分**：
+  - `0x0` 通用与流控（Core）：`wait`、`stop_all`
+  - `0x1` 移动与寻路（Locomotion）：`move`、`follow`、`wander`、`posture`、`flee`
+  - `0x2` 视线与朝向（Head）：`look_at`、`look_dir`
+  - `0x3` 交互与战斗（Interaction）：`interact_block`、`interact_entity`、`use_item`、`attack`
+  - `0x4` 背包与生存（Inventory）：`select_slot`、`equip`、`drop`、`eat`
+  - `0x5` 交流与演出（Social）：`say`、`emote`
+  - `0x6` 世界编辑与生产（World，二阶段扩展）：`mine`、`place`
+  - `0x7` 预设复合动作（Preset，后续扩展）：`shift_dance` 等模组内置预设动作
 
 #### astr插件兼容层
 
@@ -174,8 +182,11 @@ TODO
 
 ### 6.1 指令集
 
-- 指定假人上线: `/agela <player_id> online`
-- 指定假人下线: `/agela <player_id> offline`
+统一根指令前缀 `/angela`，第一参数固定为 `<player_id>`（默认 OP2 权限）：
+
+- 为假人应用 YSM 模型：`/angela <player_id> model`
+- 假人能力控制：`/angela <player_id> <action> <act> [args...]`（`act` 支持 `act | stop | enable | disable | status`，`[args...]` 采用 `key=value` 格式）
+- 指定假人上线/下线（规划预留）：`/angela <player_id> online` / `/angela <player_id> offline`
 
 ### 6.2 通信通道
 
