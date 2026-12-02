@@ -27,5 +27,7 @@ public final class BuiltinCapabilities {
         LocomotionCapabilities.registerAll(registry);
         HeadCapabilities.registerAll(registry);
         SocialCapabilities.registerAll(registry);
+        InteractionCapabilities.registerAll(registry);
+        InventoryCapabilities.registerAll(registry);
     }
 }

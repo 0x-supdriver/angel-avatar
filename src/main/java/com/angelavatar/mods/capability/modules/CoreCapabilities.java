@@ -48,6 +48,36 @@ public final class CoreCapabilities {
                 List.of(),
                 CoreCapabilities::handleStopAll
         ));
+
+        registry.register(new Capability(
+                0x00000003,
+                "run_command",
+                "以假人身份执行一条 Minecraft 指令（无需带前导斜杠）",
+                CapabilityChannel.NONE,
+                true,
+                false,
+                10,
+                List.of(
+                        ParamSchema.required("command", ParamSchema.ParamType.STRING, "len:1..256")
+                ),
+                CoreCapabilities::handleRunCommand
+        ));
+    }
+
+    private static CapabilityResult handleRunCommand(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+        var player = ctx.fakePlayer();
+        if (player == null || player.level().getServer() == null) {
+            return CapabilityResult.failed("假人未上线或服务端不可用。");
+        }
+        String cmd = String.valueOf(args.get("command")).trim();
+        if (cmd.startsWith("/")) {
+            cmd = cmd.substring(1);
+        }
+        if (cmd.isEmpty()) {
+            return CapabilityResult.failed("指令不能为空。");
+        }
+        player.level().getServer().getCommands().performPrefixedCommand(player.createCommandSourceStack(), cmd);
+        return CapabilityResult.success("已执行指令：/" + cmd);
     }
 
     private static CapabilityResult handleStopAll(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {

@@ -88,6 +88,34 @@ public final class LocomotionCapabilities {
                 ),
                 new PostureHandler()
         ));
+
+        registry.register(new Capability(
+                0x00100004,
+                "wander",
+                "在当前位置周围随机漫步一小段距离",
+                CapabilityChannel.LOCOMOTION,
+                true,
+                true,
+                20,
+                List.of(
+                        ParamSchema.optional("radius", ParamSchema.ParamType.FLOAT, 6.0D, "2..16")
+                ),
+                new WanderHandler()
+        ));
+
+        registry.register(new Capability(
+                0x00100005,
+                "flee",
+                "向远离最近威胁（或指定方向）的方向疾跑逃离",
+                CapabilityChannel.LOCOMOTION,
+                true,
+                true,
+                20,
+                List.of(
+                        ParamSchema.optional("distance", ParamSchema.ParamType.FLOAT, 10.0D, "4..24")
+                ),
+                new FleeHandler()
+        ));
     }
 
     private static final class MoveHandler implements CapabilityHandler {
@@ -268,6 +296,89 @@ public final class LocomotionCapabilities {
             if (player != null) {
                 player.setShiftKeyDown(false);
             }
+        }
+    }
+
+    private static final class WanderHandler implements CapabilityHandler {
+        private final MoveHandler delegate = new MoveHandler();
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            double radius = args.get("radius") instanceof Number n ? n.doubleValue() : 6.0D;
+            double angle = player.getRandom().nextDouble() * Math.PI * 2.0D;
+            double dist = 2.0D + player.getRandom().nextDouble() * Math.max(1.0D, radius - 2.0D);
+            double tx = player.getX() + Math.cos(angle) * dist;
+            double tz = player.getZ() + Math.sin(angle) * dist;
+            Map<String, Object> moveArgs = Map.of("x", tx, "y", player.getY(), "z", tz, "mode", "walk");
+            return delegate.start(ctx, task, moveArgs);
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            return delegate.tick(ctx, task);
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            delegate.onCancel(ctx, task);
+        }
+    }
+
+    private static final class FleeHandler implements CapabilityHandler {
+        private final MoveHandler delegate = new MoveHandler();
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            double dist = args.get("distance") instanceof Number n ? n.doubleValue() : 10.0D;
+            var threat = player.level().getEntitiesOfClass(
+                    net.minecraft.world.entity.LivingEntity.class,
+                    player.getBoundingBox().inflate(12.0D),
+                    e -> e != player && e.isAlive()
+            ).stream().min(java.util.Comparator.comparingDouble(e -> e.distanceToSqr(player))).orElse(null);
+
+            double dx;
+            double dz;
+            if (threat != null) {
+                dx = player.getX() - threat.getX();
+                dz = player.getZ() - threat.getZ();
+                double len = Math.hypot(dx, dz);
+                if (len < 0.01D) {
+                    dx = 1.0D;
+                    dz = 0.0D;
+                } else {
+                    dx /= len;
+                    dz /= len;
+                }
+            } else {
+                double angle = player.getRandom().nextDouble() * Math.PI * 2.0D;
+                dx = Math.cos(angle);
+                dz = Math.sin(angle);
+            }
+            Map<String, Object> moveArgs = Map.of(
+                    "x", player.getX() + dx * dist,
+                    "y", player.getY(),
+                    "z", player.getZ() + dz * dist,
+                    "mode", "sprint"
+            );
+            return delegate.start(ctx, task, moveArgs);
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            return delegate.tick(ctx, task);
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            delegate.onCancel(ctx, task);
         }
     }
 }
