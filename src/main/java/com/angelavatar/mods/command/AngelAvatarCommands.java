@@ -233,23 +233,14 @@ public final class AngelAvatarCommands {
         }));
         boolean applied = FakePlayerAppearanceService.apply(actor, targetUuid, targetModel, "-");
         if (applied) {
-            AvatarManager.findByPlayerId(playerId).ifPresent(fake -> ModelInfoCapability.get(fake).ifPresent(cap -> {
-                cap.setDisabled(false);
-                cap.markDirty();
-                fake.syncData(com.micaftic.morpher.neoforge.NeoForgeCapabilityTypes.MODEL_INFO.get());
-                cap.createSyncMessage(fake, true).ifPresent(
-                        com.micaftic.morpher.network.NetworkHandler::sendToAll);
-            }));
+            // 原地静默重建实体（不刷进出提示），确保客户端 Fox 渲染器立刻刷新为新模型
+            com.angelavatar.mods.entity.FakeAvatarSpawner.silentRefreshInPlace(
+                    context.getSource().getServer(), playerId, targetModel);
             context.getSource().sendSuccess(
                     () -> Component.literal("已为假人 " + playerId + " 应用模型 " + targetModel + "。"), true);
         } else {
-            AvatarManager.findByPlayerId(playerId).ifPresent(fake -> ModelInfoCapability.get(fake).ifPresent(cap -> {
-                cap.setDisabled(true);
-                cap.markDirty();
-                fake.syncData(com.micaftic.morpher.neoforge.NeoForgeCapabilityTypes.MODEL_INFO.get());
-                cap.createSyncMessage(fake, true).ifPresent(
-                        com.micaftic.morpher.network.NetworkHandler::sendToAll);
-            }));
+            com.angelavatar.mods.entity.FakeAvatarSpawner.silentRefreshInPlace(
+                    context.getSource().getServer(), playerId, "");
             context.getSource().sendFailure(
                     Component.literal("应用模型 " + targetModel + " 失败，假人 " + playerId + " 已降级保留 2D 皮肤。"));
         }
@@ -338,7 +329,7 @@ public final class AngelAvatarCommands {
             context.getSource().sendFailure(Component.literal("假人 " + playerId + " 当前不在线。"));
             return 0;
         }
-        context.getSource().sendSuccess(() -> Component.literal("已下线假人 " + playerId + "（坐标已保存）。"), true);
+        context.getSource().sendSuccess(() -> Component.literal("已下线假人 " + playerId + "。"), true);
         return Command.SINGLE_SUCCESS;
     }
 

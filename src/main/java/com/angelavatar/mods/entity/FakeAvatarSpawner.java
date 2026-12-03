@@ -83,8 +83,91 @@ public final class FakeAvatarSpawner {
         player.getCapabilitySet().runtime().stopAll(player.getCapabilitySet(), player.createRuntimeContext());
         AvatarManager.unregister(playerId);
         server.getPlayerList().remove(player);
-        LOGGER.info("假人 {}（player_id={}）已下线并保存原地坐标。", player.getDisplayName().getString(), playerId);
+        server.getPlayerList().broadcastSystemMessage(
+                net.minecraft.network.chat.Component.translatable("multiplayer.player.left", player.getDisplayName())
+                        .withStyle(net.minecraft.ChatFormatting.YELLOW),
+                false
+        );
+        LOGGER.info("假人 {}（player_id={}）已下线。", player.getDisplayName().getString(), playerId);
         return true;
+    }
+
+    /**
+     * 原地静默重建假人实体（保留当前坐标、朝向、血量、饱食度与完整物品栏，不广播进出提示），
+     * 用于在切换 Fox/YSM 模型后强制客户端以新 {@code entityId} 立即刷新 3D 模型渲染。
+     */
+    public static void silentRefreshInPlace(MinecraftServer server, String playerId, String appliedModelId) {
+        var opt = AvatarManager.findByPlayerId(playerId);
+        var model = com.angelavatar.mods.config.AvatarConfig.findByPlayerId(playerId);
+        if (opt.isEmpty() || model == null) {
+            return;
+        }
+        AngelFakePlayer old = opt.get();
+        ServerLevel targetLevel = old.level();
+        Vec3 pos = old.position();
+        float yaw = old.getYRot();
+        float pitch = old.getXRot();
+        Vec3 home = old.getHome();
+        float hp = old.getHealth();
+        int food = old.getFoodData().getFoodLevel();
+        float sat = old.getFoodData().getSaturationLevel();
+        GameProfile profile = old.getGameProfile();
+
+        var oldInv = old.getInventory();
+        List<net.minecraft.world.item.ItemStack> savedInv = new java.util.ArrayList<>(oldInv.getContainerSize());
+        for (int i = 0; i < oldInv.getContainerSize(); i++) {
+            savedInv.add(oldInv.getItem(i).copy());
+        }
+
+        old.getCapabilitySet().runtime().stopAll(old.getCapabilitySet(), old.createRuntimeContext());
+        AvatarManager.unregister(playerId);
+        server.getPlayerList().remove(old);
+
+        int healthLimit = com.angelavatar.mods.config.AvatarConfig.settings.healthLimit();
+        AngelFakePlayer fresh = new AngelFakePlayer(server, targetLevel, profile,
+                createFullSkinClientInfo(), model.playerId(), model.displayName());
+        fresh.setHome(home);
+
+        FakeClientConnection fakeConn = new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
+        fakeConn.bindOwner(fresh);
+        SUPPRESS_JOIN_BROADCAST.set(Boolean.TRUE);
+        try {
+            server.getPlayerList()
+                    .placeNewPlayer(fakeConn, fresh, CommonListenerCookie.createInitial(profile, false));
+        } finally {
+            SUPPRESS_JOIN_BROADCAST.set(Boolean.FALSE);
+        }
+
+        fresh.snapTo(pos.x, pos.y, pos.z, yaw, pitch);
+        fresh.setYHeadRot(yaw);
+        fresh.setYBodyRot(yaw);
+        fresh.setGameMode(GameType.SURVIVAL);
+        fresh.setInvulnerable(com.angelavatar.mods.config.AvatarConfig.settings.invulnerable());
+        fresh.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
+        fresh.setHealth(Math.max(1.0F, Math.min(hp, healthLimit)));
+        fresh.getFoodData().setFoodLevel(food);
+        fresh.getFoodData().setSaturation(sat);
+        var freshInv = fresh.getInventory();
+        for (int i = 0; i < Math.min(savedInv.size(), freshInv.getContainerSize()); i++) {
+            freshInv.setItem(i, savedInv.get(i));
+        }
+
+        // 将目标模型写入新实体并同步
+        com.micaftic.morpher.capability.ModelInfoCapability.get(fresh).ifPresent(cap -> {
+            if (appliedModelId != null && !appliedModelId.isBlank()) {
+                String tex = com.micaftic.morpher.model.ServerModelManager.resolveTextureOrDefault(appliedModelId, "default");
+                cap.setModelAndTexture(appliedModelId, tex != null ? tex : "default");
+                cap.setDisabled(false);
+                cap.setMandatory(true);
+            } else {
+                cap.setDisabled(true);
+            }
+            cap.markDirty();
+            fresh.syncData(com.micaftic.morpher.neoforge.NeoForgeCapabilityTypes.MODEL_INFO.get());
+            cap.createSyncMessage(fresh, true).ifPresent(
+                    com.micaftic.morpher.network.NetworkHandler::sendToAll);
+        });
+        AvatarManager.register(fresh);
     }
 
     /**
