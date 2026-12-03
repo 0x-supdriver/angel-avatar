@@ -27,7 +27,13 @@ public final class FakeAvatarSpawner {
     /** 2D 皮肤账号解析超时；超时按内置占位皮肤处理，不阻断假人生成。 */
     private static final long SKIN_FETCH_TIMEOUT_SECONDS = 10L;
 
+    private static final ThreadLocal<Boolean> SUPPRESS_JOIN_BROADCAST = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
     private FakeAvatarSpawner() {
+    }
+
+    public static boolean isSuppressingJoinBroadcast() {
+        return Boolean.TRUE.equals(SUPPRESS_JOIN_BROADCAST.get());
     }
 
     public static void spawn(MinecraftServer server, List<ModelEntry> models, int healthLimit) {
@@ -108,8 +114,13 @@ public final class FakeAvatarSpawner {
 
         FakeClientConnection fakeConn = new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
         fakeConn.bindOwner(fresh);
-        server.getPlayerList()
-                .placeNewPlayer(fakeConn, fresh, CommonListenerCookie.createInitial(profile, false));
+        SUPPRESS_JOIN_BROADCAST.set(Boolean.TRUE);
+        try {
+            server.getPlayerList()
+                    .placeNewPlayer(fakeConn, fresh, CommonListenerCookie.createInitial(profile, false));
+        } finally {
+            SUPPRESS_JOIN_BROADCAST.set(Boolean.FALSE);
+        }
 
         fresh.snapTo(home.x, home.y, home.z);
         fresh.setGameMode(GameType.SURVIVAL);
@@ -126,6 +137,7 @@ public final class FakeAvatarSpawner {
             }
         }
         cleanupLegacyNametagTeam(server);
+        applyFoxDefaultFallback(fresh, model);
         AvatarManager.register(fresh);
         LOGGER.info("假人 {}（player_id={}）已以新实体(id={})在出生点复活。",
                 model.displayName(), playerId, fresh.getId());
@@ -182,6 +194,7 @@ public final class FakeAvatarSpawner {
         player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
         player.setHealth(healthLimit);
         cleanupLegacyNametagTeam(server);
+        applyFoxDefaultFallback(player, model);
         AvatarManager.register(player);
 
         LOGGER.info("已生成假人 {}（player_id={}）于 ({}, {}, {})",
@@ -189,6 +202,26 @@ public final class FakeAvatarSpawner {
                 Math.round(player.getX() * 10.0D) / 10.0D,
                 Math.round(player.getY() * 10.0D) / 10.0D,
                 Math.round(player.getZ() * 10.0D) / 10.0D);
+    }
+
+    /**
+     * 若配置的 {@code ysm_model_name} 为空或服务端 Fox 模型库中不存在，则关闭 Fox 默认模型覆盖，
+     * 使底层 2D 皮肤 / 内置问号人皮肤降级能够真正生效。
+     */
+    private static void applyFoxDefaultFallback(AngelFakePlayer player, ModelEntry model) {
+        try {
+            String desired = model.ysmModelName();
+            boolean hasValidModel = desired != null && !desired.isBlank()
+                    && com.micaftic.morpher.model.ServerModelManager.getModelDefinition(desired).isPresent();
+            if (!hasValidModel) {
+                com.micaftic.morpher.capability.ModelInfoCapability.get(player).ifPresent(cap -> {
+                    cap.setDisabled(true);
+                    cap.markDirty();
+                });
+            }
+        } catch (Throwable ignored) {
+            // 容忍离线单元测试或 Fox API 变动
+        }
     }
 
     /** 清理旧版方案 A 遗留的隐藏名牌记分板队伍（改用客户端方案 B 显示中文名牌）。 */

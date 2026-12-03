@@ -10,29 +10,25 @@
   - 原因：纯服务端实现约束过大（例如原版客户端无法同步玩家头顶中文名牌、内置占位 2D 皮肤 `skin_unknown_fish.png` 需客户端 `SkinManagerMixin`、Fox Model Loader 本身也需双端安装等）。
   - 后续定位统一调整为：**服务端主导逻辑与 AI 桥接 + 客户端轻量化渲染/交互增强（双端安装推荐）**。
 - **需要同步更新“纯服务端”表述的文档与元数据清单**：
-  - [ ] `README.md`（正文“纯服务端”改为“双端模组 / 服务端主导 + 客户端轻量增强”，并确认指令示例全部为 `/angela set <player_id> ...`）
-  - [ ] `docs/MOD_DESCRIPTION.md`（中英文 Modrinth / CurseForge 介绍页同步改为双端模组说明，标注客户端可选/推荐安装以启用中文头顶名牌与内置 2D 皮肤）
-  - [ ] `docs/AI_INTEGRATION_GUIDE.md`（开篇定位说明同步更新）
-  - [ ] `docs/mc天使化身计划书.md`（架构定位与指令格式同步）
-  - [ ] `docs/客户端测试清单.md`（指令全部同步为 `/angela set <player_id> apply_model` 等最新格式）
-  - [ ] `src/main/templates/META-INF/neoforge.mods.toml`（核对模组简介与 `side` 声明）
-  - [ ] 同步给 `angel-avatar-plugin/MOD_SYNC_NOTES.md`（如有影响插件侧 README 的定位描述）
+  - [x] `README.md`（正文“纯服务端”改为“双端模组 / 服务端主导 + 客户端轻量增强”，并同步 `/angela models [page]` 与 `/angela set <player_id> ...`）
+  - [x] `docs/MOD_DESCRIPTION.md`（中英文介绍页同步改为双端模组说明）
+  - [x] `docs/AI_INTEGRATION_GUIDE.md`（开篇定位说明同步更新）
+  - [x] `docs/mc天使化身计划书.md`（架构定位与指令格式同步）
+  - [x] `docs/客户端测试清单.md`（指令同步为 `/angela models` 与 `/angela set <player_id> apply_model`）
+  - [x] `src/main/templates/META-INF/neoforge.mods.toml`（已核对全部依赖为 `side="BOTH"`）
+  - [ ] 同步给 `angel-avatar-plugin/MOD_SYNC_NOTES.md`（后续顺手附注）
 
 ---
 
 ## 2. v0.1 alpha 实测记录与待办
 
-### 已确认现象 / 待优化项
-- [ ] **Fox 默认模型覆盖 2D 皮肤降级**：`foxmodelloader-server.toml` 默认配了 `DefaultModelId = "default"`，导致未配置或缺失 `ysm_model_name` 的假人（如 `angel_avatar_002`）进服后也会被 Fox 自动套上内置 `default`（`xiduo`）模型，而非回退显示 2D 皮肤。后续考虑在模组内针对“无 YSM 模型 / 模型加载失败”的假人自动调用 Fox 禁用模型接口以真正呈现 2D 皮肤降级。
+### 已修复并待复测项
+- [x] **Fox 默认模型覆盖 2D 皮肤降级**：已在 `FakeAvatarSpawner.applyFoxDefaultFallback` 中对无/缺失 YSM 模型的假人自动 `ModelInfoCapability.setDisabled(true)`，使底层 2D 皮肤 / 内置问号人皮肤真正生效。
+- [x] **假人死亡复活会广播 `joined the game`**：已通过 `PlayerListJoinSilenceMixin` 在死亡实体重建复活期间静默拦截 `joined the game` 系统广播。
+- [x] **缺少服务端可用 YSM 模型 ID 列表查询指令**：已新增 `/angela models [page]`（每页 10 条分页查询）并为 `/angela set <player_id> apply_model [model_name]` 加上 Fox 模型库 Tab 自动补全。
+- [x] **普通 `attack` 攻击前不转向目标**：已统一升级 `AttackHandler`，普通攻击与跳劈攻击均先平滑转向目标再挥手攻击。
 - [ ] **客户端方案 B 中文名牌（`PlayerNametagMixin`）**：待 Windows 客户端拉取最新代码后实测验证头顶中文名牌显示效果。
-- [ ] **自定义 `.ysm` 模型（大肥鱼）切换与失败降级**：待测 `/angela set angel_avatar_001 apply_model <模型名>` 与 `/angela set angel_avatar_002 apply_model`（`missing_model_xyz`）。
-- [ ] **物理击退与实体级复活（新 `entityId`）**：待实测击杀复活后能否无限正常受击与击退。
-- [ ] **`F3+T` 重载与断开重进一致性**：待实测。
-
-### 现场新发现问题（测试中随时追加）
-- [ ] **假人死亡复活会广播 `joined the game`**：当前 `respawnAfterDeath` 调用了 `PlayerList.placeNewPlayer(...)` 导致每次复活都会在公屏刷一条假人加入游戏提示（后续应改为静默重生或走不广播加入消息的重生流程）。
-- [ ] **缺少服务端可用 YSM 模型 ID 列表查询指令**：Fox 自身无模型列表查询且 `/ysm model set` 无模型名 Tab 补全；后续新增带翻页的查询指令（如 `/angela models [page]`）并为 `/angela set <player_id> apply_model [model_name]` 加上模型 ID 的 Tab 自动补全。
-- [ ] **普通 `attack` 攻击前不转向目标**：当前 `AttackHandler` 仅在 `jump_crit` 跳劈分支调了朝向，普通攻击直接原地挥手打人，看着非常假；后续统一改为先平滑转向目标再挥手攻击。
+- [ ] **自定义 `.ysm` 模型（大肥鱼）切换、2D 皮肤降级、`F3+T` 与重进一致性**：待复测勾选。
 
 ---
 

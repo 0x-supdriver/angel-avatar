@@ -6,8 +6,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import com.micaftic.morpher.capability.ModelInfoCapability;
 import com.micaftic.morpher.fakeplayer.FakePlayerAppearanceService;
+import com.micaftic.morpher.model.ServerModelManager;
 import com.mojang.brigadier.Command;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
@@ -78,6 +81,18 @@ public final class AngelAvatarCommands {
     private static final SuggestionProvider<CommandSourceStack> CONFIG_KEY_SUGGESTIONS =
             (ctx, builder) -> SharedSuggestionProvider.suggest(CONFIG_KEYS, builder);
 
+    private static final SuggestionProvider<CommandSourceStack> MODEL_NAME_SUGGESTIONS = (ctx, builder) -> {
+        try {
+            var names = new java.util.ArrayList<>(ServerModelManager.getServerModelInfo().keySet());
+            names.sort(String::compareTo);
+            return SharedSuggestionProvider.suggest(names, builder);
+        } catch (Throwable ignored) {
+            return builder.buildFuture();
+        }
+    };
+
+    private static final int MODELS_PAGE_SIZE = 10;
+
     private AngelAvatarCommands() {
     }
 
@@ -86,6 +101,10 @@ public final class AngelAvatarCommands {
                 Commands.literal("angela")
                         .requires(source -> source.permissions().hasPermission(
                                 net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .then(Commands.literal("models")
+                                .executes(ctx -> listModels(ctx, 1))
+                                .then(Commands.argument("page", IntegerArgumentType.integer(1))
+                                        .executes(ctx -> listModels(ctx, IntegerArgumentType.getInteger(ctx, "page")))))
                         .then(Commands.literal("config")
                                 .then(Commands.literal("list")
                                         .executes(AngelAvatarCommands::configList))
@@ -102,6 +121,7 @@ public final class AngelAvatarCommands {
                                         .then(Commands.literal("apply_model")
                                                 .executes(ctx -> applyModel(ctx, ""))
                                                 .then(Commands.argument("model_name", StringArgumentType.greedyString())
+                                                        .suggests(MODEL_NAME_SUGGESTIONS)
                                                         .executes(ctx -> applyModel(
                                                                 ctx, StringArgumentType.getString(ctx, "model_name")))))
                                         .then(Commands.literal("online")
@@ -206,15 +226,55 @@ public final class AngelAvatarCommands {
         }
 
         UUID targetUuid = UUIDUtil.createOfflinePlayerUUID(model.playerId());
+        AvatarManager.findByPlayerId(playerId).ifPresent(fake -> ModelInfoCapability.get(fake).ifPresent(cap -> {
+            cap.setDisabled(false);
+            cap.markDirty();
+        }));
         boolean applied = FakePlayerAppearanceService.apply(actor, targetUuid, targetModel, "-");
         if (applied) {
             context.getSource().sendSuccess(
                     () -> Component.literal("已为假人 " + playerId + " 应用模型 " + targetModel + "。"), true);
         } else {
+            AvatarManager.findByPlayerId(playerId).ifPresent(fake -> ModelInfoCapability.get(fake).ifPresent(cap -> {
+                cap.setDisabled(true);
+                cap.markDirty();
+            }));
             context.getSource().sendFailure(
-                    Component.literal("应用模型 " + targetModel + " 失败，假人 " + playerId + " 保留当前皮肤（已降级）。"));
+                    Component.literal("应用模型 " + targetModel + " 失败，假人 " + playerId + " 已降级保留 2D 皮肤。"));
         }
         return applied ? Command.SINGLE_SUCCESS : 0;
+    }
+
+    /** 分页列出服务端 Fox 模型库当前可用的全部 YSM 模型 ID。 */
+    private static int listModels(CommandContext<CommandSourceStack> context, int requestedPage) {
+        List<String> ids;
+        try {
+            ids = new java.util.ArrayList<>(ServerModelManager.getServerModelInfo().keySet());
+            ids.sort(String::compareTo);
+        } catch (Throwable e) {
+            context.getSource().sendFailure(Component.literal("读取 Fox 模型库失败：" + e.getMessage()));
+            return 0;
+        }
+        if (ids.isEmpty()) {
+            context.getSource().sendSuccess(() -> Component.literal("服务端当前未加载任何 YSM 模型。"), false);
+            return Command.SINGLE_SUCCESS;
+        }
+        int totalPages = Math.max(1, (ids.size() + MODELS_PAGE_SIZE - 1) / MODELS_PAGE_SIZE);
+        int page = Math.max(1, Math.min(requestedPage, totalPages));
+        int from = (page - 1) * MODELS_PAGE_SIZE;
+        int to = Math.min(ids.size(), from + MODELS_PAGE_SIZE);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format("服务端可用 YSM 模型（第 %d/%d 页，共 %d 个）：\n", page, totalPages, ids.size()));
+        for (int i = from; i < to; i++) {
+            sb.append(String.format("  %d. %s\n", i + 1, ids.get(i)));
+        }
+        if (page < totalPages) {
+            sb.append("输入 /angela models ").append(page + 1).append(" 查看下一页");
+        }
+        String output = sb.toString().trim();
+        context.getSource().sendSuccess(() -> Component.literal(output), false);
+        return Command.SINGLE_SUCCESS;
     }
 
     private static int bridgeStatus(CommandContext<CommandSourceStack> context) {

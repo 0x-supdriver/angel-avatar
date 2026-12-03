@@ -10,7 +10,7 @@
 
 **Bring your AI companion into Minecraft as a living, low-token, survival-capable player avatar.**
 
-**AngelAvatar** is a **server-side NeoForge mod** (Minecraft 26.1.2) that spawns realistic, controllable player avatars (`AngelFakePlayer`) in your world. Unlike standalone "demo" AI mods that burn tokens on every tick, AngelAvatar separates **high-level persona & long-term memory** (handled externally by your own AI agent, such as AstrBot) from **low-level survival, pathfinding, combat, and telemetry** (handled natively on the server).
+**AngelAvatar** is a **dual-side (server-driven + lightweight client enhancement) NeoForge mod** (Minecraft 26.1.2) that spawns realistic, controllable player avatars (`AngelFakePlayer`) in your world. Unlike standalone "demo" AI mods that burn tokens on every tick, AngelAvatar separates **high-level persona & long-term memory** (handled externally by your own AI agent, such as AstrBot) from **low-level survival, pathfinding, combat, and telemetry** (handled natively on the server, while the client side adds Chinese above-head nametags and built-in fallback 2D skin support).
 
 Even without connecting an external AI backend, AngelAvatar works standalone—server operators can spawn, customize, and drive avatars directly via `/angela` commands.
 
@@ -57,9 +57,9 @@ Even without connecting an external AI backend, AngelAvatar works standalone—s
 
 # AngelAvatar（天使化身）
 
-**让你的跨平台 AI 伙伴真正“住进” Minecraft 世界——低 Token 消耗、高拟真、适合长线陪伴的纯服务端假人模组。**
+**让你的跨平台 AI 伙伴真正“住进” Minecraft 世界——低 Token 消耗、高拟真、适合长线陪伴的双端 AI 假人模组。**
 
-**AngelAvatar（天使化身）** 是一款面向 Minecraft 26.1.2（NeoForge）的**纯服务端假人模组**。不同于把高频游戏快照硬塞给大模型做微操的“快餐式” AI 模组，本模组将**长期记忆与人格**留给外部 AI 框架（推荐配合 AstrBot），而将**寻路、战斗拉扯、钓鱼划船、濒危保命与数据采集降噪**全部下沉到模组本地算法，实现极低 Token 成本的长线陪伴。
+**AngelAvatar（天使化身）** 是一款面向 Minecraft 26.1.2（NeoForge）的**双端假人模组（服务端主导逻辑与桥接 + 客户端轻量化渲染增强）**。不同于把高频游戏快照硬塞给大模型做微操的“快餐式” AI 模组，本模组将**长期记忆与人格**留给外部 AI 框架（推荐配合 AstrBot），而将**寻路、战斗拉扯、钓鱼划船、濒危保命与数据采集降噪**全部下沉到服务端本地算法，并在客户端提供中文头顶名牌与内置兜底 2D 皮肤渲染，实现极低 Token 成本的长线陪伴。
 
 即使不连接外部 AI，本模组也可独立运行——管理员可随时通过 `/angela` 指令生成、配置并直接驱动假人。
 
@@ -79,7 +79,7 @@ Even without connecting an external AI backend, AngelAvatar works standalone—s
   - 每个采集项均可自由组合 `periodic`（定时）、`on_change`（变更）、`queryable`（主动查询）三开关；内置全局限速、防抖、去重与**无变化退避降级降速**。
   - 完整背包与周围环境等大体积数据默认走统一 `query` 主动查询接口，日常挂机几乎零额外 Token 消耗。
 - **完善的运维配置与多模组软兼容**
-  - 提供 `common.yml`、`models.yml`、`telemetry.yml`、`behavior.yml` 四份清晰配置（含均衡/保守/激进/建筑服防破坏策略注释），支持 `/angela config list|set|reload` 与 `/angela <id> online|offline` 热管理。
+  - 提供 `common.yml`、`models.yml`、`telemetry.yml`、`behavior.yml` 四份清晰配置（含均衡/保守/激进/建筑服防破坏策略注释），支持 `/angela config list|set|reload`、`/angela models [page]` 与 `/angela set <id> online|offline` 热管理。
   - 支持假人独立死亡保留物品栏（`keep_inventory_on_death`）、无人超时自动下线（`idle_dura_minu`）与原地上下线坐标持久化。
   - **按需软兼容**（未安装零依赖、零开销）：自动适配 **TPA Anywhere**、**WarpUtils** 传送指令与 **Curios API** 死亡保留饰品，并对尸体/墓碑及骑乘/Carry On 保持良好兼容。
 

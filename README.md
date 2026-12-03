@@ -1,6 +1,6 @@
 # AngelAvatar（天使化身）
 
-面向 **Minecraft 26.1.2（NeoForge）** 的纯服务端 AI 假人化身模组：将外部 AI 伙伴（推荐配合 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 与 [angel-avatar-plugin](https://github.com/0x-supdriver/angel-avatar-plugin)）以高拟真、低 Token 的假玩家实体形式接入游戏世界。
+面向 **Minecraft 26.1.2（NeoForge）** 的双端（服务端主导 + 客户端轻量化渲染增强）AI 假人化身模组：将外部 AI 伙伴（推荐配合 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 与 [angel-avatar-plugin](https://github.com/0x-supdriver/angel-avatar-plugin)）以高拟真、低 Token 的假玩家实体形式接入游戏世界。
 
 ## 核心特性
 
@@ -18,6 +18,7 @@
    - `telemetry.yml`：数据采集与限速退避策略（缺失自动生成）
    - `behavior.yml`：本地自主 AI 策略（均衡/保守/激进/建筑服防破坏，缺失自动生成）
 3. 常用管理员指令（OP2，全参数支持 Tab 自动补全）：
+   - `/angela models [page]`：分页查看服务端 Fox 模型库当前可用的全部 YSM 模型 ID
    - `/angela set <player_id> apply_model [model_name]`：应用配置中（或临时指定）的 YSM 模型
    - `/angela set <player_id> online | offline`：手动上线/下线（自动保存原地坐标）
    - `/angela set <player_id> bridge status | reconnect`：查看/重连 WS 桥接

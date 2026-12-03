@@ -155,6 +155,8 @@ public final class InteractionCapabilities {
     private static final class AttackHandler implements com.angelavatar.mods.capability.CapabilityHandler {
         private static final String KEY_TARGET_NAME = "atk_target_name";
         private static final String KEY_START_TICK = "atk_start_tick";
+        private static final String KEY_JUMP_CRIT = "atk_jump_crit";
+        private static final String KEY_JUMPED = "atk_jumped";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -174,15 +176,26 @@ public final class InteractionCapabilities {
                     && !(chosen instanceof AngelFakePlayer)) {
                 return CapabilityResult.failed("服务端已关闭假人 PVP（enable_pvp=false），拒绝攻击玩家。");
             }
-            if (jumpCrit && player.onGround()) {
-                task.putState(KEY_TARGET_NAME, targetName);
-                task.putState(KEY_START_TICK, ctx.gameTime());
-                player.jumpFromGround();
-                return CapabilityResult.accepted(task.uuid(), "起跳准备跳劈 " + chosen.getName().getString() + "。");
+
+            float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), chosen.getEyePosition());
+            boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 35.0F, 25.0F);
+            if (!jumpCrit && aimed) {
+                player.swing(InteractionHand.MAIN_HAND, true);
+                player.attack(chosen);
+                return CapabilityResult.success("已攻击 " + chosen.getName().getString() + "。");
             }
-            player.swing(InteractionHand.MAIN_HAND, true);
-            player.attack(chosen);
-            return CapabilityResult.success("已攻击 " + chosen.getName().getString() + "。");
+
+            task.putState(KEY_TARGET_NAME, targetName);
+            task.putState(KEY_START_TICK, ctx.gameTime());
+            task.putState(KEY_JUMP_CRIT, jumpCrit);
+            boolean jumped = false;
+            if (jumpCrit && aimed && player.onGround()) {
+                player.jumpFromGround();
+                jumped = true;
+            }
+            task.putState(KEY_JUMPED, jumped);
+            return CapabilityResult.accepted(task.uuid(),
+                    (jumpCrit ? "瞄准并准备跳劈 " : "正在转向攻击 ") + chosen.getName().getString() + "。");
         }
 
         @Override
@@ -201,12 +214,31 @@ public final class InteractionCapabilities {
             if (chosen == null) {
                 return true;
             }
-            if ((player.fallDistance > 0.0F && !player.onGround()) || (elapsed > 5L && player.onGround())) {
-                double dx = player.getX() - chosen.getX();
-                double dz = player.getZ() - chosen.getZ();
-                float yaw = (float) (Math.toDegrees(Math.atan2(-dx, dz)) + 180.0D);
-                player.setYRot(yaw);
-                player.setYHeadRot(yaw);
+            float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), chosen.getEyePosition());
+            boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 35.0F, 25.0F);
+
+            boolean jumpCrit = Boolean.TRUE.equals(task.getState(KEY_JUMP_CRIT, Boolean.class));
+            boolean jumped = Boolean.TRUE.equals(task.getState(KEY_JUMPED, Boolean.class));
+            if (!jumpCrit) {
+                if (aimed || elapsed >= 6L) {
+                    player.swing(InteractionHand.MAIN_HAND, true);
+                    player.attack(chosen);
+                    return true;
+                }
+                return false;
+            }
+
+            if (!jumped) {
+                if (aimed || elapsed >= 6L) {
+                    if (player.onGround()) {
+                        player.jumpFromGround();
+                    }
+                    task.putState(KEY_JUMPED, true);
+                }
+                return false;
+            }
+
+            if ((player.fallDistance > 0.0F && !player.onGround()) || (elapsed > 10L && player.onGround())) {
                 player.swing(InteractionHand.MAIN_HAND, true);
                 player.attack(chosen);
                 return true;

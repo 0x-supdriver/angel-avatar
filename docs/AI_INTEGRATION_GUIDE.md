@@ -1,6 +1,6 @@
 # AngelAvatar 第三方 AI 接入指南（AI Compatibility & Integration Guide）
 
-**AngelAvatar（天使化身）** 是一个协议驱动、框架无关的 Minecraft 服务端假人模组。虽然官方默认提供 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 配套插件（[angel-avatar-plugin](https://github.com/0x-supdriver/angel-avatar-plugin)），但模组本身**不强绑定任何特定 AI 框架**。
+**AngelAvatar（天使化身）** 是一个协议驱动、框架无关的 Minecraft 双端假人模组（服务端主导逻辑与 WebSocket 桥接 + 客户端轻量渲染增强）。虽然官方默认提供 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 配套插件（[angel-avatar-plugin](https://github.com/0x-supdriver/angel-avatar-plugin)），但模组本身**不强绑定任何特定 AI 框架**。
 
 只要你的程序能作为 **WebSocket 服务端**实现本文档定义的 v1 JSON 协议，无论是 Python / TypeScript / Go / Rust 自研 Agent，还是 LangGraph、AutoGen、Coze、Dify、Koishi、NoneBot、OpenClaw 等任意框架，都可以直接接管 Minecraft 中的假人实体。
 

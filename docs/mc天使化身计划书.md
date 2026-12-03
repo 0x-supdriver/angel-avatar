@@ -80,7 +80,7 @@
 
 #### 3.2.4 运行环境
 
-- 纯服务端模组,多人游戏中只有主机的生效
+- 服务端+客户端双端模组：全部核心逻辑与 AI 桥接在服务端生效，客户端提供轻量化渲染增强（中文头顶名牌与内置占位 2D 皮肤）
 
 #### 3.2.5 交付方式
 
@@ -185,10 +185,11 @@ TODO
 
 统一根指令前缀 `/angela`，第一参数固定为 `<player_id>`（默认 OP2 权限）：
 
-- 为假人应用 YSM 模型：`/angela <player_id> model`
-- WS 桥接诊断：`/angela <player_id> bridge status|reconnect`
-- 假人能力控制：`/angela <player_id> <action> <act> [args...]`（`act` 支持 `act | stop | enable | disable | status`，`[args...]` 采用 `key=value` 格式）
-- 指定假人上线/下线（规划预留）：`/angela <player_id> online` / `/angela <player_id> offline`
+- 查看服务端可用 YSM 模型列表（支持分页）：`/angela models [page]`
+- 为假人应用 YSM 模型：`/angela set <player_id> apply_model [model_name]`
+- WS 桥接诊断：`/angela set <player_id> bridge status|reconnect`
+- 假人能力控制：`/angela set <player_id> <action> <act> [args...]`（`act` 支持 `act | stop | enable | disable | status`，`[args...]` 采用 `key=value` 格式）
+- 指定假人上线/下线：`/angela set <player_id> online` / `/angela set <player_id> offline`
 
 ### 6.2 通信通道（已按 v0.3 定稿同步）
 
@@ -308,7 +309,7 @@ idle_dura_minu: 10
 
 ### 10.2 运行形态
 
-- 纯服务端模组,多人游戏中只有主机的生效
+- 服务端+客户端双端模组：全部核心逻辑与 AI 桥接在服务端生效，客户端提供轻量化渲染增强（中文头顶名牌与内置占位 2D 皮肤）
 
 ### 10.3 外部依赖与许可
 
