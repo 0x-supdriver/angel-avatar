@@ -17,11 +17,11 @@
    - `models.yml`：假人实例清单与 WS 地址
    - `telemetry.yml`：数据采集与限速退避策略（缺失自动生成）
    - `behavior.yml`：本地自主 AI 策略（均衡/保守/激进/建筑服防破坏，缺失自动生成）
-3. 常用管理员指令（OP2）：
-   - `/angela <player_id> model`：应用 YSM 模型
-   - `/angela <player_id> online | offline`：手动上线/下线（自动保存原地坐标）
-   - `/angela <player_id> bridge status | reconnect`：查看/重连 WS 桥接
-   - `/angela <player_id> <action> <act> [args...]`：直接执行/控制假人能力
+3. 常用管理员指令（OP2，全参数支持 Tab 自动补全）：
+   - `/angela set <player_id> apply_model [model_name]`：应用配置中（或临时指定）的 YSM 模型
+   - `/angela set <player_id> online | offline`：手动上线/下线（自动保存原地坐标）
+   - `/angela set <player_id> bridge status | reconnect`：查看/重连 WS 桥接
+   - `/angela set <player_id> <action> <act> [args...]`：直接执行/控制假人能力
    - `/angela config list | set <key> <value> | reload`：运行时查看、修改或热重载配置
 
 ## 开发与测试

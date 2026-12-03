@@ -75,6 +75,7 @@ public final class FakeAvatarSpawner {
         AngelFakePlayer player = opt.get();
         AvatarStateStore.savePose(server, player);
         player.getCapabilitySet().runtime().stopAll(player.getCapabilitySet(), player.createRuntimeContext());
+        player.discardNametagDisplay();
         AvatarManager.unregister(playerId);
         server.getPlayerList().remove(player);
         LOGGER.info("假人 {}（player_id={}）已下线并保存原地坐标。", player.getDisplayName().getString(), playerId);
@@ -103,8 +104,10 @@ public final class FakeAvatarSpawner {
                 ClientInformation.createDefault(), model.playerId(), model.displayName());
         player.setHome(home);
 
+        FakeClientConnection fakeConn = new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
+        fakeConn.bindOwner(player);
         server.getPlayerList()
-                .placeNewPlayer(new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND), player,
+                .placeNewPlayer(fakeConn, player,
                         CommonListenerCookie.createInitial(profile, false));
 
         var savedOpt = AvatarStateStore.loadPose(server, model.playerId());
@@ -129,6 +132,8 @@ public final class FakeAvatarSpawner {
         player.setInvulnerable(com.angelavatar.mods.config.AvatarConfig.settings.invulnerable());
         player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
         player.setHealth(healthLimit);
+        hideVanillaNametag(server, player);
+        player.attachNametagDisplay();
         AvatarManager.register(player);
 
         LOGGER.info("已生成假人 {}（player_id={}）于 ({}, {}, {})",
@@ -136,5 +141,16 @@ public final class FakeAvatarSpawner {
                 Math.round(player.getX() * 10.0D) / 10.0D,
                 Math.round(player.getY() * 10.0D) / 10.0D,
                 Math.round(player.getZ() * 10.0D) / 10.0D);
+    }
+
+    /** 将假人加入隐藏名牌的记分板队伍，避免原版英文 player_id 名牌与中文 TextDisplay 重叠。 */
+    private static void hideVanillaNametag(MinecraftServer server, AngelFakePlayer player) {
+        var scoreboard = server.getScoreboard();
+        var team = scoreboard.getPlayerTeam("angelavatar_hide_name");
+        if (team == null) {
+            team = scoreboard.addPlayerTeam("angelavatar_hide_name");
+        }
+        team.setNameTagVisibility(net.minecraft.world.scores.Team.Visibility.NEVER);
+        scoreboard.addPlayerToTeam(player.getScoreboardName(), team);
     }
 }

@@ -8,17 +8,23 @@ import net.minecraft.network.PacketListener;
 import net.minecraft.network.ProtocolInfo;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 
 /**
- * 假人专用的空连接：所有出站包被丢弃，避免访问真实网络通道。
+ * 假人专用的空连接：除拦截服务端下发给假人自身的击退/速度包外，其余出站包均丢弃，避免访问真实网络通道。
  * 移植自 Carpet {@code carpet.patches.FakeClientConnection}（MIT，Copyright (c) 2020 gnembon）。
  */
 public class FakeClientConnection extends Connection {
 
     private final EmbeddedChannel embeddedChannel = new EmbeddedChannel();
+    private AngelFakePlayer owner;
 
     public FakeClientConnection(PacketFlow receiving) {
         super(receiving);
+    }
+
+    public void bindOwner(AngelFakePlayer owner) {
+        this.owner = owner;
     }
 
     @Override
@@ -33,6 +39,13 @@ public class FakeClientConnection extends Connection {
 
     @Override
     public void send(Packet<?> packet, ChannelFutureListener listener, boolean flush) {
+        // 原版 Player 攻击 ServerPlayer 时会发 ClientboundSetEntityMotionPacket 并立刻清零服务端 deltaMovement，
+        // 这里截获该包交回假人主线程执行物理击退与重力模拟。
+        if (this.owner != null
+                && packet instanceof ClientboundSetEntityMotionPacket motionPacket
+                && motionPacket.id() == this.owner.getId()) {
+            this.owner.queueExternalMotion(motionPacket.movement());
+        }
     }
 
     @Override

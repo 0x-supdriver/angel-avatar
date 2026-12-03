@@ -1,15 +1,20 @@
 package com.angelavatar.mods.command;
 
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import com.micaftic.morpher.fakeplayer.FakePlayerAppearanceService;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -18,6 +23,8 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import com.angelavatar.mods.bridge.AvatarBridgeClient;
 import com.angelavatar.mods.bridge.BridgeManager;
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
+import com.angelavatar.mods.capability.Capability;
+import com.angelavatar.mods.capability.CapabilityRegistry;
 import com.angelavatar.mods.capability.CapabilityResult;
 import com.angelavatar.mods.capability.CapabilitySet;
 import com.angelavatar.mods.config.AvatarConfig;
@@ -29,13 +36,47 @@ import com.angelavatar.mods.entity.AvatarManager;
  * 假人统一指令入口（默认 OP2 管理员权限）。
  *
  * <ul>
- *   <li>{@code /angela <player_id> model}：为假人应用配置中的 YSM 模型。</li>
- *   <li>{@code /angela <player_id> <action> <act> [args...]}：触发、中止、启停或查询假人能力。</li>
+ *   <li>{@code /angela config list|reload|set <key> <value>}：查看、重载或动态修改全局配置。</li>
+ *   <li>{@code /angela set <player_id> apply_model [model_name]}：为假人应用配置中（或临时指定）的 YSM 模型。</li>
+ *   <li>{@code /angela set <player_id> online|offline}：手动上线或下线假人。</li>
+ *   <li>{@code /angela set <player_id> bridge status|reconnect}：查看或重连 WS 桥接。</li>
+ *   <li>{@code /angela set <player_id> <action> <act> [args...]}：触发、中止、启停或查询假人能力。</li>
  * </ul>
  */
 public final class AngelAvatarCommands {
 
     public static final int DEFAULT_PERMISSION_LEVEL = 2;
+
+    private static final List<String> CONFIG_KEYS = List.of(
+            "health_limit", "enable_pvp", "invulnerable", "idle_dura_minu",
+            "keep_inventory_on_death", "telemetry.debug"
+    );
+    private static final List<String> ACT_VALUES = List.of("act", "stop", "enable", "disable", "status");
+
+    private static final SuggestionProvider<CommandSourceStack> PLAYER_ID_SUGGESTIONS = (ctx, builder) -> {
+        Set<String> ids = new LinkedHashSet<>();
+        for (ModelEntry m : AvatarConfig.models) {
+            ids.add(m.playerId());
+        }
+        for (AngelFakePlayer p : AvatarManager.all()) {
+            ids.add(p.getPlayerId());
+        }
+        return SharedSuggestionProvider.suggest(ids, builder);
+    };
+
+    private static final SuggestionProvider<CommandSourceStack> ACTION_SUGGESTIONS = (ctx, builder) -> {
+        Set<String> actions = new LinkedHashSet<>();
+        for (Capability cap : CapabilityRegistry.global().all()) {
+            actions.add(cap.name());
+        }
+        return SharedSuggestionProvider.suggest(actions, builder);
+    };
+
+    private static final SuggestionProvider<CommandSourceStack> ACT_SUGGESTIONS =
+            (ctx, builder) -> SharedSuggestionProvider.suggest(ACT_VALUES, builder);
+
+    private static final SuggestionProvider<CommandSourceStack> CONFIG_KEY_SUGGESTIONS =
+            (ctx, builder) -> SharedSuggestionProvider.suggest(CONFIG_KEYS, builder);
 
     private AngelAvatarCommands() {
     }
@@ -52,26 +93,34 @@ public final class AngelAvatarCommands {
                                         .executes(AngelAvatarCommands::configReload))
                                 .then(Commands.literal("set")
                                         .then(Commands.argument("key", StringArgumentType.word())
+                                                .suggests(CONFIG_KEY_SUGGESTIONS)
                                                 .then(Commands.argument("value", StringArgumentType.word())
                                                         .executes(AngelAvatarCommands::configSet)))))
-                        .then(Commands.argument("player_id", StringArgumentType.word())
-                                .then(Commands.literal("model")
-                                        .executes(AngelAvatarCommands::applyModel))
-                                .then(Commands.literal("online")
-                                        .executes(AngelAvatarCommands::bringOnline))
-                                .then(Commands.literal("offline")
-                                        .executes(AngelAvatarCommands::takeOffline))
-                                .then(Commands.literal("bridge")
-                                        .then(Commands.literal("status")
-                                                .executes(AngelAvatarCommands::bridgeStatus))
-                                        .then(Commands.literal("reconnect")
-                                                .executes(AngelAvatarCommands::bridgeReconnect)))
-                                .then(Commands.argument("action", StringArgumentType.word())
-                                        .then(Commands.argument("act", StringArgumentType.word())
-                                                .executes(ctx -> handleActionCommand(ctx, ""))
-                                                .then(Commands.argument("args", StringArgumentType.greedyString())
-                                                        .executes(ctx -> handleActionCommand(
-                                                                ctx, StringArgumentType.getString(ctx, "args"))))))));
+                        .then(Commands.literal("set")
+                                .then(Commands.argument("player_id", StringArgumentType.word())
+                                        .suggests(PLAYER_ID_SUGGESTIONS)
+                                        .then(Commands.literal("apply_model")
+                                                .executes(ctx -> applyModel(ctx, ""))
+                                                .then(Commands.argument("model_name", StringArgumentType.greedyString())
+                                                        .executes(ctx -> applyModel(
+                                                                ctx, StringArgumentType.getString(ctx, "model_name")))))
+                                        .then(Commands.literal("online")
+                                                .executes(AngelAvatarCommands::bringOnline))
+                                        .then(Commands.literal("offline")
+                                                .executes(AngelAvatarCommands::takeOffline))
+                                        .then(Commands.literal("bridge")
+                                                .then(Commands.literal("status")
+                                                        .executes(AngelAvatarCommands::bridgeStatus))
+                                                .then(Commands.literal("reconnect")
+                                                        .executes(AngelAvatarCommands::bridgeReconnect)))
+                                        .then(Commands.argument("action", StringArgumentType.word())
+                                                .suggests(ACTION_SUGGESTIONS)
+                                                .then(Commands.argument("act", StringArgumentType.word())
+                                                        .suggests(ACT_SUGGESTIONS)
+                                                        .executes(ctx -> handleActionCommand(ctx, ""))
+                                                        .then(Commands.argument("args", StringArgumentType.greedyString())
+                                                                .executes(ctx -> handleActionCommand(
+                                                                        ctx, StringArgumentType.getString(ctx, "args")))))))));
     }
 
     /** 将解析好的 {@link AvatarCommand} 分发到目标假人的 {@link CapabilitySet}。 */
@@ -136,7 +185,7 @@ public final class AngelAvatarCommands {
         return 0;
     }
 
-    private static int applyModel(CommandContext<CommandSourceStack> context) {
+    private static int applyModel(CommandContext<CommandSourceStack> context, String overrideModelName) {
         ServerPlayer actor = context.getSource().getPlayer();
         if (actor == null) {
             context.getSource().sendFailure(Component.literal("该指令只能由玩家执行。"));
@@ -148,19 +197,22 @@ public final class AngelAvatarCommands {
             context.getSource().sendFailure(Component.literal("未找到 player_id=" + playerId + " 的假人配置。"));
             return 0;
         }
-        if (model.ysmModelName().isEmpty()) {
-            context.getSource().sendFailure(Component.literal("配置 " + playerId + " 未填写 ysm_model_name。"));
+        String targetModel = (overrideModelName != null && !overrideModelName.isBlank())
+                ? overrideModelName.trim()
+                : model.ysmModelName();
+        if (targetModel.isEmpty()) {
+            context.getSource().sendFailure(Component.literal("配置 " + playerId + " 未填写 ysm_model_name，且未指定模型名。"));
             return 0;
         }
 
         UUID targetUuid = UUIDUtil.createOfflinePlayerUUID(model.playerId());
-        boolean applied = FakePlayerAppearanceService.apply(actor, targetUuid, model.ysmModelName(), "-");
+        boolean applied = FakePlayerAppearanceService.apply(actor, targetUuid, targetModel, "-");
         if (applied) {
             context.getSource().sendSuccess(
-                    () -> Component.literal("已为假人 " + playerId + " 应用模型 " + model.ysmModelName() + "。"), true);
+                    () -> Component.literal("已为假人 " + playerId + " 应用模型 " + targetModel + "。"), true);
         } else {
             context.getSource().sendFailure(
-                    Component.literal("应用模型失败，假人 " + playerId + " 保留当前皮肤（已降级）。"));
+                    Component.literal("应用模型 " + targetModel + " 失败，假人 " + playerId + " 保留当前皮肤（已降级）。"));
         }
         return applied ? Command.SINGLE_SUCCESS : 0;
     }

@@ -269,7 +269,7 @@ async def run_group_a(rcon: RconClient):
     cfg_list = rcon.command("angela config list")
     rcon.command("angela config set keep_inventory_on_death true")
     rcon.command("angela config set keep_inventory_on_death false")
-    rcon.command(f"angela {PLAYER_ID} say act text=hello_v02_rcon")
+    rcon.command(f"angela set {PLAYER_ID} say act text=hello_v02_rcon")
     await send_ws_action("emote", {"anim": "wave"})
     await send_ws_action("run_command", {"command": "time set day"})
     await send_ws_action("shift_dance", {"duration_ticks": 15})
@@ -471,10 +471,10 @@ async def run_group_f(rcon: RconClient):
 
     # 4. offline / online 原地坐标持久化
     p_off = (await query_state("pose")).get("data", {})
-    rcon.command(f"angela {PLAYER_ID} offline")
+    rcon.command(f"angela set {PLAYER_ID} offline")
     await asyncio.sleep(1.0)
     q_off = await query_state("pose")
-    rcon.command(f"angela {PLAYER_ID} online")
+    rcon.command(f"angela set {PLAYER_ID} online")
     await asyncio.sleep(2.0)
     p_on = (await query_state("pose")).get("data", {})
     persist_ok = (not q_off.get("ok", True)) and abs(p_on.get("x", 999) - p_off.get("x", 0)) < 1.5

@@ -23,7 +23,7 @@
 - **断线重连与心跳**：
   - 鉴权通过后，模组每 **10 秒**发送一次 `heartbeat`。
   - 非鉴权错误导致的断线会自动触发 **5s → 10s → 20s → 40s → 60s** 指数退避重连。
-  - 若服务端以 WebSocket Close Code **`4003`** 或 **`4004`** 主动关闭连接，模组会判定为鉴权/配置永久拒绝并停止重连（需管理员修正配置后执行 `/angela <player_id> bridge reconnect`）。
+  - 若服务端以 WebSocket Close Code **`4003`** 或 **`4004`** 主动关闭连接，模组会判定为鉴权/配置永久拒绝并停止重连（需管理员修正配置后执行 `/angela set <player_id> bridge reconnect`）。
 
 ---
 
@@ -506,6 +506,6 @@ if __name__ == "__main__":
    ```
 3. 开发阶段推荐直接复制 [template/debug/](../template/debug/) 下的配置（默认开启 `telemetry.yml` 的 `global.debug: true`），可在服务端日志中实时看到每条 `[Telemetry-Debug]` 上报与查询记录。
 4. 游戏内使用管理员指令实时排障：
-   - `/angela Angel01 bridge status`：查看当前 WS 连接状态与最近错误。
-   - `/angela Angel01 bridge reconnect`：手动重置退避并立刻重连。
+   - `/angela set Angel01 bridge status`：查看当前 WS 连接状态与最近错误。
+   - `/angela set Angel01 bridge reconnect`：手动重置退避并立刻重连。
 5. 如需参考自动化联调测试脚手架，可查阅仓库内的 [scripts/test_server_v02.py](../scripts/test_server_v02.py) 与 [服务端自动化测试指南.md](./服务端自动化测试指南.md)。
