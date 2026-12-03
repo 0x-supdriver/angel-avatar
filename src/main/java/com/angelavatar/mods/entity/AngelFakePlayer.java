@@ -147,6 +147,12 @@ public class AngelFakePlayer extends ServerPlayer {
     }
 
     @Override
+    public boolean isClientAuthoritative() {
+        // 假人没有真实客户端，由服务端权威模拟移动、重力、fallDistance 累计与摔落伤害。
+        return false;
+    }
+
+    @Override
     public String getIpAddress() {
         return "127.0.0.1";
     }
