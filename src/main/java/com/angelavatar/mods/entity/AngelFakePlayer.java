@@ -99,6 +99,7 @@ public class AngelFakePlayer extends ServerPlayer {
         }
         try {
             super.tick();
+            this.doTick();
         } catch (RuntimeException e) {
             // 假人没有真实客户端，容忍单人逻辑中的空指针。
             LOGGER.warn("假人 {} tick 异常：{}", this.getGameProfile().name(), e.toString());
@@ -109,8 +110,14 @@ public class AngelFakePlayer extends ServerPlayer {
     public void die(DamageSource source) {
         this.capabilitySet.runtime().stopAll(this.capabilitySet, createRuntimeContext());
         super.die(source);
-        // 自动复活：回满生命并回到生成位置。
+        // 自动复活：回满生命、饱食度与氧气，清除着火与负面状态并回到生成位置。
         this.setHealth(this.getMaxHealth());
+        this.getFoodData().setFoodLevel(20);
+        this.getFoodData().setSaturation(5.0F);
+        this.setAirSupply(this.getMaxAirSupply());
+        this.clearFire();
+        this.removeAllEffects();
+        this.fallDistance = 0.0F;
         this.setPos(this.home);
         this.connection.resetPosition();
         LOGGER.info("假人 {} 已自动复活。", this.getGameProfile().name());
