@@ -53,7 +53,7 @@
 
 ### 复测收尾小项 & 后续增强规划
 - [x] **内置 2D 皮肤第二层（问号脸/帽子/外套）**：`modelCustomisation = 0x7F` 已实测通过，问号脸与外层显示正常。
-- [ ] **`apply_model` 连续热切换模型仍未生效**：已调用 `NetworkHandler.sendToTrackingEntity` 但第 2 次起仍未在客户端刷新，待后续抓客户端 Fox 日志排查（或核对 Fox 客户端缓存/强制同步机制）。
+- [x] **`apply_model` 连续热切换模型同步增强**：已补齐 NeoForge Data Attachment 同步 `fake.syncData(NeoForgeCapabilityTypes.MODEL_INFO.get())` + `NetworkHandler.sendToAll(pkt)` 双重广播（待客户端复测确认）。
 - [x] **`place` 简化 & `pillar_up` 起步居中**：已完成并编译通过。
-- [ ] **LLM 长文本 / 多段空行自动切块分条发言（`say`）**：LLM 经常一次性返回一大段话或用空行隔开多句放在同一个 `say` 文本块里，后续需给 `say` 增加按换行/标点自动切块 + 模拟打字间隔（如 15–30 tick/条）分条发送，避免 MC 聊天栏瞬间刷屏。
+- [x] **LLM 长文本 / 多段空行自动切块分条发言（`say`）**：已在 `SocialCapabilities.splitChatChunks` 实现按换行/句末标点自动切块，并由 `SayHandler` 按模拟打字节奏（16–45 tick/条）分条发送。
 - [ ] **[正式版后规划]** 新增连续搭桥/延伸方块原语（指定方向与长度连续放置方块）。

@@ -1,5 +1,6 @@
 package com.angelavatar.mods.capability.modules;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -26,6 +27,9 @@ public final class SocialCapabilities {
     public static final int SAY = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x00);
     public static final int EMOTE = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x01);
 
+    /** 单条聊天消息推荐最大字符数（超出后自动按段落/句末标点切块分条发送，避免刷屏）。 */
+    public static final int DEFAULT_MAX_CHUNK_CHARS = 60;
+
     private SocialCapabilities() {
     }
 
@@ -33,7 +37,7 @@ public final class SocialCapabilities {
         registry.register(new Capability(
                 SAY,
                 "say",
-                "在游戏内公屏发言或私聊指定玩家",
+                "在游戏内公屏发言或私聊指定玩家（长文本或多段空行自动切块并按模拟打字节奏分条发送）",
                 CapabilityChannel.SPEECH,
                 true,
                 true,
@@ -42,7 +46,7 @@ public final class SocialCapabilities {
                         ParamSchema.required("text", ParamSchema.ParamType.STRING),
                         ParamSchema.optional("target_player", ParamSchema.ParamType.STRING, "")
                 ),
-                SocialCapabilities::handleSay
+                new SayHandler()
         ));
 
         registry.register(new Capability(
@@ -61,26 +65,148 @@ public final class SocialCapabilities {
         ));
     }
 
-    private static CapabilityResult handleSay(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-        String text = args.get("text").toString();
-        String targetPlayer = args.getOrDefault("target_player", "").toString().trim();
-
-        AngelFakePlayer player = ctx.fakePlayer();
-        if (player != null) {
-            MinecraftServer server = player.level().getServer();
-            String speaker = player.getGameProfile().name();
-            Component msg = Component.literal("<" + speaker + "> " + text);
-            if (!targetPlayer.isEmpty()) {
-                ServerPlayer target = server.getPlayerList().getPlayerByName(targetPlayer);
-                if (target == null) {
-                    return CapabilityResult.rejected("未找到在线私聊目标玩家: " + targetPlayer);
+    /**
+     * 将 LLM 返回的多段空行/长文本自动切分为适合 MC 聊天栏阅读的短句列表。
+     */
+    public static List<String> splitChatChunks(String raw, int maxChars) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        int limit = Math.max(12, maxChars);
+        List<String> chunks = new ArrayList<>();
+        String[] paragraphs = raw.replace("\r\n", "\n").replace('\r', '\n').split("\n+");
+        for (String para : paragraphs) {
+            String trimmed = para.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            if (trimmed.length() <= limit) {
+                chunks.add(trimmed);
+                continue;
+            }
+            // 超长段落：优先按句末标点（。！？!?；;）切分，其次逗号/空格，最后硬切
+            int start = 0;
+            while (start < trimmed.length()) {
+                int remain = trimmed.length() - start;
+                if (remain <= limit) {
+                    String tail = trimmed.substring(start).trim();
+                    if (!tail.isEmpty()) {
+                        chunks.add(tail);
+                    }
+                    break;
                 }
-                target.sendSystemMessage(Component.literal("[" + speaker + " -> 你] " + text));
-            } else {
-                server.getPlayerList().broadcastSystemMessage(msg, false);
+                int cut = findBestSplitPoint(trimmed, start, start + limit);
+                String part = trimmed.substring(start, cut).trim();
+                if (!part.isEmpty()) {
+                    chunks.add(part);
+                }
+                start = cut;
+                while (start < trimmed.length() && Character.isWhitespace(trimmed.charAt(start))) {
+                    start++;
+                }
             }
         }
-        return CapabilityResult.success("已发送消息: " + text);
+        return chunks;
+    }
+
+    private static int findBestSplitPoint(String text, int start, int maxEnd) {
+        int minSearch = start + Math.max(8, (maxEnd - start) / 3);
+        for (int i = maxEnd; i > minSearch; i--) {
+            char c = text.charAt(i - 1);
+            if (c == '。' || c == '！' || c == '？' || c == '!' || c == '?' || c == '；' || c == ';') {
+                return i;
+            }
+        }
+        for (int i = maxEnd; i > minSearch; i--) {
+            char c = text.charAt(i - 1);
+            if (c == '，' || c == ',' || c == '、' || Character.isWhitespace(c)) {
+                return i;
+            }
+        }
+        return maxEnd;
+    }
+
+    private static final class SayHandler implements CapabilityHandler {
+        private static final String KEY_CHUNKS = "say_chunks";
+        private static final String KEY_INDEX = "say_index";
+        private static final String KEY_TARGET = "say_target";
+        private static final String KEY_NEXT_TICK = "say_next_tick";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            String rawText = args.get("text").toString();
+            String targetPlayer = args.getOrDefault("target_player", "").toString().trim();
+            List<String> chunks = splitChatChunks(rawText, DEFAULT_MAX_CHUNK_CHARS);
+            if (chunks.isEmpty()) {
+                return CapabilityResult.rejected("发言内容为空。");
+            }
+
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null && !targetPlayer.isEmpty()) {
+                MinecraftServer server = player.level().getServer();
+                if (server.getPlayerList().getPlayerByName(targetPlayer) == null) {
+                    return CapabilityResult.rejected("未找到在线私聊目标玩家: " + targetPlayer);
+                }
+            }
+
+            // 立即发出第 1 条
+            sendSingleChunk(player, targetPlayer, chunks.get(0));
+            if (chunks.size() == 1) {
+                return CapabilityResult.success("已发送消息: " + chunks.get(0));
+            }
+
+            // 多段/长文本：后续条按模拟打字节奏逐条发出
+            task.putState(KEY_CHUNKS, chunks);
+            task.putState(KEY_INDEX, 1);
+            task.putState(KEY_TARGET, targetPlayer);
+            task.putState(KEY_NEXT_TICK, ctx.gameTime() + computeTypingDelayTicks(chunks.get(1)));
+            return CapabilityResult.accepted(task.uuid(),
+                    "已切分为 " + chunks.size() + " 条消息并按打字节奏分条发送。");
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            List<String> chunks = task.getState(KEY_CHUNKS, List.class);
+            Integer idx = task.getState(KEY_INDEX, Integer.class);
+            Long nextTick = task.getState(KEY_NEXT_TICK, Long.class);
+            if (chunks == null || idx == null || idx >= chunks.size()) {
+                return true;
+            }
+            if (nextTick != null && ctx.gameTime() < nextTick) {
+                return false;
+            }
+            String targetPlayer = task.getState(KEY_TARGET, String.class);
+            sendSingleChunk(ctx.fakePlayer(), targetPlayer == null ? "" : targetPlayer, chunks.get(idx));
+            int nextIdx = idx + 1;
+            if (nextIdx >= chunks.size()) {
+                return true;
+            }
+            task.putState(KEY_INDEX, nextIdx);
+            task.putState(KEY_NEXT_TICK, ctx.gameTime() + computeTypingDelayTicks(chunks.get(nextIdx)));
+            return false;
+        }
+
+        private static long computeTypingDelayTicks(String chunk) {
+            int len = chunk == null ? 0 : chunk.length();
+            return Math.max(16L, Math.min(45L, 12L + len / 2L));
+        }
+
+        private static void sendSingleChunk(AngelFakePlayer player, String targetPlayer, String text) {
+            if (player == null) {
+                return;
+            }
+            MinecraftServer server = player.level().getServer();
+            String speaker = player.getDisplayName().getString();
+            if (!targetPlayer.isEmpty()) {
+                ServerPlayer target = server.getPlayerList().getPlayerByName(targetPlayer);
+                if (target != null) {
+                    target.sendSystemMessage(Component.literal("[" + speaker + " -> 你] " + text));
+                }
+            } else {
+                server.getPlayerList().broadcastSystemMessage(Component.literal("<" + speaker + "> " + text), false);
+            }
+        }
     }
 
     private static final class EmoteHandler implements CapabilityHandler {
