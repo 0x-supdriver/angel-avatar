@@ -34,6 +34,7 @@ public class AngelAvatarMod {
             NeoForge.EVENT_BUS.register(new com.angelavatar.mods.capability.modules.SurvivalReflex());
             NeoForge.EVENT_BUS.register(new GameEventForwarder());
             NeoForge.EVENT_BUS.addListener(com.angelavatar.mods.command.AngelAvatarCommands::register);
+            com.angelavatar.mods.compat.CuriosKeepCompat.registerIfLoaded();
         }
     }
 
