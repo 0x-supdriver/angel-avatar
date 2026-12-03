@@ -33,6 +33,8 @@
 
 ---
 
-## 3. v0.2 ~ v0.4 实测记录与待办（延后至 v0.1 验完后开始）
+## 3. v0.2 ~ v0.4 实测记录与待办
 
-- （暂无）
+### 第 1 组（视线、社交、姿态、移动）
+- [x] `look_dir` / `look_at` 平滑转头、`say`、`shift_dance`、`posture`、`sneak_move` 整体表现正常（注：第 1 项卡地里是测试脚本 `tp ^ ^ ^4` 按低头视线传进地下所致，非模组 bug）。
+- [ ] **`follow` / `move` 移动时不转身转头（像平移）**：当前 `GameInteractionHelper.stepTowards` 仅改了 `yBodyRot`，未同步平滑转动 `yRot` / `yHeadRot`，导致客户端看到假人面向不动、横着滑动；后续改为：当 `HEAD` 通道无独立 `look_at` 任务占领时，移动自动平滑转向前进方向（`smoothLookTowards`）。
