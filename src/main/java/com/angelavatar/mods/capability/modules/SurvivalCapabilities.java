@@ -505,33 +505,6 @@ public final class SurvivalCapabilities {
     }
 
     private static boolean placeSolidBlockFromInventory(AngelFakePlayer player, BlockPos pos) {
-        Level level = player.level();
-        if (!level.getBlockState(pos).canBeReplaced()) {
-            return false;
-        }
-        int slot = findSolidBlockSlot(player);
-        if (slot < 0) {
-            return false;
-        }
-        Inventory inv = player.getInventory();
-        if (slot < 9) {
-            inv.setSelectedSlot(slot);
-        }
-        ItemStack stack = inv.getItem(slot);
-        if (!(stack.getItem() instanceof BlockItem blockItem)) {
-            return false;
-        }
-        BlockState placedState = blockItem.getBlock().defaultBlockState();
-        player.swing(InteractionHand.MAIN_HAND, true);
-        boolean ok = level.setBlock(pos, placedState, Block.UPDATE_ALL);
-        if (ok) {
-            SoundType sound = placedState.getSoundType();
-            level.playSound(null, pos, sound.getPlaceSound(), SoundSource.BLOCKS,
-                    (sound.getVolume() + 1.0F) / 2.0F, sound.getPitch() * 0.8F);
-            if (!player.isCreative()) {
-                stack.shrink(1);
-            }
-        }
-        return ok;
+        return RealisticBlockHelper.placeBlockRealistically(player, pos, RealisticBlockHelper::isSolidBlockItem);
     }
 }

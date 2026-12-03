@@ -245,7 +245,7 @@ public final class InteractionCapabilities {
     private static final class KiteHandler implements com.angelavatar.mods.capability.CapabilityHandler {
         private static final String KEY_TARGET_NAME = "kite_target_name";
         private static final String KEY_END_TICK = "kite_end_tick";
-        private static final String KEY_LAST_ATTACK = "kite_last_attack";
+        private static final String KEY_JUMP_CRIT = "kite_jump_crit";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -255,10 +255,12 @@ public final class InteractionCapabilities {
             }
             String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
             int duration = args.get("duration_ticks") instanceof Number n ? n.intValue() : 100;
+            boolean jumpCrit = Boolean.TRUE.equals(args.get("jump_crit"));
             task.putState(KEY_TARGET_NAME, targetName);
             task.putState(KEY_END_TICK, ctx.gameTime() + duration);
-            task.putState(KEY_LAST_ATTACK, ctx.gameTime() - 20L);
-            return CapabilityResult.accepted(task.uuid(), "开始自动放风筝战斗（持续 " + duration + " tick）。");
+            task.putState(KEY_JUMP_CRIT, jumpCrit);
+            return CapabilityResult.accepted(task.uuid(),
+                    "开始自动放风筝战斗（持续 " + duration + " tick" + (jumpCrit ? "，含跳劈暴击" : "") + "）。");
         }
 
         @Override
@@ -272,16 +274,7 @@ public final class InteractionCapabilities {
                 return true;
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
-            LivingEntity target = player.level().getEntitiesOfClass(
-                            LivingEntity.class,
-                            player.getBoundingBox().inflate(8.0D),
-                            e -> e != player && e.isAlive()
-                    ).stream()
-                    .filter(e -> targetName == null || targetName.isEmpty()
-                            || e.getName().getString().equalsIgnoreCase(targetName))
-                    .min(Comparator.comparingDouble(e -> e.distanceToSqr(player)))
-                    .orElse(null);
-
+            LivingEntity target = findTarget(player, 8.0D, targetName);
             if (target == null) {
                 return true;
             }
@@ -293,32 +286,52 @@ public final class InteractionCapabilities {
             double bias = com.angelavatar.mods.config.AvatarConfig.behavior.kiteDistanceBias();
             double idealDist = Math.max(2.2D, Math.min(4.5D, 2.5D + mobSpeed * 4.0D + bias));
 
-            // 面向目标
-            float yaw = (float) (Math.toDegrees(Math.atan2(-dx, dz)) + 180.0D);
-            player.setYRot(yaw);
-            player.setYHeadRot(yaw);
+            // 平滑面向目标
+            float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), target.getEyePosition());
+            GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 35.0F, 25.0F);
 
-            // 根据敌怪速度自适应拉扯移动
+            // 根据敌怪速度自适应拉扯移动（附带身后悬崖/熔岩安全检测，不安全时尝试侧移绕开）
+            int maxSafeFall = GameInteractionHelper.safeFallHeight(player);
             if (dist < idealDist && dist > 0.01D) {
-                double retreatSpeed = Math.max(0.22D, Math.min(0.32D, mobSpeed * 1.15D + 0.12D));
+                double retreatSpeed = Math.max(0.18D, Math.min(0.28D, mobSpeed * 1.15D + 0.10D));
                 double nx = dx / dist;
                 double nz = dz / dist;
-                player.setDeltaMovement(nx * retreatSpeed, player.getDeltaMovement().y, nz * retreatSpeed);
+                double nextX = player.getX() + nx * retreatSpeed;
+                double nextZ = player.getZ() + nz * retreatSpeed;
+                if (GameInteractionHelper.isSafeStep(player.level(), nextX, player.getY(), nextZ, maxSafeFall)) {
+                    player.setDeltaMovement(nx * retreatSpeed, player.getDeltaMovement().y, nz * retreatSpeed);
+                } else {
+                    // 身后危险：尝试向左或向右横移
+                    double lx = -nz * retreatSpeed;
+                    double lz = nx * retreatSpeed;
+                    if (GameInteractionHelper.isSafeStep(player.level(), player.getX() + lx, player.getY(), player.getZ() + lz, maxSafeFall)) {
+                        player.setDeltaMovement(lx, player.getDeltaMovement().y, lz);
+                    } else if (GameInteractionHelper.isSafeStep(player.level(), player.getX() - lx, player.getY(), player.getZ() - lz, maxSafeFall)) {
+                        player.setDeltaMovement(-lx, player.getDeltaMovement().y, -lz);
+                    }
+                }
                 if (player.horizontalCollision && player.onGround()) {
                     player.jumpFromGround();
                 }
             } else if (dist > 4.8D && dist > 0.01D) {
                 double nx = -dx / dist;
                 double nz = -dz / dist;
-                player.setDeltaMovement(nx * 0.22D, player.getDeltaMovement().y, nz * 0.22D);
+                if (GameInteractionHelper.isSafeStep(player.level(),
+                        player.getX() + nx * 0.22D, player.getY(), player.getZ() + nz * 0.22D, maxSafeFall)) {
+                    player.setDeltaMovement(nx * 0.22D, player.getDeltaMovement().y, nz * 0.22D);
+                }
             }
 
-            // 攻击冷却就绪且在攻击距离内则挥手攻击
-            Long lastAttack = task.getState(KEY_LAST_ATTACK, Long.class);
-            if (dist <= 4.0D && (lastAttack == null || (ctx.gameTime() - lastAttack) >= 12L)) {
-                player.swing(InteractionHand.MAIN_HAND, true);
-                player.attack(target);
-                task.putState(KEY_LAST_ATTACK, ctx.gameTime());
+            // 按原版武器攻击蓄力条（getAttackStrengthScale >= 0.9）触发挥砍；开启 jump_crit 时下落暴击
+            boolean jumpCrit = Boolean.TRUE.equals(task.getState(KEY_JUMP_CRIT, Boolean.class));
+            float charge = player.getAttackStrengthScale(0.5F);
+            if (dist <= 4.0D && charge >= 0.9F) {
+                if (jumpCrit && player.onGround()) {
+                    player.jumpFromGround();
+                } else if (!jumpCrit || (player.fallDistance > 0.0F && !player.onGround())) {
+                    player.swing(InteractionHand.MAIN_HAND, true);
+                    player.attack(target);
+                }
             }
             return false;
         }

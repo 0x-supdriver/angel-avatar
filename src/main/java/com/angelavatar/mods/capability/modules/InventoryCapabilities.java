@@ -58,7 +58,7 @@ public final class InventoryCapabilities {
         registry.register(new Capability(
                 ID_EQUIP,
                 "equip",
-                "从背包自动穿戴护甲或将指定槽位物品装备到副手",
+                "拟真逐件穿戴背包中的护甲（带穿甲音效）或将指定槽位物品装备到副手",
                 CapabilityChannel.HAND,
                 true,
                 true,
@@ -67,7 +67,7 @@ public final class InventoryCapabilities {
                         ParamSchema.optional("mode", ParamSchema.ParamType.ENUM, "armor", "armor|offhand"),
                         ParamSchema.optional("slot", ParamSchema.ParamType.INT, 0, "0..35")
                 ),
-                InventoryCapabilities::handleEquip
+                new EquipHandler()
         ));
 
         registry.register(new Capability(
@@ -121,41 +121,93 @@ public final class InventoryCapabilities {
         return CapabilityResult.success("已切换快捷栏至槽位 " + slot + "。");
     }
 
-    private static CapabilityResult handleEquip(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-        AngelFakePlayer player = ctx.fakePlayer();
-        if (player == null) {
-            return CapabilityResult.failed("假人未上线。");
-        }
-        String mode = String.valueOf(args.getOrDefault("mode", "armor"));
-        Inventory inv = player.getInventory();
-        if ("offhand".equalsIgnoreCase(mode)) {
-            int slot = args.get("slot") instanceof Number n ? n.intValue() : inv.getSelectedSlot();
-            ItemStack chosen = inv.getItem(slot);
-            if (chosen.isEmpty()) {
-                return CapabilityResult.failed("槽位 " + slot + " 为空，无法装备到副手。");
+    /** 拟真装备处理器：副手即时切换并挥手；护甲按每 4 tick 逐件穿戴并播放原版穿甲音效。 */
+    private static final class EquipHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_NEXT_TICK = "equip_next_tick";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
             }
-            ItemStack prevOff = player.getOffhandItem().copy();
-            player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, chosen.copy());
-            inv.setItem(slot, prevOff);
-            return CapabilityResult.success("已将槽位 " + slot + " 物品装备到副手。");
+            String mode = String.valueOf(args.getOrDefault("mode", "armor"));
+            Inventory inv = player.getInventory();
+            if ("offhand".equalsIgnoreCase(mode)) {
+                int slot = args.get("slot") instanceof Number n ? n.intValue() : inv.getSelectedSlot();
+                ItemStack chosen = inv.getItem(slot);
+                if (chosen.isEmpty()) {
+                    return CapabilityResult.failed("槽位 " + slot + " 为空，无法装备到副手。");
+                }
+                ItemStack prevOff = player.getOffhandItem().copy();
+                player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, chosen.copy());
+                inv.setItem(slot, prevOff);
+                player.swing(InteractionHand.OFF_HAND, true);
+                return CapabilityResult.success("已将槽位 " + slot + " 物品装备到副手。");
+            }
+
+            if (!equipOneArmorPiece(player)) {
+                return CapabilityResult.failed("背包中没有可穿戴的空余槽位护甲。");
+            }
+            if (!hasMoreArmorToEquip(player)) {
+                return CapabilityResult.success("已穿戴护甲。");
+            }
+            task.putState(KEY_NEXT_TICK, ctx.gameTime() + 4L);
+            return CapabilityResult.accepted(task.uuid(), "正在逐件穿戴护甲...");
         }
 
-        int equipped = 0;
-        for (int i = 0; i < 36; i++) {
-            ItemStack stack = inv.getItem(i);
-            if (stack.isEmpty()) {
-                continue;
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
             }
-            var eq = stack.get(DataComponents.EQUIPPABLE);
-            if (eq != null && eq.slot().isArmor() && player.getItemBySlot(eq.slot()).isEmpty()) {
-                player.setItemSlot(eq.slot(), stack.copy());
-                inv.setItem(i, ItemStack.EMPTY);
-                equipped++;
+            Long nextTick = task.getState(KEY_NEXT_TICK, Long.class);
+            if (nextTick != null && ctx.gameTime() < nextTick) {
+                return false;
             }
+            boolean equipped = equipOneArmorPiece(player);
+            if (!equipped || !hasMoreArmorToEquip(player)) {
+                return true;
+            }
+            task.putState(KEY_NEXT_TICK, ctx.gameTime() + 4L);
+            return false;
         }
-        return equipped > 0
-                ? CapabilityResult.success("已自动穿戴 " + equipped + " 件护甲。")
-                : CapabilityResult.failed("背包中没有可穿戴的空余槽位护甲。");
+
+        private static boolean equipOneArmorPiece(AngelFakePlayer player) {
+            Inventory inv = player.getInventory();
+            for (int i = 0; i < 36; i++) {
+                ItemStack stack = inv.getItem(i);
+                if (stack.isEmpty()) {
+                    continue;
+                }
+                var eq = stack.get(DataComponents.EQUIPPABLE);
+                if (eq != null && eq.slot().isArmor() && player.getItemBySlot(eq.slot()).isEmpty()) {
+                    player.setItemSlot(eq.slot(), stack.copy());
+                    inv.setItem(i, ItemStack.EMPTY);
+                    player.swing(InteractionHand.MAIN_HAND, true);
+                    player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+                            eq.equipSound().value(), net.minecraft.sounds.SoundSource.PLAYERS, 1.0F, 1.0F);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static boolean hasMoreArmorToEquip(AngelFakePlayer player) {
+            Inventory inv = player.getInventory();
+            for (int i = 0; i < 36; i++) {
+                ItemStack stack = inv.getItem(i);
+                if (stack.isEmpty()) {
+                    continue;
+                }
+                var eq = stack.get(DataComponents.EQUIPPABLE);
+                if (eq != null && eq.slot().isArmor() && player.getItemBySlot(eq.slot()).isEmpty()) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     private static CapabilityResult handleDropItem(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {

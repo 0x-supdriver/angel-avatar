@@ -189,6 +189,26 @@ public final class GameInteractionHelper {
     }
 
     /**
+     * 按原版生物角速度上限平滑转向目标角度，避免 1 tick 瞬间甩头。
+     *
+     * @return {@code true} 表示已经基本对准目标角度（误差小于 1.5°）
+     */
+    public static boolean smoothLookTowards(AngelFakePlayer player, float targetYaw, float targetPitch,
+                                            float maxYawStep, float maxPitchStep) {
+        float currentYaw = player.getYRot();
+        float currentPitch = player.getXRot();
+        float clampedTargetPitch = Mth.clamp(targetPitch, -90.0F, 90.0F);
+
+        float nextYaw = Mth.approachDegrees(currentYaw, Mth.wrapDegrees(targetYaw), maxYawStep);
+        float nextPitch = Mth.approachDegrees(currentPitch, clampedTargetPitch, maxPitchStep);
+        applyLook(player, nextYaw, nextPitch);
+
+        float yawRemain = Math.abs(Mth.degreesDifference(nextYaw, Mth.wrapDegrees(targetYaw)));
+        float pitchRemain = Math.abs(nextPitch - clampedTargetPitch);
+        return yawRemain <= 1.5F && pitchRemain <= 1.5F;
+    }
+
+    /**
      * 按玩家名或实体 UUID 在服务端查找目标实体（优先匹配在线玩家，再查当前维度实体）。
      */
     public static Optional<Entity> findEntity(AngelFakePlayer self, String identifier) {

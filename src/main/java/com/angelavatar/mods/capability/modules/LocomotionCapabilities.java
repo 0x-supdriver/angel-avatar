@@ -145,6 +145,7 @@ public final class LocomotionCapabilities {
         private static final String KEY_WAYPOINT_IDX = "move_waypoint_idx";
         private static final String KEY_PATH_FUTURE = "move_path_future";
         private static final String KEY_REPLAN_COUNT = "move_replan_count";
+        private static final String KEY_STEP_UP_POS = "move_step_up_pos";
 
         private final boolean defaultForceSneak;
 
@@ -198,7 +199,7 @@ public final class LocomotionCapabilities {
                 return true;
             }
 
-            // 自动识别坐船状态：直接转向船体并向前划桨推进
+            // 自动识别坐船状态：转向船体、播放船桨划动动画并向前推进
             if (player.isPassenger() && player.getVehicle() != null
                     && player.getVehicle().getType().toShortString().contains("boat")) {
                 var boat = player.getVehicle();
@@ -206,13 +207,18 @@ public final class LocomotionCapabilities {
                 double bdz = target.z - boat.getZ();
                 double bDist = Math.hypot(bdx, bdz);
                 if (bDist <= 1.5D) {
+                    if (boat instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ab) {
+                        ab.setPaddleState(false, false);
+                    }
                     boat.setDeltaMovement(0.0D, boat.getDeltaMovement().y, 0.0D);
                     return true;
                 }
                 float yaw = (float) Math.toDegrees(Math.atan2(-bdx, bdz));
                 boat.setYRot(yaw);
-                player.setYRot(yaw);
-                player.setYHeadRot(yaw);
+                GameInteractionHelper.smoothLookTowards(player, yaw, 0.0F, 30.0F, 20.0F);
+                if (boat instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ab) {
+                    ab.setPaddleState(true, true);
+                }
                 double speed = 0.34D;
                 Vec3 vel = new Vec3((bdx / bDist) * speed, boat.getDeltaMovement().y, (bdz / bDist) * speed);
                 boat.setDeltaMovement(vel);
@@ -256,16 +262,28 @@ public final class LocomotionCapabilities {
 
             var behavior = com.angelavatar.mods.config.AvatarConfig.behavior;
             if (behavior.allowWorldModify() && waypoints != null && !waypoints.isEmpty()) {
+                // 处理正在进行的真实起跳垫脚动作
+                var pendingStepUp = task.getState(KEY_STEP_UP_POS, net.minecraft.core.BlockPos.class);
+                if (pendingStepUp != null) {
+                    if (player.getY() >= pendingStepUp.getY() + 0.98D) {
+                        placeLowValueBlock(player, pendingStepUp);
+                        task.putState(KEY_STEP_UP_POS, null);
+                    } else if (player.onGround() && player.getY() < pendingStepUp.getY() + 0.5D) {
+                        task.putState(KEY_STEP_UP_POS, null);
+                    }
+                    return false;
+                }
                 // 若 A* 路点需要搭桥（脚下悬空）或原地垫脚上升，自动消耗低价值方块（石头/泥土/圆石/木板等）
                 var wpBlock = net.minecraft.core.BlockPos.containing(stepTarget.x, stepTarget.y, stepTarget.z);
                 double hDist = Math.hypot(stepTarget.x - player.getX(), stepTarget.z - player.getZ());
-                if (stepTarget.y >= player.getY() + 0.85D && hDist <= 0.85D
+                if (stepTarget.y >= player.getY() + 0.85D && hDist <= 0.85D && player.onGround()
                         && player.level().getBlockState(player.blockPosition().above(2)).canBeReplaced()) {
                     var feet = player.blockPosition();
                     if (findLowValueBlockSlot(player) >= 0) {
-                        player.setPos(feet.getX() + 0.5D, feet.getY() + 1.05D, feet.getZ() + 0.5D);
-                        player.setDeltaMovement(Vec3.ZERO);
-                        placeLowValueBlock(player, feet);
+                        player.setXRot(85.0F);
+                        player.setDeltaMovement(0.0D, 0.42D, 0.0D);
+                        player.setOnGround(false);
+                        task.putState(KEY_STEP_UP_POS, feet);
                         return false;
                     }
                 } else if (player.level().getBlockState(wpBlock.below()).canBeReplaced()
@@ -310,40 +328,26 @@ public final class LocomotionCapabilities {
                 "minecraft:granite", "minecraft:tuff", "minecraft:sandstone"
         );
 
+        private static boolean isLowValueBlockItem(net.minecraft.world.item.ItemStack stack) {
+            if (!RealisticBlockHelper.isSolidBlockItem(stack)) {
+                return false;
+            }
+            String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            return LOW_VALUE_BLOCK_IDS.contains(id) || id.endsWith("_planks");
+        }
+
         private static int findLowValueBlockSlot(AngelFakePlayer player) {
             var inv = player.getInventory();
             for (int i = 0; i < 36; i++) {
-                var stack = inv.getItem(i);
-                if (!stack.isEmpty() && stack.getItem() instanceof net.minecraft.world.item.BlockItem) {
-                    String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-                    if (LOW_VALUE_BLOCK_IDS.contains(id) || id.endsWith("_planks")) {
-                        return i;
-                    }
+                if (isLowValueBlockItem(inv.getItem(i))) {
+                    return i;
                 }
             }
             return -1;
         }
 
         private static boolean placeLowValueBlock(AngelFakePlayer player, net.minecraft.core.BlockPos pos) {
-            var level = player.level();
-            if (!level.getBlockState(pos).canBeReplaced()) {
-                return false;
-            }
-            int slot = findLowValueBlockSlot(player);
-            if (slot < 0) {
-                return false;
-            }
-            var stack = player.getInventory().getItem(slot);
-            if (!(stack.getItem() instanceof net.minecraft.world.item.BlockItem blockItem)) {
-                return false;
-            }
-            player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
-            boolean ok = level.setBlock(pos, blockItem.getBlock().defaultBlockState(),
-                    net.minecraft.world.level.block.Block.UPDATE_ALL);
-            if (ok && !player.isCreative()) {
-                stack.shrink(1);
-            }
-            return ok;
+            return RealisticBlockHelper.placeBlockRealistically(player, pos, MoveHandler::isLowValueBlockItem);
         }
 
         private static void startAsyncPathfind(AngelFakePlayer player, Vec3 target, Task task) {
@@ -364,6 +368,9 @@ public final class LocomotionCapabilities {
             }
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
+                if (player.getVehicle() instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ab) {
+                    ab.setPaddleState(false, false);
+                }
                 player.setSprinting(false);
                 player.setShiftKeyDown(false);
                 player.setDeltaMovement(Vec3.ZERO);
@@ -433,6 +440,9 @@ public final class LocomotionCapabilities {
         public void onCancel(AvatarRuntimeContext ctx, Task task) {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
+                if (player.getVehicle() instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ab) {
+                    ab.setPaddleState(false, false);
+                }
                 player.setSprinting(false);
                 player.setShiftKeyDown(false);
                 player.setDeltaMovement(Vec3.ZERO);
