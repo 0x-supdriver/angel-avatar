@@ -1,0 +1,10 @@
+# 本地联调 / Debug 配置
+health_limit: 20
+enable_pvp: true
+invulnerable: false
+
+# 联调时延长无人驻留时间，避免频繁自动离线
+idle_dura_minu: 60
+
+# 本地联调测试用默认 Token（需与插件侧 ws_token 一致）
+astrbot_token: dev_test_token

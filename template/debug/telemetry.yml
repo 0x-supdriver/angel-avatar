@@ -1,0 +1,66 @@
+# AngelAvatar 数据采集与上报配置（Debug 联调模式）
+# 开启 debug: true 后，服务端将输出 [Telemetry-Debug] 上报与查询日志
+
+global:
+  debug: true
+  min_report_interval_seconds: 0.2
+  backoff:
+    enabled: true
+    multiplier: 2.0
+    max_interval_seconds: 30.0
+
+collectors:
+  pose:
+    periodic: true
+    on_change: false
+    queryable: true
+    interval_seconds: 1.0
+    debounce_seconds: 0.0
+  vitals:
+    periodic: true
+    on_change: false
+    queryable: true
+    interval_seconds: 1.0
+    debounce_seconds: 0.0
+  runtime:
+    periodic: true
+    on_change: false
+    queryable: true
+    interval_seconds: 1.0
+    debounce_seconds: 0.0
+  hands:
+    periodic: true
+    on_change: true
+    queryable: true
+    interval_seconds: 2.0
+    debounce_seconds: 0.3
+  hotbar:
+    periodic: false
+    on_change: true
+    queryable: true
+    interval_seconds: 5.0
+    debounce_seconds: 0.5
+  inventory:
+    periodic: false
+    on_change: false
+    queryable: true
+    interval_seconds: 10.0
+    debounce_seconds: 0.5
+  world_env:
+    periodic: true
+    on_change: false
+    queryable: true
+    interval_seconds: 15.0
+    debounce_seconds: 0.0
+  surroundings:
+    periodic: false
+    on_change: false
+    queryable: true
+    interval_seconds: 5.0
+    debounce_seconds: 0.5
+  sight_player:
+    periodic: false
+    on_change: true
+    queryable: false
+    interval_seconds: 1.0
+    debounce_seconds: 0.5

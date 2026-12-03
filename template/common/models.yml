@@ -1,0 +1,9 @@
+models:
+  - display_name: 天使一号机
+    player_id: angel_avatar_001
+    ysm_model_name: default
+    2d_skin_id: Notch
+    astrbot_url: ws://127.0.0.1:6199
+    astrbot_id: bot_001
+    # 可选：实例级鉴权 Token，与插件面板 ws_token 一致；留空则使用 common.yml 中的全局默认
+    astrbot_token:

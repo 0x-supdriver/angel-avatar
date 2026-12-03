@@ -6,8 +6,7 @@ models:
     2d_skin_id: Notch
     astrbot_url: ws://127.0.0.1:6199
     astrbot_id: bot_001
-    # 可选：实例级鉴权 Token，与插件面板 ws_token 一致；留空则使用 common.yml 中的全局默认
-    astrbot_token:
+    astrbot_token: dev_test_token
 
   # 模型不存在的情况：填写不存在的模型名，运行时会降级到 2D 皮肤。
   - display_name: 天使二号机
@@ -16,4 +15,4 @@ models:
     2d_skin_id:
     astrbot_url: ws://127.0.0.1:6199
     astrbot_id: bot_002
-    astrbot_token:
+    astrbot_token: dev_test_token
