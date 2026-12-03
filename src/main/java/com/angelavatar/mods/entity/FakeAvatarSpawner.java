@@ -55,7 +55,7 @@ public final class FakeAvatarSpawner {
         Vec3 home = new Vec3(homePos.getX() + 0.5D, homePos.getY(), homePos.getZ() + 0.5D);
         UUID uuid = UUIDUtil.createOfflinePlayerUUID(model.playerId());
         if (model.skinId().isEmpty()) {
-            GameProfile profile = new GameProfile(uuid, model.playerId());
+            GameProfile profile = createTaggedProfile(uuid, model.playerId());
             server.execute(() -> place(server, overworld, home, model, profile, healthLimit));
         } else {
             CompletableFuture.supplyAsync(() -> resolveSkin(server, model, uuid))
@@ -64,7 +64,7 @@ public final class FakeAvatarSpawner {
                         if (error != null) {
                             LOGGER.warn("拉取账号 {} 的皮肤超时或失败，假人 {} 改用内置占位皮肤。",
                                     model.skinId(), model.displayName());
-                            return new GameProfile(uuid, model.playerId());
+                            return createTaggedProfile(uuid, model.playerId());
                         }
                         return profile;
                     })
@@ -143,17 +143,24 @@ public final class FakeAvatarSpawner {
                 model.displayName(), playerId, fresh.getId());
     }
 
-    /** 按 Minecraft ID 拉取对应账号的皮肤属性，写入假人 GameProfile。 */
+    /** 按 Minecraft ID 拉取对应账号的皮肤属性，写入假人 GameProfile（同时打上 angelavatar_fake 标记供客户端内置皮肤兜底识别）。 */
     private static GameProfile resolveSkin(MinecraftServer server, ModelEntry model, UUID uuid) {
-        GameProfile profile = new GameProfile(uuid, model.playerId());
+        var builder = com.google.common.collect.ImmutableMultimap.<String, com.mojang.authlib.properties.Property>builder();
+        builder.put("angelavatar_fake", new com.mojang.authlib.properties.Property("angelavatar_fake", "1"));
         var resolved = server.services().profileResolver().fetchByName(model.skinId());
         if (resolved.isPresent()) {
-            profile.properties().putAll(resolved.get().properties());
+            builder.putAll(resolved.get().properties());
             LOGGER.info("已为假人 {} 应用账号 {} 的皮肤。", model.displayName(), model.skinId());
         } else {
             LOGGER.warn("无法拉取账号 {} 的皮肤，假人 {} 改用内置占位皮肤。", model.skinId(), model.displayName());
         }
-        return profile;
+        return new GameProfile(uuid, model.playerId(), new com.mojang.authlib.properties.PropertyMap(builder.build()));
+    }
+
+    private static GameProfile createTaggedProfile(UUID uuid, String playerId) {
+        var builder = com.google.common.collect.ImmutableMultimap.<String, com.mojang.authlib.properties.Property>builder();
+        builder.put("angelavatar_fake", new com.mojang.authlib.properties.Property("angelavatar_fake", "1"));
+        return new GameProfile(uuid, playerId, new com.mojang.authlib.properties.PropertyMap(builder.build()));
     }
 
     private static void place(MinecraftServer server, ServerLevel overworld, Vec3 home,

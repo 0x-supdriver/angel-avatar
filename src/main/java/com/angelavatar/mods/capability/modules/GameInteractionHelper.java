@@ -155,9 +155,24 @@ public final class GameInteractionHelper {
             player.setOnGround(false);
         }
         player.setDeltaMovement(vx, vy, vz);
-        // 若移动中未指定独立 look 任务，默认顺向调整身体 yaw
+        // 若 HEAD 通道当前无独立 look_at/look_dir 任务占领，则平滑将头和身体转向前进方向，避免“螃蟹横移”
         float moveYaw = (float) (Math.toDegrees(Math.atan2(-vx, vz)));
-        player.setYBodyRot(moveYaw);
+        boolean hasHeadTask = false;
+        var capSet = player.getCapabilitySet();
+        if (capSet != null) {
+            for (var running : capSet.runtime().currentTasks()) {
+                var capOpt = capSet.registry().findById(running.capabilityId());
+                if (capOpt.isPresent() && capOpt.get().channel() == com.angelavatar.mods.capability.CapabilityChannel.HEAD) {
+                    hasHeadTask = true;
+                    break;
+                }
+            }
+        }
+        if (hasHeadTask) {
+            player.setYBodyRot(moveYaw);
+        } else {
+            smoothLookTowards(player, moveYaw, 0.0F, 30.0F, 20.0F);
+        }
         return true;
     }
 

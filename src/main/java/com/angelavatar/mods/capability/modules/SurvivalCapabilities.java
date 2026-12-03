@@ -92,9 +92,9 @@ public final class SurvivalCapabilities {
     /** 拟真挖三填一状态机：低头逐格挖掘 p1 → p2 → p3（含裂纹与挥手），自然落坑后抬头封顶 p1。 */
     private static final class BuryShelterHandler implements CapabilityHandler {
         private static final String KEY_TARGETS = "bury_targets";
-        private static final String KEY_STAGE = "bury_stage"; // 0,1,2=挖第1/2/3格, 3=等待封顶, 4=完成
+        private static final String KEY_STAGE = "bury_stage"; // 0,1,2=挖第1/2/3格, 3=等待落坑封顶
         private static final String KEY_PROGRESS = "bury_progress";
-        private static final String KEY_SEAL_DELAY = "bury_seal_delay";
+        private static final String KEY_WAIT_TICKS = "bury_wait_ticks";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -116,12 +116,13 @@ public final class SurvivalCapabilities {
             if (player.isPassenger()) {
                 player.stopRiding();
             }
-            // 对齐当前格中心，防止卡在方块边缘
+            // 对齐当前格中心，防止落坑时卡在边缘
             player.setPos(feet.getX() + 0.5D, player.getY(), feet.getZ() + 0.5D);
+            player.setDeltaMovement(Vec3.ZERO);
             task.putState(KEY_TARGETS, List.of(p1, p2, p3));
             task.putState(KEY_STAGE, 0);
             task.putState(KEY_PROGRESS, 0.0F);
-            task.putState(KEY_SEAL_DELAY, 0);
+            task.putState(KEY_WAIT_TICKS, 0);
             return CapabilityResult.accepted(task.uuid(), "开始拟真挖三填一保命掩体。");
         }
 
@@ -138,8 +139,28 @@ public final class SurvivalCapabilities {
                 return true;
             }
             Level level = player.level();
+            BlockPos p1 = targets.get(0);
+            BlockPos p3 = targets.get(2);
+
+            // 保持在竖井中心，避免下落过程中蹭到侧壁卡住
+            double cx = p1.getX() + 0.5D;
+            double cz = p1.getZ() + 0.5D;
+            if (Math.abs(player.getX() - cx) > 0.12D || Math.abs(player.getZ() - cz) > 0.12D) {
+                player.setPos(cx, player.getY(), cz);
+            }
 
             if (stage < 3) {
+                // 挖第 2、3 格前先等待假人自然落入上一格空位，保证挖掘距离与动画完全真实
+                if (stage > 0) {
+                    BlockPos prevDug = targets.get(stage - 1);
+                    if (player.getY() > prevDug.getY() + 0.2D) {
+                        int waited = Optional.ofNullable(task.getState(KEY_WAIT_TICKS, Integer.class)).orElse(0) + 1;
+                        task.putState(KEY_WAIT_TICKS, waited);
+                        if (waited < 25) {
+                            return false;
+                        }
+                    }
+                }
                 BlockPos digPos = targets.get(stage);
                 lookAtPos(player, Vec3.atCenterOf(digPos));
                 BlockState state = level.getBlockState(digPos);
@@ -147,6 +168,7 @@ public final class SurvivalCapabilities {
                     level.destroyBlockProgress(player.getId(), digPos, -1);
                     task.putState(KEY_STAGE, stage + 1);
                     task.putState(KEY_PROGRESS, 0.0F);
+                    task.putState(KEY_WAIT_TICKS, 0);
                     return false;
                 }
                 if (!isSafeToDig(level, digPos)) {
@@ -157,7 +179,7 @@ public final class SurvivalCapabilities {
                 if (ctx.gameTime() % 4L == 0L) {
                     player.swing(InteractionHand.MAIN_HAND, true);
                 }
-                float step = Math.max(0.02F, state.getDestroyProgress(player, level, digPos));
+                float step = Math.max(0.025F, state.getDestroyProgress(player, level, digPos));
                 Float prev = task.getState(KEY_PROGRESS, Float.class);
                 float next = (prev == null ? 0.0F : prev) + step;
                 if (next >= 1.0F) {
@@ -165,9 +187,7 @@ public final class SurvivalCapabilities {
                     level.destroyBlock(digPos, true, player);
                     task.putState(KEY_STAGE, stage + 1);
                     task.putState(KEY_PROGRESS, 0.0F);
-                    if (stage + 1 == 3) {
-                        task.putState(KEY_SEAL_DELAY, 5); // 等待自然落入坑底再抬头封口
-                    }
+                    task.putState(KEY_WAIT_TICKS, 0);
                 } else {
                     int crackStage = Math.min(9, (int) (next * 10.0F));
                     level.destroyBlockProgress(player.getId(), digPos, crackStage);
@@ -176,18 +196,10 @@ public final class SurvivalCapabilities {
                 return false;
             }
 
-            // stage == 3：落入坑底后抬头封顶 p1
-            BlockPos p1 = targets.get(0);
-            BlockPos p3 = targets.get(2);
-            Integer delay = task.getState(KEY_SEAL_DELAY, Integer.class);
-            if (delay != null && delay > 0) {
-                task.putState(KEY_SEAL_DELAY, delay - 1);
-                if (player.getY() > p3.getY() + 0.15D) {
-                    return false;
-                }
-            }
-            // 确保落到坑底后再封顶
-            if (player.getY() > p3.getY() + 0.35D) {
+            // stage == 3：等待假人完全落到坑底 p3（头部完全离开 p1 碰撞箱）再抬头右键封顶
+            int waited = Optional.ofNullable(task.getState(KEY_WAIT_TICKS, Integer.class)).orElse(0) + 1;
+            task.putState(KEY_WAIT_TICKS, waited);
+            if ((player.getY() > p3.getY() + 0.15D || !player.onGround()) && waited < 30) {
                 return false;
             }
             lookAtPos(player, Vec3.atCenterOf(p1));
@@ -331,12 +343,12 @@ public final class SurvivalCapabilities {
                 return false;
             }
 
-            // phase == 1：空中等待脚底离开目标方块后放置
+            // phase == 1：空中等待脚底完全离开目标方块碰撞箱（>= +1.02D）后右键放置，避免被原版 BlockItem 碰撞检测拦截
             BlockPos placePos = task.getState(KEY_PLACE_POS, BlockPos.class);
             if (placePos == null) {
                 return true;
             }
-            if (player.getY() >= placePos.getY() + 0.98D) {
+            if (player.getY() >= placePos.getY() + 1.02D) {
                 if (placeSolidBlockFromInventory(player, placePos)) {
                     int nextPlaced = placed + 1;
                     task.putState(KEY_PLACED, nextPlaced);
@@ -344,9 +356,8 @@ public final class SurvivalCapabilities {
                     task.putState(KEY_COOLDOWN_TICK, ctx.gameTime() + 3L);
                     return nextPlaced >= targetHeight;
                 }
-                return true;
             }
-            // 若落地仍未跳够高度则中止
+            // 若落地仍未放上则中止
             if (player.onGround() && player.getY() < placePos.getY() + 0.5D) {
                 return true;
             }

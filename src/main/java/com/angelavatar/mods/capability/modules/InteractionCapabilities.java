@@ -141,7 +141,7 @@ public final class InteractionCapabilities {
         String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
         var chosen = player.level().getEntities(player, player.getBoundingBox().inflate(4.5D), e -> e.isAlive())
                 .stream()
-                .filter(e -> targetName.isEmpty() || e.getName().getString().equalsIgnoreCase(targetName))
+                .filter(e -> matchesEntityTarget(e, targetName))
                 .min(Comparator.comparingDouble(e -> e.distanceToSqr(player)))
                 .orElse(null);
         if (chosen == null) {
@@ -247,6 +247,20 @@ public final class InteractionCapabilities {
         }
     }
 
+    private static boolean matchesEntityTarget(net.minecraft.world.entity.Entity e, String targetName) {
+        if (targetName == null || targetName.isEmpty()) {
+            return true;
+        }
+        String q = targetName.trim().toLowerCase(java.util.Locale.ROOT);
+        String name = e.getName().getString().toLowerCase(java.util.Locale.ROOT);
+        if (name.equals(q) || name.contains(q)) {
+            return true;
+        }
+        String typeId = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(e.getType())
+                .toString().toLowerCase(java.util.Locale.ROOT);
+        return typeId.equals(q) || typeId.endsWith(":" + q) || typeId.contains(q);
+    }
+
     private static LivingEntity findTarget(AngelFakePlayer player, double radius, String targetName) {
         AABB box = player.getBoundingBox().inflate(radius);
         boolean allowPvp = com.angelavatar.mods.config.AvatarConfig.settings.enablePvp();
@@ -256,8 +270,7 @@ public final class InteractionCapabilities {
                         e -> e != player && e.isAlive()
                                 && (allowPvp || !(e instanceof net.minecraft.world.entity.player.Player) || (e instanceof AngelFakePlayer))
                 ).stream()
-                .filter(e -> targetName == null || targetName.isEmpty()
-                        || e.getName().getString().equalsIgnoreCase(targetName))
+                .filter(e -> matchesEntityTarget(e, targetName))
                 .min(Comparator.comparingDouble(e -> e.distanceToSqr(player)))
                 .orElse(null);
     }
@@ -316,48 +329,61 @@ public final class InteractionCapabilities {
             double dist = Math.hypot(dx, dz);
             double mobSpeed = target.getDeltaMovement().horizontalDistance();
             double bias = com.angelavatar.mods.config.AvatarConfig.behavior.kiteDistanceBias();
-            double idealDist = Math.max(2.2D, Math.min(4.5D, 2.5D + mobSpeed * 4.0D + bias));
+            // 收敛至原版近战剑距（3.0 格）内的安全拉扯区：2.1 ~ 2.85 格
+            double idealDist = Math.max(2.1D, Math.min(2.85D, 2.2D + mobSpeed * 2.5D + bias));
 
             // 平滑面向目标
             float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), target.getEyePosition());
             GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 35.0F, 25.0F);
 
-            // 根据敌怪速度自适应拉扯移动（附带身后悬崖/熔岩安全检测，不安全时尝试侧移绕开）
+            // 根据敌怪速度自适应拉扯移动（跳劈滞空期间不倒退，避免跃起后脱离 3.0 格剑距空挥）
             int maxSafeFall = GameInteractionHelper.safeFallHeight(player);
-            if (dist < idealDist && dist > 0.01D) {
-                double retreatSpeed = Math.max(0.18D, Math.min(0.28D, mobSpeed * 1.15D + 0.10D));
+            boolean jumpCrit = Boolean.TRUE.equals(task.getState(KEY_JUMP_CRIT, Boolean.class));
+            boolean inCritJump = jumpCrit && !player.onGround();
+            if (!inCritJump && dist < idealDist && dist > 0.01D) {
+                double retreatSpeed = Math.max(0.16D, Math.min(0.24D, mobSpeed * 1.1D + 0.08D));
                 double nx = dx / dist;
                 double nz = dz / dist;
-                double nextX = player.getX() + nx * retreatSpeed;
-                double nextZ = player.getZ() + nz * retreatSpeed;
-                if (GameInteractionHelper.isSafeStep(player.level(), nextX, player.getY(), nextZ, maxSafeFall)) {
+                boolean safeBack = GameInteractionHelper.isSafeStep(player.level(),
+                        player.getX() + nx * 0.85D, player.getY(), player.getZ() + nz * 0.85D, maxSafeFall)
+                        && GameInteractionHelper.isSafeStep(player.level(),
+                        player.getX() + nx * 0.4D, player.getY(), player.getZ() + nz * 0.4D, maxSafeFall);
+                if (safeBack) {
                     player.setDeltaMovement(nx * retreatSpeed, player.getDeltaMovement().y, nz * retreatSpeed);
                 } else {
-                    // 身后危险：尝试向左或向右横移
-                    double lx = -nz * retreatSpeed;
-                    double lz = nx * retreatSpeed;
-                    if (GameInteractionHelper.isSafeStep(player.level(), player.getX() + lx, player.getY(), player.getZ() + lz, maxSafeFall)) {
-                        player.setDeltaMovement(lx, player.getDeltaMovement().y, lz);
-                    } else if (GameInteractionHelper.isSafeStep(player.level(), player.getX() - lx, player.getY(), player.getZ() - lz, maxSafeFall)) {
-                        player.setDeltaMovement(-lx, player.getDeltaMovement().y, -lz);
+                    // 身后悬崖：先刹停后退惯性，再尝试左右安全横移
+                    double lx = -nz;
+                    double lz = nx;
+                    if (GameInteractionHelper.isSafeStep(player.level(),
+                            player.getX() + lx * 0.85D, player.getY(), player.getZ() + lz * 0.85D, maxSafeFall)) {
+                        player.setDeltaMovement(lx * retreatSpeed, player.getDeltaMovement().y, lz * retreatSpeed);
+                    } else if (GameInteractionHelper.isSafeStep(player.level(),
+                            player.getX() - lx * 0.85D, player.getY(), player.getZ() - lz * 0.85D, maxSafeFall)) {
+                        player.setDeltaMovement(-lx * retreatSpeed, player.getDeltaMovement().y, -lz * retreatSpeed);
+                    } else {
+                        player.setDeltaMovement(0.0D, player.getDeltaMovement().y, 0.0D);
                     }
                 }
                 if (player.horizontalCollision && player.onGround()) {
                     player.jumpFromGround();
                 }
-            } else if (dist > 4.8D && dist > 0.01D) {
+            } else if (dist > 3.0D && dist > 0.01D) {
                 double nx = -dx / dist;
                 double nz = -dz / dist;
                 if (GameInteractionHelper.isSafeStep(player.level(),
-                        player.getX() + nx * 0.22D, player.getY(), player.getZ() + nz * 0.22D, maxSafeFall)) {
+                        player.getX() + nx * 0.85D, player.getY(), player.getZ() + nz * 0.85D, maxSafeFall)) {
                     player.setDeltaMovement(nx * 0.22D, player.getDeltaMovement().y, nz * 0.22D);
                 }
+            } else if (jumpCrit && !player.onGround() && player.fallDistance > 0.0F && dist > 2.65D && dist > 0.01D) {
+                // 跳劈下落瞬间若略超出剑距，轻微前倾贴近确保暴击命中
+                double nx = -dx / dist;
+                double nz = -dz / dist;
+                player.setDeltaMovement(nx * 0.18D, player.getDeltaMovement().y, nz * 0.18D);
             }
 
-            // 按原版武器攻击蓄力条（getAttackStrengthScale >= 0.9）触发挥砍；开启 jump_crit 时下落暴击
-            boolean jumpCrit = Boolean.TRUE.equals(task.getState(KEY_JUMP_CRIT, Boolean.class));
+            // 按原版武器攻击蓄力条（>= 0.9）且在真实近战有效距离内（<= 3.1 格）触发挥砍
             float charge = player.getAttackStrengthScale(0.5F);
-            if (dist <= 4.0D && charge >= 0.9F) {
+            if (dist <= 3.1D && charge >= 0.9F) {
                 if (jumpCrit && player.onGround()) {
                     player.jumpFromGround();
                 } else if (!jumpCrit || (player.fallDistance > 0.0F && !player.onGround())) {

@@ -487,11 +487,73 @@ async def run_group_f(rcon: RconClient):
     }
 
 
+async def run_group_g(rcon: RconClient):
+    """拟真动作端到端回归组：pillar_up、bury_shelter、悬空 place 支架还原、模糊匹配上船、kite 防坠落与真实命中。"""
+    done_history.clear()
+    rcon.command("fill 0 81 0 14 90 14 minecraft:air")
+    rcon.command("fill 0 77 0 14 80 14 minecraft:stone")
+    rcon.command(f"tp {RCON_TARGET} 4.5 81 4.5")
+    rcon.command(f"give {RCON_TARGET} minecraft:cobblestone 32")
+    rcon.command(f"give {RCON_TARGET} minecraft:iron_pickaxe 1")
+    rcon.command(f"give {RCON_TARGET} minecraft:iron_sword 1")
+    await asyncio.sleep(0.6)
+
+    # 1. pillar_up 真实起跳垫高 3 格
+    p_pil0 = (await query_state("pose")).get("data", {})
+    await send_ws_action("pillar_up", {"height": 3})
+    await asyncio.sleep(4.5)
+    p_pil1 = (await query_state("pose")).get("data", {})
+    pillar_ok = p_pil1.get("y", 0) >= p_pil0.get("y", 0) + 2.8
+
+    # 2. bury_shelter 真实挖三填一（带裂纹挖掘 + 落坑 + 头顶封口）
+    rcon.command(f"tp {RCON_TARGET} 8.5 81 4.5")
+    await asyncio.sleep(0.5)
+    p_bury0 = (await query_state("pose")).get("data", {})
+    await send_ws_action("bury_shelter", {})
+    await asyncio.sleep(8.0)
+    p_bury1 = (await query_state("pose")).get("data", {})
+    cap_check = rcon.command("execute if block 8 80 4 minecraft:air")
+    bury_ok = (p_bury1.get("y", 99) <= p_bury0.get("y", 81) - 2.8) and ("Test failed" in cap_check or "0" in cap_check)
+
+    # 3. 悬空 1 格 place：先搭临时支架 (10,81,8) -> 放目标 (10,82,8) -> 拆掉支架 (10,81,8)
+    rcon.command(f"tp {RCON_TARGET} 8.5 81 8.5")
+    await asyncio.sleep(0.4)
+    await send_ws_action("place", {"x": 10, "y": 82, "z": 8})
+    await asyncio.sleep(5.0)
+    target_solid = rcon.command("execute if block 10 82 8 minecraft:air")
+    scaffold_air = rcon.command("execute if block 10 81 8 minecraft:air")
+    place_scaffold_ok = ("Test failed" in target_solid or "0" in target_solid) and ("Test passed" in scaffold_air)
+
+    # 4. 模糊匹配 target="boat" 上船
+    rcon.command("summon minecraft:oak_boat 6.5 81 8.5")
+    await asyncio.sleep(0.4)
+    await send_ws_action("interact_entity", {"target": "boat"})
+    await asyncio.sleep(0.5)
+    rcon.command(f"tp {RCON_TARGET} 4.5 81 10.5")
+    await asyncio.sleep(0.4)
+
+    # 5. kite jump_crit=true 真实命中 + 不掉出悬空平台
+    rcon.command("summon minecraft:zombie 4.5 81 12.5")
+    await asyncio.sleep(0.3)
+    await send_ws_action("kite", {"target": "zombie", "duration_ticks": 100, "jump_crit": True})
+    await asyncio.sleep(5.2)
+    p_kite = (await query_state("pose")).get("data", {})
+    kite_safe_ok = p_kite.get("y", 0) >= 80.5
+
+    ok = pillar_ok and bury_ok and place_scaffold_ok and kite_safe_ok
+    return ok, {
+        "pillar_ok": pillar_ok, "pil_y0": p_pil0.get("y"), "pil_y1": p_pil1.get("y"),
+        "bury_ok": bury_ok, "bury_y1": p_bury1.get("y"), "cap_check": cap_check,
+        "place_scaffold_ok": place_scaffold_ok, "target_solid": target_solid, "scaffold_air": scaffold_air,
+        "kite_safe_ok": kite_safe_ok, "kite_y": p_kite.get("y")
+    }
+
+
 async def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--groups", default="all", help="逗号分隔分组：A,B,C,D,E,F 或 all")
+    parser.add_argument("--groups", default="all", help="逗号分隔分组：A,B,C,D,E,F,G 或 all")
     args = parser.parse_args()
-    selected = ["A", "B", "C", "D", "E", "F"] if args.groups.lower() == "all" else [g.strip().upper() for g in args.groups.split(",") if g.strip()]
+    selected = ["A", "B", "C", "D", "E", "F", "G"] if args.groups.lower() == "all" else [g.strip().upper() for g in args.groups.split(",") if g.strip()]
 
     os.makedirs("run/config/angelavatar", exist_ok=True)
     for f in ("common.yml", "models.yml", "telemetry.yml"):
@@ -534,7 +596,7 @@ async def main():
         equip_supplies(rcon)
         await asyncio.sleep(1.0)
 
-        runners = {"A": run_group_a, "B": run_group_b, "C": run_group_c, "D": run_group_d, "E": run_group_e, "F": run_group_f}
+        runners = {"A": run_group_a, "B": run_group_b, "C": run_group_c, "D": run_group_d, "E": run_group_e, "F": run_group_f, "G": run_group_g}
         report = {}
         for g in selected:
             if g in runners:

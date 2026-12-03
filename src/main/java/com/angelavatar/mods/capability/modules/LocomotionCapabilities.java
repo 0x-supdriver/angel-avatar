@@ -262,12 +262,13 @@ public final class LocomotionCapabilities {
 
             var behavior = com.angelavatar.mods.config.AvatarConfig.behavior;
             if (behavior.allowWorldModify() && waypoints != null && !waypoints.isEmpty()) {
-                // 处理正在进行的真实起跳垫脚动作
+                // 处理正在进行的真实起跳垫脚动作（等脚底完全离开方块碰撞箱 >= +1.02D 再右键放置）
                 var pendingStepUp = task.getState(KEY_STEP_UP_POS, net.minecraft.core.BlockPos.class);
                 if (pendingStepUp != null) {
-                    if (player.getY() >= pendingStepUp.getY() + 0.98D) {
-                        placeLowValueBlock(player, pendingStepUp);
-                        task.putState(KEY_STEP_UP_POS, null);
+                    if (player.getY() >= pendingStepUp.getY() + 1.02D) {
+                        if (placeLowValueBlock(player, pendingStepUp)) {
+                            task.putState(KEY_STEP_UP_POS, null);
+                        }
                     } else if (player.onGround() && player.getY() < pendingStepUp.getY() + 0.5D) {
                         task.putState(KEY_STEP_UP_POS, null);
                     }

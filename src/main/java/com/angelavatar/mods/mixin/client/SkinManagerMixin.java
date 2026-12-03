@@ -17,16 +17,28 @@ import net.minecraft.world.entity.player.PlayerSkin;
 
 import com.angelavatar.mods.client.ClientFakeSkin;
 
-/** 命中假人 UUID 时，用本模组内置皮肤替换其玩家皮肤。 */
+/**
+ * 命中无 Mojang 2D 皮肤贴图的假人时，用本模组内置问号人皮肤（{@code textures/entity/skin_unknown_fish.png}）替换默认 Alex/Steve。
+ * 注意：{@link ClientAsset.ResourceTexture} 会自动拼接 {@code textures/} 前缀与 {@code .png} 后缀。
+ */
 @Mixin(SkinManager.class)
 public abstract class SkinManagerMixin {
 
     @Inject(method = "createLookup", at = @At("HEAD"), cancellable = true)
     private void angelavatar$builtinSkin(GameProfile profile, boolean requireSecure,
                                          CallbackInfoReturnable<Supplier<PlayerSkin>> callback) {
-        if (profile != null && ClientFakeSkin.isFake(profile.id())) {
+        if (profile == null) {
+            return;
+        }
+        boolean hasCustomSkin = !profile.properties().get("textures").isEmpty();
+        if (hasCustomSkin) {
+            return;
+        }
+        boolean isFake = profile.properties().containsKey("angelavatar_fake")
+                || ClientFakeSkin.isFake(profile.id());
+        if (isFake) {
             callback.setReturnValue(() -> PlayerSkin.insecure(
-                    new ClientAsset.ResourceTexture(Identifier.parse("angelavatar:textures/entity/skin_unknown_fish")),
+                    new ClientAsset.ResourceTexture(Identifier.parse("angelavatar:entity/skin_unknown_fish")),
                     null, null, PlayerModelType.WIDE));
         }
     }

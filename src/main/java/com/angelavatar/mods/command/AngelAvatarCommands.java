@@ -227,11 +227,17 @@ public final class AngelAvatarCommands {
 
         UUID targetUuid = UUIDUtil.createOfflinePlayerUUID(model.playerId());
         AvatarManager.findByPlayerId(playerId).ifPresent(fake -> ModelInfoCapability.get(fake).ifPresent(cap -> {
+            cap.setMandatory(false);
             cap.setDisabled(false);
             cap.markDirty();
         }));
         boolean applied = FakePlayerAppearanceService.apply(actor, targetUuid, targetModel, "-");
         if (applied) {
+            AvatarManager.findByPlayerId(playerId).ifPresent(fake -> ModelInfoCapability.get(fake).ifPresent(cap -> {
+                cap.setDisabled(false);
+                cap.markDirty();
+            }));
+            ServerModelManager.syncModelToPlayer(targetUuid);
             context.getSource().sendSuccess(
                     () -> Component.literal("已为假人 " + playerId + " 应用模型 " + targetModel + "。"), true);
         } else {
@@ -239,6 +245,7 @@ public final class AngelAvatarCommands {
                 cap.setDisabled(true);
                 cap.markDirty();
             }));
+            ServerModelManager.syncModelToPlayer(targetUuid);
             context.getSource().sendFailure(
                     Component.literal("应用模型 " + targetModel + " 失败，假人 " + playerId + " 已降级保留 2D 皮肤。"));
         }
