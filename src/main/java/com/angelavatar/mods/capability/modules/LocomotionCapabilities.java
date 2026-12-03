@@ -214,7 +214,9 @@ public final class LocomotionCapabilities {
                 player.setYRot(yaw);
                 player.setYHeadRot(yaw);
                 double speed = 0.34D;
-                boat.setDeltaMovement((bdx / bDist) * speed, boat.getDeltaMovement().y, (bdz / bDist) * speed);
+                Vec3 vel = new Vec3((bdx / bDist) * speed, boat.getDeltaMovement().y, (bdz / bDist) * speed);
+                boat.setDeltaMovement(vel);
+                boat.move(net.minecraft.world.entity.MoverType.SELF, vel);
                 return false;
             }
 

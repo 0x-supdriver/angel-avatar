@@ -257,6 +257,7 @@ def equip_supplies(rcon: RconClient):
         f"item replace entity {RCON_TARGET} hotbar.3 with minecraft:oak_button 4",
         f"item replace entity {RCON_TARGET} hotbar.4 with minecraft:golden_apple 4",
         f"item replace entity {RCON_TARGET} hotbar.5 with minecraft:shield 1",
+        f"item replace entity {RCON_TARGET} hotbar.6 with minecraft:fishing_rod 1",
     ]
     for c in cmds:
         resp = rcon.command(c)
@@ -421,11 +422,76 @@ async def run_group_e(rcon: RconClient):
     return len(surr.get("entities", [])) > 0 and "attack" in actions_done, {"entities": surr.get("entities", []), "done": actions_done}
 
 
+async def run_group_f(rcon: RconClient):
+    done_history.clear()
+    # 1. A* 绕墙测试：在 x+2 处建一堵 2 格高墙（z=-2..2），z=3 留门洞，令假人走到 x+4
+    rcon.command(f"execute at {RCON_TARGET} run fill ~-2 ~ ~-4 ~6 ~5 ~5 minecraft:air")
+    rcon.command(f"execute at {RCON_TARGET} run fill ~-2 ~-1 ~-4 ~6 ~-1 ~5 minecraft:dirt")
+    await asyncio.sleep(0.5)
+    p0 = (await query_state("pose")).get("data", {})
+    wx, wy, wz = int(p0["x"]) + 2, int(p0["y"]), int(p0["z"])
+    rcon.command(f"fill {wx} {wy} {wz-2} {wx} {wy+1} {wz+2} minecraft:stone")
+    await asyncio.sleep(0.3)
+    await send_ws_action("move", {"x": p0["x"] + 4.0, "y": p0["y"], "z": p0["z"], "mode": "walk"})
+    await asyncio.sleep(5.5)
+    p_wall = (await query_state("pose")).get("data", {})
+    wall_ok = p_wall.get("x", p0["x"]) >= p0["x"] + 2.5
+
+    # 2. 坐船划行 + 船上钓鱼
+    px, py, pz = int(p_wall["x"]), int(p_wall["y"]), int(p_wall["z"])
+    rcon.command(f"fill {px-1} {py-1} {pz-2} {px+6} {py-1} {pz+2} minecraft:water")
+    rcon.command(f"fill {px-1} {py} {pz-2} {px+6} {py+3} {pz+2} minecraft:air")
+    rcon.command(f"summon minecraft:oak_boat {px+1} {py} {pz}")
+    await asyncio.sleep(0.6)
+    await send_ws_action("interact_entity", {"target": "Oak Boat"})
+    await asyncio.sleep(0.6)
+    p_boat0 = (await query_state("pose")).get("data", {})
+    await send_ws_action("move", {"x": p_boat0["x"] + 4.0, "y": p_boat0["y"], "z": p_boat0["z"], "mode": "walk"})
+    await asyncio.sleep(2.0)
+    p_boat1 = (await query_state("pose")).get("data", {})
+    boat_moved = abs(p_boat1.get("x", 0) - p_boat0.get("x", 0)) > 0.8
+    await send_ws_action("fish", {"max_duration_ticks": 100})
+    await asyncio.sleep(6.5)
+    fish_done = any(d.get("action") == "fish" and d.get("status") == "completed" for d in done_history)
+
+    # 3. keep_inventory_on_death + invulnerable + config reload
+    rcon.command("angela config set keep_inventory_on_death true")
+    rcon.command(f"damage {RCON_TARGET} 50 minecraft:out_of_world")
+    await asyncio.sleep(1.5)
+    inv_after_death = (await query_state("inventory")).get("data", {})
+    keep_inv_ok = len(inv_after_death.get("armor", [])) == 4 and len(inv_after_death.get("items", [])) >= 4
+
+    rcon.command("angela config set invulnerable true")
+    await asyncio.sleep(0.5)
+    rcon.command(f"damage {RCON_TARGET} 10 minecraft:generic")
+    await asyncio.sleep(0.5)
+    v_invuln = (await query_state("vitals")).get("data", {})
+    invuln_ok = v_invuln.get("hp", 0) >= 19.5
+    rcon.command("angela config reload")
+
+    # 4. offline / online 原地坐标持久化
+    p_off = (await query_state("pose")).get("data", {})
+    rcon.command(f"angela {PLAYER_ID} offline")
+    await asyncio.sleep(1.0)
+    q_off = await query_state("pose")
+    rcon.command(f"angela {PLAYER_ID} online")
+    await asyncio.sleep(2.0)
+    p_on = (await query_state("pose")).get("data", {})
+    persist_ok = (not q_off.get("ok", True)) and abs(p_on.get("x", 999) - p_off.get("x", 0)) < 1.5
+
+    ok = wall_ok and boat_moved and fish_done and keep_inv_ok and invuln_ok and persist_ok
+    return ok, {
+        "wall_ok": wall_ok, "p0_x": p0.get("x"), "p_wall_x": p_wall.get("x"),
+        "boat_moved": boat_moved, "fish_done": fish_done,
+        "keep_inv_ok": keep_inv_ok, "invuln_ok": invuln_ok, "persist_ok": persist_ok
+    }
+
+
 async def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--groups", default="all", help="逗号分隔分组：A,B,C,D,E 或 all")
+    parser.add_argument("--groups", default="all", help="逗号分隔分组：A,B,C,D,E,F 或 all")
     args = parser.parse_args()
-    selected = ["A", "B", "C", "D", "E"] if args.groups.lower() == "all" else [g.strip().upper() for g in args.groups.split(",") if g.strip()]
+    selected = ["A", "B", "C", "D", "E", "F"] if args.groups.lower() == "all" else [g.strip().upper() for g in args.groups.split(",") if g.strip()]
 
     os.makedirs("run/config/angelavatar", exist_ok=True)
     for f in ("common.yml", "models.yml", "telemetry.yml"):
@@ -468,7 +534,7 @@ async def main():
         equip_supplies(rcon)
         await asyncio.sleep(1.0)
 
-        runners = {"A": run_group_a, "B": run_group_b, "C": run_group_c, "D": run_group_d, "E": run_group_e}
+        runners = {"A": run_group_a, "B": run_group_b, "C": run_group_c, "D": run_group_d, "E": run_group_e, "F": run_group_f}
         report = {}
         for g in selected:
             if g in runners:
