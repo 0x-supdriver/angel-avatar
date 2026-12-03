@@ -30,6 +30,7 @@ public final class WorldCapabilities {
 
     public static final int MINE = CapabilityId.encode(CapabilityId.MODULE_WORLD, 0x00);
     public static final int PLACE = CapabilityId.encode(CapabilityId.MODULE_WORLD, 0x01);
+    public static final int FISH = CapabilityId.encode(CapabilityId.MODULE_WORLD, 0x02);
 
     private WorldCapabilities() {
     }
@@ -65,6 +66,20 @@ public final class WorldCapabilities {
                         ParamSchema.required("z", ParamSchema.ParamType.INT, "-30000000..30000000")
                 ),
                 WorldCapabilities::handlePlace
+        ));
+
+        registry.register(new Capability(
+                FISH,
+                "fish",
+                "自动钓鱼（支持岸上与船上）：自动切换鱼竿抛竿，本地监测浮标咬钩并自动收杆",
+                CapabilityChannel.HAND,
+                true,
+                true,
+                20,
+                List.of(
+                        ParamSchema.optional("max_duration_ticks", ParamSchema.ParamType.INT, 600, "100..2400")
+                ),
+                new FishHandler()
         ));
     }
 
@@ -121,5 +136,97 @@ public final class WorldCapabilities {
             }
         }
         return CapabilityResult.failed("背包中没有可放置的方块。");
+    }
+
+    private static final class FishHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_END_TICK = "fish_end_tick";
+        private static final String KEY_CAST_TICK = "fish_cast_tick";
+        private static final String KEY_HAND = "fish_hand";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            InteractionHand hand = selectFishingRod(player);
+            if (hand == null) {
+                return CapabilityResult.failed("主副手及快捷栏中未找到钓鱼竿。");
+            }
+            int maxDur = args.get("max_duration_ticks") instanceof Number n ? n.intValue() : 600;
+            task.putState(KEY_END_TICK, ctx.gameTime() + maxDur);
+            task.putState(KEY_CAST_TICK, ctx.gameTime());
+            task.putState(KEY_HAND, hand);
+
+            if (player.fishing == null) {
+                player.swing(hand, true);
+                player.gameMode.useItem(player, player.level(), player.getItemInHand(hand), hand);
+            }
+            return CapabilityResult.accepted(task.uuid(), "已抛竿，等待浮标咬钩（最长 " + maxDur + " tick）。");
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
+            if (hand == null) {
+                hand = InteractionHand.MAIN_HAND;
+            }
+            Long endTick = task.getState(KEY_END_TICK, Long.class);
+            Long castTick = task.getState(KEY_CAST_TICK, Long.class);
+            var hook = player.fishing;
+            if (hook == null) {
+                return true;
+            }
+            if (endTick != null && ctx.gameTime() >= endTick) {
+                reelIn(player, hand);
+                return true;
+            }
+            long elapsed = castTick != null ? (ctx.gameTime() - castTick) : 0L;
+            boolean hookedEntity = hook.getHookedIn() != null;
+            boolean bobberBite = elapsed >= 40L && hook.isInWater() && hook.getDeltaMovement().y < -0.08D;
+            if (hookedEntity || bobberBite) {
+                reelIn(player, hand);
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null && player.fishing != null) {
+                InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
+                reelIn(player, hand != null ? hand : InteractionHand.MAIN_HAND);
+            }
+        }
+
+        private static void reelIn(AngelFakePlayer player, InteractionHand hand) {
+            ItemStack rod = player.getItemInHand(hand);
+            if (rod.getItem() instanceof net.minecraft.world.item.FishingRodItem) {
+                player.swing(hand, true);
+                player.gameMode.useItem(player, player.level(), rod, hand);
+            }
+        }
+
+        private static InteractionHand selectFishingRod(AngelFakePlayer player) {
+            if (player.getMainHandItem().getItem() instanceof net.minecraft.world.item.FishingRodItem) {
+                return InteractionHand.MAIN_HAND;
+            }
+            if (player.getOffhandItem().getItem() instanceof net.minecraft.world.item.FishingRodItem) {
+                return InteractionHand.OFF_HAND;
+            }
+            Inventory inv = player.getInventory();
+            for (int i = 0; i < 9; i++) {
+                if (inv.getItem(i).getItem() instanceof net.minecraft.world.item.FishingRodItem) {
+                    inv.setSelectedSlot(i);
+                    return InteractionHand.MAIN_HAND;
+                }
+            }
+            return null;
+        }
     }
 }

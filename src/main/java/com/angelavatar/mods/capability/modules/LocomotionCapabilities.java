@@ -198,6 +198,26 @@ public final class LocomotionCapabilities {
                 return true;
             }
 
+            // 自动识别坐船状态：直接转向船体并向前划桨推进
+            if (player.isPassenger() && player.getVehicle() != null
+                    && player.getVehicle().getType().toShortString().contains("boat")) {
+                var boat = player.getVehicle();
+                double bdx = target.x - boat.getX();
+                double bdz = target.z - boat.getZ();
+                double bDist = Math.hypot(bdx, bdz);
+                if (bDist <= 1.5D) {
+                    boat.setDeltaMovement(0.0D, boat.getDeltaMovement().y, 0.0D);
+                    return true;
+                }
+                float yaw = (float) Math.toDegrees(Math.atan2(-bdx, bdz));
+                boat.setYRot(yaw);
+                player.setYRot(yaw);
+                player.setYHeadRot(yaw);
+                double speed = 0.34D;
+                boat.setDeltaMovement((bdx / bDist) * speed, boat.getDeltaMovement().y, (bdz / bDist) * speed);
+                return false;
+            }
+
             // 接收后台线程池异步计算完成的 A* 路点
             var future = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
             if (future != null && future.isDone()) {
