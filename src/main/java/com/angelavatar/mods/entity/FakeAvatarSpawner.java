@@ -109,7 +109,7 @@ public final class FakeAvatarSpawner {
         int healthLimit = com.angelavatar.mods.config.AvatarConfig.settings.healthLimit();
         ServerLevel overworld = server.overworld();
         AngelFakePlayer fresh = new AngelFakePlayer(server, overworld, profile,
-                ClientInformation.createDefault(), model.playerId(), model.displayName());
+                createFullSkinClientInfo(), model.playerId(), model.displayName());
         fresh.setHome(home);
 
         FakeClientConnection fakeConn = new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
@@ -169,7 +169,7 @@ public final class FakeAvatarSpawner {
             return;
         }
         AngelFakePlayer player = new AngelFakePlayer(server, overworld, profile,
-                ClientInformation.createDefault(), model.playerId(), model.displayName());
+                createFullSkinClientInfo(), model.playerId(), model.displayName());
         player.setHome(home);
 
         FakeClientConnection fakeConn = new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
@@ -229,6 +229,21 @@ public final class FakeAvatarSpawner {
         } catch (Throwable ignored) {
             // 容忍离线单元测试或 Fox API 变动
         }
+    }
+
+    /** 构造开启全部 7 处皮肤外层（0x7F：帽子/外套/袖子/裤腿/披风）的客户端信息，确保 2D 皮肤第二层正常渲染。 */
+    private static ClientInformation createFullSkinClientInfo() {
+        return new ClientInformation(
+                "zh_cn",
+                8,
+                net.minecraft.world.entity.player.ChatVisiblity.FULL,
+                true,
+                0x7F,
+                net.minecraft.world.entity.player.Player.DEFAULT_MAIN_HAND,
+                false,
+                true,
+                net.minecraft.server.level.ParticleStatus.ALL
+        );
     }
 
     /** 清理旧版方案 A 遗留的隐藏名牌记分板队伍（改用客户端方案 B 显示中文名牌）。 */

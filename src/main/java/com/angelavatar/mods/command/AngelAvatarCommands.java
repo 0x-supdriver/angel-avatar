@@ -236,16 +236,18 @@ public final class AngelAvatarCommands {
             AvatarManager.findByPlayerId(playerId).ifPresent(fake -> ModelInfoCapability.get(fake).ifPresent(cap -> {
                 cap.setDisabled(false);
                 cap.markDirty();
+                cap.createSyncMessage(fake, true).ifPresent(pkt ->
+                        com.micaftic.morpher.network.NetworkHandler.sendToTrackingEntity(pkt, fake));
             }));
-            ServerModelManager.syncModelToPlayer(targetUuid);
             context.getSource().sendSuccess(
                     () -> Component.literal("已为假人 " + playerId + " 应用模型 " + targetModel + "。"), true);
         } else {
             AvatarManager.findByPlayerId(playerId).ifPresent(fake -> ModelInfoCapability.get(fake).ifPresent(cap -> {
                 cap.setDisabled(true);
                 cap.markDirty();
+                cap.createSyncMessage(fake, true).ifPresent(pkt ->
+                        com.micaftic.morpher.network.NetworkHandler.sendToTrackingEntity(pkt, fake));
             }));
-            ServerModelManager.syncModelToPlayer(targetUuid);
             context.getSource().sendFailure(
                     Component.literal("应用模型 " + targetModel + " 失败，假人 " + playerId + " 已降级保留 2D 皮肤。"));
         }

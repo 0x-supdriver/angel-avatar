@@ -49,10 +49,10 @@
 ### 第 3 组（战斗风筝跳劈、坐船钓鱼、上下线持久化）
 - [x] **`kite` 跳劈手不够长 + 后退掉平台**：已收敛拉扯距离至 `2.1–2.85` 格（原版剑距内）、跳劈滞空期不倒退、后退前探 `0.85` 格遇悬崖立刻刹停并侧移。
 - [x] **`interact_entity` / `attack` / `kite` 实体模糊匹配**：已升级 `matchesEntityTarget`，兼容名称包含匹配与实体类型 ID（`boat` / `oak_boat` / `zombie`），实机验证 `target=boat` 成功交互 `Oak Boat`。
-### 复测收尾小项（剩余 3 项精修 + 1 项正式版后规划）
-- [ ] **内置 2D 皮肤未渲染第二层（外层帽子/外套/问号脸）**：`FakeAvatarSpawner` 创建假人时传了 `ClientInformation.createDefault()`（外层掩码 `modelCustomisation = 0`），改为 `0x7F`（全开 7 处皮肤外层）即可完整显示第二层皮肤。
-- [ ] **`apply_model` 连续热切换模型未立即生效**：排查 Fox 原生 `/ysm model set` 广播机制，确保多次热切换模型实时同步至客户端。
-- [ ] **`place` 简化 & `pillar_up` 居中微调**：
-  - `place` 改为仅支持依托已有相邻支撑面放置 1 个方块（带转头与右键放置），移除当前悬空支架逻辑。
-  - `pillar_up` 起步时先平滑走到当前方块中心附近再开始起跳垫高。
+- [x] **`offline` → `online` 原地坐标持久化**：已实测通过，且重新上线时正常刷新了新配置的皮肤。
+
+### 复测收尾小项（已全部完成 + 1 项正式版后规划）
+- [x] **内置 2D 皮肤第二层（问号脸/帽子/外套）**：已在 `FakeAvatarSpawner.createFullSkinClientInfo()` 中将 `modelCustomisation` 设为 `0x7F`（全开 7 处皮肤外层）。
+- [x] **`apply_model` 连续热切换模型即时生效**：已接入 Fox 原生 `NetworkHandler.sendToTrackingEntity(pkt, fake)` 实时推送模型同步包。
+- [x] **`place` 简化 & `pillar_up` 起步居中**：`place` 简化为仅依托相邻实心支撑面右键放置 1 格（带转头）；`pillar_up` 起步先平滑走到当前方块中心再起跳。
 - [ ] **[正式版后规划]** 新增连续搭桥/延伸方块原语（指定方向与长度连续放置方块）。

@@ -296,8 +296,6 @@ public final class SurvivalCapabilities {
             if (player.isPassenger()) {
                 player.stopRiding();
             }
-            BlockPos feet = player.blockPosition();
-            player.setPos(feet.getX() + 0.5D, player.getY(), feet.getZ() + 0.5D);
             task.putState(KEY_TARGET_HEIGHT, height);
             task.putState(KEY_PLACED, 0);
             task.putState(KEY_PHASE, 0);
@@ -329,6 +327,18 @@ public final class SurvivalCapabilities {
                     return false;
                 }
                 BlockPos feet = player.blockPosition();
+                // 起跳前先平滑走近当前方块正中心附近，避免偏边起跳放歪或卡脚
+                double cx = feet.getX() + 0.5D;
+                double cz = feet.getZ() + 0.5D;
+                double dx = cx - player.getX();
+                double dz = cz - player.getZ();
+                double off = Math.hypot(dx, dz);
+                if (off > 0.14D) {
+                    double step = Math.min(0.14D, off);
+                    player.setDeltaMovement((dx / off) * step, player.getDeltaMovement().y, (dz / off) * step);
+                    return false;
+                }
+                player.setDeltaMovement(0.0D, player.getDeltaMovement().y, 0.0D);
                 if (!level.getBlockState(feet.above(2)).canBeReplaced()) {
                     return true; // 头顶受阻
                 }

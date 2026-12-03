@@ -55,7 +55,7 @@ public final class WorldCapabilities {
         registry.register(new Capability(
                 PLACE,
                 "place",
-                "拟真在指定坐标放置方块（5 格内，走原版右键支撑面；若悬空则自动先搭临时支架再挖除还原）",
+                "拟真在指定坐标放置方块（5 格内，需依托相邻已有实心支撑面，自动转头并右键放置）",
                 CapabilityChannel.HAND,
                 true,
                 true,
@@ -65,7 +65,7 @@ public final class WorldCapabilities {
                         ParamSchema.required("y", ParamSchema.ParamType.INT, "-64..320"),
                         ParamSchema.required("z", ParamSchema.ParamType.INT, "-30000000..30000000")
                 ),
-                new PlaceHandler()
+                WorldCapabilities::handlePlace
         ));
 
         registry.register(new Capability(
@@ -157,113 +157,31 @@ public final class WorldCapabilities {
     }
 
     /**
-     * 拟真方块放置处理器：
-     * <ul>
-     *   <li>若目标坐标已有真实相邻支撑面，直接切方块到主手并通过原版 {@code gameMode.useItemOn} 右键放置。</li>
-     *   <li>若目标悬空（6 面均无支撑），自动执行多 tick 延伸支架流程：先放临时支架 → 放目标方块 → 拟真挖除临时支架。</li>
-     * </ul>
+     * 拟真方块放置：仅允许依托相邻已有实心支撑面，自动切方块到主手、转头看向点击面并调用原版 {@code gameMode.useItemOn}。
      */
-    private static final class PlaceHandler implements com.angelavatar.mods.capability.CapabilityHandler {
-        private static final String KEY_TARGET = "place_target";
-        private static final String KEY_SCAFFOLD = "place_scaffold";
-        private static final String KEY_STAGE = "place_stage"; // 0=放目标, 1=拆支架
-        private static final String KEY_NEXT_TICK = "place_next_tick";
-        private static final String KEY_DIG_PROGRESS = "place_dig_progress";
-
-        @Override
-        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-            AngelFakePlayer player = ctx.fakePlayer();
-            if (player == null) {
-                return CapabilityResult.failed("假人未上线。");
-            }
-            int x = ((Number) args.get("x")).intValue();
-            int y = ((Number) args.get("y")).intValue();
-            int z = ((Number) args.get("z")).intValue();
-            BlockPos pos = new BlockPos(x, y, z);
-            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
-                return CapabilityResult.failed("目标位置距离超过 5 格。");
-            }
-            Level level = player.level();
-            if (!level.getBlockState(pos).canBeReplaced()) {
-                return CapabilityResult.failed("目标位置已有非可替换方块。");
-            }
-            // 优先直接依托相邻支撑面放置
-            if (RealisticBlockHelper.findSupportFace(level, pos).isPresent()) {
-                boolean ok = RealisticBlockHelper.placeBlockRealistically(player, pos, RealisticBlockHelper::isSolidBlockItem);
-                return ok
-                        ? CapabilityResult.success("已在 (" + x + ", " + y + ", " + z + ") 放置方块。")
-                        : CapabilityResult.failed("背包中没有可放置的实心方块或放置被拦截。");
-            }
-            // 目标悬空：寻找单跳临时支架位，模拟真人搭支架延伸后拆掉支架
-            var scaffoldOpt = RealisticBlockHelper.findScaffoldSpot(player, pos);
-            if (scaffoldOpt.isEmpty()) {
-                return CapabilityResult.failed("目标位置悬空且附近无可用支撑面，无法放置。");
-            }
-            BlockPos scaffoldPos = scaffoldOpt.get();
-            if (!RealisticBlockHelper.placeBlockRealistically(player, scaffoldPos, RealisticBlockHelper::isSolidBlockItem)) {
-                return CapabilityResult.failed("背包中没有可用于延伸支架的实心方块。");
-            }
-            task.putState(KEY_TARGET, pos);
-            task.putState(KEY_SCAFFOLD, scaffoldPos);
-            task.putState(KEY_STAGE, 0);
-            task.putState(KEY_NEXT_TICK, ctx.gameTime() + 4L);
-            task.putState(KEY_DIG_PROGRESS, 0.0F);
-            return CapabilityResult.accepted(task.uuid(),
-                    "目标悬空，已放置临时支架并准备延伸放置 (" + x + ", " + y + ", " + z + ")。");
+    private static CapabilityResult handlePlace(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+        AngelFakePlayer player = ctx.fakePlayer();
+        if (player == null) {
+            return CapabilityResult.failed("假人未上线。");
         }
-
-        @Override
-        public boolean tick(AvatarRuntimeContext ctx, Task task) {
-            AngelFakePlayer player = ctx.fakePlayer();
-            BlockPos target = task.getState(KEY_TARGET, BlockPos.class);
-            BlockPos scaffold = task.getState(KEY_SCAFFOLD, BlockPos.class);
-            Integer stage = task.getState(KEY_STAGE, Integer.class);
-            if (player == null || !player.isAlive() || target == null || scaffold == null || stage == null) {
-                return true;
-            }
-            Long nextTick = task.getState(KEY_NEXT_TICK, Long.class);
-            if (nextTick != null && ctx.gameTime() < nextTick) {
-                return false;
-            }
-            Level level = player.level();
-            if (stage == 0) {
-                RealisticBlockHelper.placeBlockRealistically(player, target, RealisticBlockHelper::isSolidBlockItem);
-                task.putState(KEY_STAGE, 1);
-                task.putState(KEY_NEXT_TICK, ctx.gameTime() + 3L);
-                return false;
-            }
-            // stage == 1：拟真挖除临时支架
-            BlockState scState = level.getBlockState(scaffold);
-            if (scState.isAir() || scState.getDestroySpeed(level, scaffold) < 0.0F) {
-                level.destroyBlockProgress(player.getId(), scaffold, -1);
-                return true;
-            }
-            SurvivalCapabilities.lookAtPos(player, Vec3.atCenterOf(scaffold));
-            SurvivalCapabilities.selectBestToolInHotbar(player, scState);
-            if (ctx.gameTime() % 4L == 0L) {
-                player.swing(InteractionHand.MAIN_HAND, true);
-            }
-            float step = Math.max(0.02F, scState.getDestroyProgress(player, level, scaffold));
-            Float prev = task.getState(KEY_DIG_PROGRESS, Float.class);
-            float next = (prev == null ? 0.0F : prev) + step;
-            if (next >= 1.0F) {
-                level.destroyBlockProgress(player.getId(), scaffold, -1);
-                level.destroyBlock(scaffold, true, player);
-                return true;
-            }
-            level.destroyBlockProgress(player.getId(), scaffold, Math.min(9, (int) (next * 10.0F)));
-            task.putState(KEY_DIG_PROGRESS, next);
-            return false;
+        int x = ((Number) args.get("x")).intValue();
+        int y = ((Number) args.get("y")).intValue();
+        int z = ((Number) args.get("z")).intValue();
+        BlockPos pos = new BlockPos(x, y, z);
+        if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
+            return CapabilityResult.failed("目标位置距离超过 5 格。");
         }
-
-        @Override
-        public void onCancel(AvatarRuntimeContext ctx, Task task) {
-            AngelFakePlayer player = ctx.fakePlayer();
-            BlockPos scaffold = task.getState(KEY_SCAFFOLD, BlockPos.class);
-            if (player != null && scaffold != null) {
-                player.level().destroyBlockProgress(player.getId(), scaffold, -1);
-            }
+        Level level = player.level();
+        if (!level.getBlockState(pos).canBeReplaced()) {
+            return CapabilityResult.failed("目标位置已有非可替换方块。");
         }
+        if (RealisticBlockHelper.findSupportFace(level, pos).isEmpty()) {
+            return CapabilityResult.failed("目标位置无相邻实心支撑面，无法放置。");
+        }
+        boolean ok = RealisticBlockHelper.placeBlockRealistically(player, pos, RealisticBlockHelper::isSolidBlockItem);
+        return ok
+                ? CapabilityResult.success("已在 (" + x + ", " + y + ", " + z + ") 放置方块。")
+                : CapabilityResult.failed("背包中没有可放置的实心方块或放置被拦截。");
     }
 
     private static final class FishHandler implements com.angelavatar.mods.capability.CapabilityHandler {

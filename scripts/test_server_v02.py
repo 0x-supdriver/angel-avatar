@@ -515,14 +515,14 @@ async def run_group_g(rcon: RconClient):
     cap_check = rcon.command("execute if block 8 80 4 minecraft:air")
     bury_ok = (p_bury1.get("y", 99) <= p_bury0.get("y", 81) - 2.8) and ("Test failed" in cap_check or "0" in cap_check)
 
-    # 3. 悬空 1 格 place：先搭临时支架 (10,81,8) -> 放目标 (10,82,8) -> 拆掉支架 (10,81,8)
+    # 3. 贴着已有支撑面拟真 place (10,81,8)
     rcon.command(f"tp {RCON_TARGET} 8.5 81 8.5")
     await asyncio.sleep(0.4)
-    await send_ws_action("place", {"x": 10, "y": 82, "z": 8})
-    await asyncio.sleep(5.0)
-    target_solid = rcon.command("execute if block 10 82 8 minecraft:air")
-    scaffold_air = rcon.command("execute if block 10 81 8 minecraft:air")
-    place_scaffold_ok = ("Test failed" in target_solid or "0" in target_solid) and ("Test passed" in scaffold_air)
+    await send_ws_action("place", {"x": 10, "y": 81, "z": 8})
+    await asyncio.sleep(1.5)
+    target_solid = rcon.command("execute if block 10 81 8 minecraft:air")
+    place_scaffold_ok = ("Test failed" in target_solid or "0" in target_solid)
+    scaffold_air = "n/a"
 
     # 4. 模糊匹配 target="boat" 上船
     rcon.command("summon minecraft:oak_boat 6.5 81 8.5")
