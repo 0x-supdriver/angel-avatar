@@ -110,7 +110,7 @@ public final class AvatarConfig {
             return null;
         }
         if (!isValidPlayerId(playerId)) {
-            LOGGER.warn("跳过非法模型条目：player_id 只能包含字母、数字、下划线，长度 1-32：{}", playerId);
+            LOGGER.warn("跳过非法模型条目：player_id 只能包含英文、数字、下划线，且长度 1-16：{}", playerId);
             return null;
         }
         if (!skinId.isEmpty() && !isValidMinecraftName(skinId)) {
@@ -122,7 +122,8 @@ public final class AvatarConfig {
 
     /** player_id 用于派生 UUID 并作为名字，规则与离线用户名一致。 */
     static boolean isValidPlayerId(String id) {
-        return id.length() <= 32 && id.chars().allMatch(c -> Character.isLetterOrDigit(c) || c == '_');
+        return !id.isEmpty() && id.length() <= 16
+                && id.chars().allMatch(c -> (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_');
     }
 
     /** Minecraft 账号名规则。 */

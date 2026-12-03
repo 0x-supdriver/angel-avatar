@@ -38,7 +38,7 @@ public final class FakeAvatarSpawner {
         for (ModelEntry model : models) {
             UUID uuid = UUIDUtil.createOfflinePlayerUUID(model.playerId());
             if (model.skinId().isEmpty()) {
-                GameProfile profile = new GameProfile(uuid, model.displayName());
+                GameProfile profile = new GameProfile(uuid, model.playerId());
                 server.execute(() -> place(server, overworld, home, model, profile, healthLimit));
             } else {
                 CompletableFuture.supplyAsync(() -> resolveSkin(server, model, uuid))
@@ -47,7 +47,7 @@ public final class FakeAvatarSpawner {
                             if (error != null) {
                                 LOGGER.warn("拉取账号 {} 的皮肤超时或失败，假人 {} 改用内置占位皮肤。",
                                         model.skinId(), model.displayName());
-                                return new GameProfile(uuid, model.displayName());
+                                return new GameProfile(uuid, model.playerId());
                             }
                             return profile;
                         })
@@ -58,7 +58,7 @@ public final class FakeAvatarSpawner {
 
     /** 按 Minecraft ID 拉取对应账号的皮肤属性，写入假人 GameProfile。 */
     private static GameProfile resolveSkin(MinecraftServer server, ModelEntry model, UUID uuid) {
-        GameProfile profile = new GameProfile(uuid, model.displayName());
+        GameProfile profile = new GameProfile(uuid, model.playerId());
         var resolved = server.services().profileResolver().fetchByName(model.skinId());
         if (resolved.isPresent()) {
             profile.properties().putAll(resolved.get().properties());
@@ -72,7 +72,7 @@ public final class FakeAvatarSpawner {
     private static void place(MinecraftServer server, ServerLevel overworld, Vec3 home,
                               ModelEntry model, GameProfile profile, int healthLimit) {
         AngelFakePlayer player = new AngelFakePlayer(server, overworld, profile,
-                ClientInformation.createDefault(), model.playerId());
+                ClientInformation.createDefault(), model.playerId(), model.displayName());
         player.setHome(home);
 
         server.getPlayerList()

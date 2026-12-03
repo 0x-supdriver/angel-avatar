@@ -24,14 +24,26 @@ public class AngelFakePlayer extends ServerPlayer {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     private final String playerId;
+    private final String displayName;
     private final CapabilitySet capabilitySet;
     private Vec3 home = Vec3.ZERO;
 
     public AngelFakePlayer(MinecraftServer server, ServerLevel level, GameProfile profile,
-                           ClientInformation clientInformation, String playerId) {
+                           ClientInformation clientInformation, String playerId, String displayName) {
         super(server, level, profile, clientInformation);
         this.playerId = playerId;
+        this.displayName = (displayName == null || displayName.isBlank()) ? playerId : displayName;
         this.capabilitySet = new CapabilitySet(playerId, CapabilityRegistry.global());
+    }
+
+    @Override
+    public net.minecraft.network.chat.Component getDisplayName() {
+        return net.minecraft.network.chat.Component.literal(this.displayName);
+    }
+
+    @Override
+    public net.minecraft.network.chat.Component getTabListDisplayName() {
+        return net.minecraft.network.chat.Component.literal(this.displayName);
     }
 
     public String getPlayerId() {

@@ -24,8 +24,7 @@ RCON_PORT = 25575
 RCON_PASS = "angelavatar_test"
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 PLAYER_ID = "angel_avatar_001"
-PLAYER_NAME = "天使一号机"
-RCON_TARGET = '@e[type=minecraft:player,name="天使一号机",limit=1]'
+RCON_TARGET = PLAYER_ID
 
 clients = {}
 states = {}
