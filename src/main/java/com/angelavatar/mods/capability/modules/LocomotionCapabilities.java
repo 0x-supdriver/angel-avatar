@@ -255,6 +255,25 @@ public final class LocomotionCapabilities {
             }
 
             var behavior = com.angelavatar.mods.config.AvatarConfig.behavior;
+            if (behavior.allowWorldModify() && waypoints != null && !waypoints.isEmpty()) {
+                // 若 A* 路点需要搭桥（脚下悬空）或原地垫脚上升，自动消耗低价值方块（石头/泥土/圆石/木板等）
+                var wpBlock = net.minecraft.core.BlockPos.containing(stepTarget.x, stepTarget.y, stepTarget.z);
+                double hDist = Math.hypot(stepTarget.x - player.getX(), stepTarget.z - player.getZ());
+                if (stepTarget.y >= player.getY() + 0.85D && hDist <= 0.85D
+                        && player.level().getBlockState(player.blockPosition().above(2)).canBeReplaced()) {
+                    var feet = player.blockPosition();
+                    if (findLowValueBlockSlot(player) >= 0) {
+                        player.setPos(feet.getX() + 0.5D, feet.getY() + 1.05D, feet.getZ() + 0.5D);
+                        player.setDeltaMovement(Vec3.ZERO);
+                        placeLowValueBlock(player, feet);
+                        return false;
+                    }
+                } else if (player.level().getBlockState(wpBlock.below()).canBeReplaced()
+                        && player.distanceToSqr(Vec3.atCenterOf(wpBlock.below())) <= 20.25D) {
+                    placeLowValueBlock(player, wpBlock.below());
+                }
+            }
+
             boolean forceSneak = Boolean.TRUE.equals(task.getState(KEY_FORCE_SNEAK, Boolean.class));
             boolean needDropDown = stepTarget.y < player.getY() - 0.5D;
             int maxSafeFall = Math.max(3, GameInteractionHelper.safeFallHeight(player) + behavior.maxDropBonus());
@@ -284,12 +303,57 @@ public final class LocomotionCapabilities {
             return false;
         }
 
+        private static final java.util.Set<String> LOW_VALUE_BLOCK_IDS = java.util.Set.of(
+                "minecraft:dirt", "minecraft:coarse_dirt", "minecraft:cobblestone",
+                "minecraft:cobbled_deepslate", "minecraft:stone", "minecraft:deepslate",
+                "minecraft:netherrack", "minecraft:andesite", "minecraft:diorite",
+                "minecraft:granite", "minecraft:tuff", "minecraft:sandstone"
+        );
+
+        private static int findLowValueBlockSlot(AngelFakePlayer player) {
+            var inv = player.getInventory();
+            for (int i = 0; i < 36; i++) {
+                var stack = inv.getItem(i);
+                if (!stack.isEmpty() && stack.getItem() instanceof net.minecraft.world.item.BlockItem) {
+                    String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+                    if (LOW_VALUE_BLOCK_IDS.contains(id) || id.endsWith("_planks")) {
+                        return i;
+                    }
+                }
+            }
+            return -1;
+        }
+
+        private static boolean placeLowValueBlock(AngelFakePlayer player, net.minecraft.core.BlockPos pos) {
+            var level = player.level();
+            if (!level.getBlockState(pos).canBeReplaced()) {
+                return false;
+            }
+            int slot = findLowValueBlockSlot(player);
+            if (slot < 0) {
+                return false;
+            }
+            var stack = player.getInventory().getItem(slot);
+            if (!(stack.getItem() instanceof net.minecraft.world.item.BlockItem blockItem)) {
+                return false;
+            }
+            player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+            boolean ok = level.setBlock(pos, blockItem.getBlock().defaultBlockState(),
+                    net.minecraft.world.level.block.Block.UPDATE_ALL);
+            if (ok && !player.isCreative()) {
+                stack.shrink(1);
+            }
+            return ok;
+        }
+
         private static void startAsyncPathfind(AngelFakePlayer player, Vec3 target, Task task) {
             int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player)
                     + com.angelavatar.mods.config.AvatarConfig.behavior.maxDropBonus());
+            boolean allowBridge = com.angelavatar.mods.config.AvatarConfig.behavior.allowWorldModify()
+                    && findLowValueBlockSlot(player) >= 0;
             var goal = net.minecraft.core.BlockPos.containing(target.x, target.y, target.z);
             task.putState(KEY_PATH_FUTURE,
-                    LocalAStarPathfinder.findPathAsync(player.level(), player.blockPosition(), goal, maxDrop));
+                    LocalAStarPathfinder.findPathAsync(player.level(), player.blockPosition(), goal, maxDrop, allowBridge));
         }
 
         @Override

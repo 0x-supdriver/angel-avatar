@@ -80,7 +80,8 @@ public final class CapabilityFrameworkTest {
         testCompletedTaskQueueAndDrain();
         testAstrbotTokenFallbackResolution();
         testLocalAStarPathfinderAroundWall();
-        System.out.println("ALL 15 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testLocalAStarBridgeOverGap();
+        System.out.println("ALL 16 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -110,6 +111,30 @@ public final class CapabilityFrameworkTest {
                 "终点应靠近目标 (4,1,0)，实际: " + last);
         boolean passedThroughWall = path.stream().anyMatch(p -> p.x() == 2 && p.z() >= -2 && p.z() <= 2);
         assertTrue(!passedThroughWall, "路径不应穿过实心墙体");
+    }
+
+    private static void testLocalAStarBridgeOverGap() {
+        // 构造 8x8x5 网格：y=4 处 x=0..1 与 x=5..7 有实心地面，中间 x=2..4 为 4 格深沟（超过安全跌落高度 3）
+        int minX = 0, minY = 0, minZ = 0;
+        int sx = 8, sy = 8, sz = 5;
+        byte[] cells = new byte[sx * sy * sz];
+        for (int z = 0; z < sz; z++) {
+            for (int x : new int[]{0, 1, 5, 6, 7}) {
+                cells[(4 * sz + z) * sx + x] =
+                        com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        var grid = new com.angelavatar.mods.capability.modules.LocalAStarPathfinder.VoxelGrid(
+                minX, minY, minZ, sx, sy, sz, cells);
+        var noBridge = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.findGridPath(
+                grid, 0, 5, 2, 6, 5, 2, 3, false);
+        assertTrue(noBridge.isEmpty() || noBridge.get(noBridge.size() - 1).x() <= 1,
+                "不允许搭桥时不应跨过 4 格深沟");
+
+        var withBridge = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.findGridPath(
+                grid, 0, 5, 2, 6, 5, 2, 3, true);
+        assertTrue(!withBridge.isEmpty() && withBridge.get(withBridge.size() - 1).x() >= 5,
+                "允许搭桥时应规划跨沟路径直达对岸");
     }
 
     private static void testCapabilityIdCodeSegments() {

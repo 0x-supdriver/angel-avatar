@@ -93,12 +93,12 @@ public final class LocalAStarPathfinder {
      * 在 MC 主线程采集局部体素快照，随后在后台线程池异步执行 3D A* 寻路。
      */
     public static CompletableFuture<List<Vec3>> findPathAsync(
-            Level level, BlockPos start, BlockPos goal, int maxSafeDrop
+            Level level, BlockPos start, BlockPos goal, int maxSafeDrop, boolean allowBridge
     ) {
         VoxelGrid grid = captureSnapshot(level, start, goal);
         return CompletableFuture.supplyAsync(
                 () -> findPath(grid, start.getX(), start.getY(), start.getZ(),
-                        goal.getX(), goal.getY(), goal.getZ(), Math.max(1, maxSafeDrop)),
+                        goal.getX(), goal.getY(), goal.getZ(), Math.max(1, maxSafeDrop), allowBridge),
                 EXECUTOR
         );
     }
@@ -162,9 +162,9 @@ public final class LocalAStarPathfinder {
 
     /** 纯内存 3D A* 寻路，返回 {@link Vec3} 路点列表。 */
     public static List<Vec3> findPath(
-            VoxelGrid grid, int sx, int sy, int sz, int gx, int gy, int gz, int maxSafeDrop
+            VoxelGrid grid, int sx, int sy, int sz, int gx, int gy, int gz, int maxSafeDrop, boolean allowBridge
     ) {
-        List<GridPoint> pts = findGridPath(grid, sx, sy, sz, gx, gy, gz, maxSafeDrop);
+        List<GridPoint> pts = findGridPath(grid, sx, sy, sz, gx, gy, gz, maxSafeDrop, allowBridge);
         List<Vec3> out = new ArrayList<>(pts.size());
         for (GridPoint p : pts) {
             out.add(new Vec3(p.x() + 0.5D, p.y(), p.z() + 0.5D));
@@ -172,9 +172,15 @@ public final class LocalAStarPathfinder {
         return out;
     }
 
-    /** 纯内存 3D A* 寻路（零 MC 依赖），支持平走、上跳 1 格、安全下落与对角不卡角。 */
     public static List<GridPoint> findGridPath(
             VoxelGrid grid, int sx, int sy, int sz, int gx, int gy, int gz, int maxSafeDrop
+    ) {
+        return findGridPath(grid, sx, sy, sz, gx, gy, gz, maxSafeDrop, false);
+    }
+
+    /** 纯内存 3D A* 寻路（零 MC 依赖），支持平走、上跳 1 格、安全下落、对角不卡角，以及可选低价值方块搭桥/垫脚。 */
+    public static List<GridPoint> findGridPath(
+            VoxelGrid grid, int sx, int sy, int sz, int gx, int gy, int gz, int maxSafeDrop, boolean allowBridge
     ) {
         long startKey = pack(sx, sy, sz);
         PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(n -> n.f));
@@ -208,11 +214,17 @@ public final class LocalAStarPathfinder {
                 return reconstruct(cameFrom, curKey, startKey);
             }
 
-            // 1. 四方向移动（平走 / 上 1 格 / 下落 1..maxSafeDrop）
+            // 1. 四方向移动（平走 / 上 1 格 / 下落 1..maxSafeDrop / 可选搭桥）
             for (int[] d : CARDINALS) {
                 int nx = cur.x + d[0];
                 int nz = cur.z + d[1];
-                tryStep(grid, cur, curKey, nx, nz, 1.0D, maxSafeDrop, gx, gy, gz, open, gScore, cameFrom);
+                tryStep(grid, cur, curKey, nx, nz, 1.0D, maxSafeDrop, allowBridge, gx, gy, gz, open, gScore, cameFrom);
+            }
+
+            // 1.5 允许垫脚时：可原地垂直垫高 1 格（高代价，仅在无法绕行/上台阶时使用）
+            if (allowBridge && grid.get(cur.x, cur.y + 1, cur.z) == CELL_OPEN
+                    && grid.get(cur.x, cur.y + 2, cur.z) == CELL_OPEN) {
+                relax(curKey, cur.g + 4.5D, cur.x, cur.y + 1, cur.z, gx, gy, gz, open, gScore, cameFrom);
             }
 
             // 2. 对角平走（要求两侧正交格均开放，防止斜角卡墙）
@@ -236,7 +248,7 @@ public final class LocalAStarPathfinder {
     }
 
     private static void tryStep(
-            VoxelGrid grid, Node cur, long curKey, int nx, int nz, double baseCost, int maxSafeDrop,
+            VoxelGrid grid, Node cur, long curKey, int nx, int nz, double baseCost, int maxSafeDrop, boolean allowBridge,
             int gx, int gy, int gz,
             PriorityQueue<Node> open, Map<Long, Double> gScore, Map<Long, Long> cameFrom
     ) {
@@ -252,19 +264,25 @@ public final class LocalAStarPathfinder {
         }
         // 安全下落 1..maxSafeDrop 格
         if (grid.get(nx, cur.y, nz) == CELL_OPEN && grid.get(nx, cur.y + 1, nz) == CELL_OPEN) {
+            boolean foundDrop = false;
             for (int drop = 1; drop <= maxSafeDrop; drop++) {
                 int ny = cur.y - drop;
                 byte cell = grid.get(nx, ny, nz);
                 if (cell == CELL_DANGER) {
-                    return;
+                    break;
                 }
                 if (grid.isStandable(nx, ny, nz)) {
                     relax(curKey, cur.g + baseCost + 0.2D * drop, nx, ny, nz, gx, gy, gz, open, gScore, cameFrom);
-                    return;
+                    foundDrop = true;
+                    break;
                 }
                 if (cell == CELL_SOLID) {
-                    return;
+                    break;
                 }
+            }
+            // 允许搭桥且前方是沟壑/虚空（脚下为空气），允许垫 1 块低价值方块水平跨过（高代价，有路优先绕路）
+            if (!foundDrop && allowBridge && grid.get(nx, cur.y - 1, nz) == CELL_OPEN) {
+                relax(curKey, cur.g + baseCost + 4.0D, nx, cur.y, nz, gx, gy, gz, open, gScore, cameFrom);
             }
         }
     }
