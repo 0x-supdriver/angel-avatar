@@ -290,7 +290,8 @@ public final class InteractionCapabilities {
             double dz = player.getZ() - target.getZ();
             double dist = Math.hypot(dx, dz);
             double mobSpeed = target.getDeltaMovement().horizontalDistance();
-            double idealDist = Math.max(2.6D, Math.min(4.0D, 2.5D + mobSpeed * 4.0D));
+            double bias = com.angelavatar.mods.config.AvatarConfig.behavior.kiteDistanceBias();
+            double idealDist = Math.max(2.2D, Math.min(4.5D, 2.5D + mobSpeed * 4.0D + bias));
 
             // 面向目标
             float yaw = (float) (Math.toDegrees(Math.atan2(-dx, dz)) + 180.0D);

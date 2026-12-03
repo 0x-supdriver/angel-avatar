@@ -38,16 +38,21 @@ public final class SurvivalReflex {
         if (!(event.getEntity() instanceof AngelFakePlayer fake) || !fake.isAlive()) {
             return;
         }
+        var cfg = com.angelavatar.mods.config.AvatarConfig.behavior;
+        if (!cfg.survivalReflexEnabled() || !cfg.allowWorldModify()) {
+            return;
+        }
         float hp = fake.getHealth();
         float maxHp = Math.max(1.0F, fake.getMaxHealth());
-        if (hp > LOW_HEALTH_ABSOLUTE && (hp / maxHp) > LOW_HEALTH_RATIO) {
+        if (hp > LOW_HEALTH_ABSOLUTE && (hp / maxHp) > cfg.lowHealthRatio()) {
             return;
         }
 
         long now = fake.level().getGameTime();
         String playerId = fake.getPlayerId();
-        long prev = lastTriggerTick.getOrDefault(playerId, -REFLEX_COOLDOWN_TICKS);
-        if ((now - prev) < REFLEX_COOLDOWN_TICKS) {
+        long cdTicks = cfg.reflexCooldownTicks();
+        long prev = lastTriggerTick.getOrDefault(playerId, -cdTicks);
+        if ((now - prev) < cdTicks) {
             return;
         }
 

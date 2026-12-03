@@ -22,6 +22,7 @@ public final class AvatarConfig {
     public static final List<ModelEntry> models = new ArrayList<>();
     public static ModSettings settings = ModSettings.DEFAULTS;
     public static TelemetryConfig telemetry = TelemetryConfig.DEFAULTS;
+    public static BehaviorConfig behavior = BehaviorConfig.DEFAULTS;
 
     private AvatarConfig() {
     }
@@ -33,6 +34,7 @@ public final class AvatarConfig {
         SettingsRead settingsRead = readCommon(dir.resolve("common.yml"));
         settings = settingsRead.settings;
         telemetry = TelemetryConfig.loadOrCreate(dir.resolve("telemetry.yml"));
+        behavior = BehaviorConfig.loadOrCreate(dir.resolve("behavior.yml"));
 
         Path modelsFile = dir.resolve("models.yml");
         if (!Files.isRegularFile(modelsFile)) {

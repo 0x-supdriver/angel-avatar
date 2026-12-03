@@ -188,8 +188,9 @@ public final class LocalAStarPathfinder {
         long bestKey = startKey;
         double bestDistSq = distSq(sx, sy, sz, gx, gy, gz);
 
+        int maxExpansions = com.angelavatar.mods.config.AvatarConfig.behavior.pathfindingMaxExpansions();
         int expansions = 0;
-        while (!open.isEmpty() && expansions < MAX_EXPANSIONS) {
+        while (!open.isEmpty() && expansions < maxExpansions) {
             Node cur = open.poll();
             long curKey = pack(cur.x, cur.y, cur.z);
             double curBestG = gScore.getOrDefault(curKey, Double.POSITIVE_INFINITY);

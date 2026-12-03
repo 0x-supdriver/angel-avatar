@@ -1,0 +1,21 @@
+# AngelAvatar 本地自主 AI 行为策略配置（Debug 联调默认）
+#
+# 推荐策略参考（修改下方数值即可切换风格）：
+#   1. 均衡模式（当前默认）：兼顾生存与探索，适合常规生存服。
+#   2. 保守模式（怕死/保装备）：low_health_ratio=0.45, max_drop_bonus=0, kite_distance_bias=0.5
+#   3. 激进模式（强攻/冒险）：low_health_ratio=0.20, max_drop_bonus=1, kite_distance_bias=-0.3
+#   4. 建筑服防破坏模式：allow_world_modify=false（禁止保命时挖地/垫方块/堵洞）
+
+survival_reflex:
+  enabled: true
+  low_health_ratio: 0.35
+  allow_world_modify: true
+  cooldown_seconds: 5.0
+
+pathfinding:
+  edge_auto_sneak: true
+  max_expansions: 2500
+  max_drop_bonus: 0
+
+combat:
+  kite_distance_bias: 0.0

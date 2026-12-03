@@ -232,11 +232,13 @@ public final class LocomotionCapabilities {
                 }
             }
 
+            var behavior = com.angelavatar.mods.config.AvatarConfig.behavior;
             boolean forceSneak = Boolean.TRUE.equals(task.getState(KEY_FORCE_SNEAK, Boolean.class));
             boolean needDropDown = stepTarget.y < player.getY() - 0.5D;
-            int maxSafeFall = Math.max(3, GameInteractionHelper.safeFallHeight(player));
-            // 全程潜行原语保持潜行；普通寻路仅在不需要跳下且靠近悬崖边缘时自动潜行防滑落
-            boolean shouldSneak = forceSneak || (!needDropDown && GameInteractionHelper.isNearDropOff(player, maxSafeFall));
+            int maxSafeFall = Math.max(3, GameInteractionHelper.safeFallHeight(player) + behavior.maxDropBonus());
+            // 全程潜行原语保持潜行；普通寻路仅在开启边缘自动潜行、无需跳下且靠近悬崖边缘时自动潜行防滑落
+            boolean shouldSneak = forceSneak
+                    || (behavior.edgeAutoSneak() && !needDropDown && GameInteractionHelper.isNearDropOff(player, maxSafeFall));
             player.setShiftKeyDown(shouldSneak);
 
             boolean sprint = !shouldSneak && Boolean.TRUE.equals(task.getState(KEY_SPRINT, Boolean.class));
@@ -261,7 +263,8 @@ public final class LocomotionCapabilities {
         }
 
         private static void startAsyncPathfind(AngelFakePlayer player, Vec3 target, Task task) {
-            int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player));
+            int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player)
+                    + com.angelavatar.mods.config.AvatarConfig.behavior.maxDropBonus());
             var goal = net.minecraft.core.BlockPos.containing(target.x, target.y, target.z);
             task.putState(KEY_PATH_FUTURE,
                     LocalAStarPathfinder.findPathAsync(player.level(), player.blockPosition(), goal, maxDrop));

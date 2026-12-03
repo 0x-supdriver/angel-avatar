@@ -1,0 +1,29 @@
+# AngelAvatar 本地自主 AI 行为策略配置
+#
+# 推荐策略参考（修改下方数值即可切换风格）：
+#   1. 均衡模式（当前默认）：兼顾生存与探索，适合常规生存服。
+#   2. 保守模式（怕死/保装备）：low_health_ratio=0.45, max_drop_bonus=0, kite_distance_bias=0.5
+#   3. 激进模式（强攻/冒险）：low_health_ratio=0.20, max_drop_bonus=1, kite_distance_bias=-0.3
+#   4. 建筑服防破坏模式：allow_world_modify=false（禁止保命时挖地/垫方块/堵洞）
+
+survival_reflex:
+  # 是否开启低血量受击本地自主保命反射
+  enabled: true
+  # 触发保命的血量比例阈值（0.05 ~ 0.90，保守推荐 0.45，激进推荐 0.20）
+  low_health_ratio: 0.35
+  # 是否允许保命反射自动挖三填一/垫方块/堵洞（建筑服建议 false）
+  allow_world_modify: true
+  # 保命反射触发冷却时间（秒）
+  cooldown_seconds: 5.0
+
+pathfinding:
+  # 悬崖/深坑边缘行走且无需跳下时，是否自动潜行防滑落
+  edge_auto_sneak: true
+  # 异步 3D A* 最大节点扩展数（默认 2500；多核高配服可调至 4000~5000）
+  max_expansions: 2500
+  # 在安全跌落高度基础上允许额外多跳下的格数（保守 0，激进 1）
+  max_drop_bonus: 0
+
+combat:
+  # 放风筝（kite）安全拉扯距离偏移（保守 +0.5 更早后退，激进 -0.3 贴脸抢输出）
+  kite_distance_bias: 0.0
