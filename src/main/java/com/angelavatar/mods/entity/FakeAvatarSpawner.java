@@ -186,6 +186,16 @@ public final class FakeAvatarSpawner {
             return;
         }
         GameProfile profile = deadPlayer.getGameProfile();
+        String prevModelId = null;
+        String prevTexture = null;
+        boolean prevDisabled = false;
+        var oldCapOpt = com.micaftic.morpher.capability.ModelInfoCapability.get(deadPlayer);
+        if (oldCapOpt.isPresent()) {
+            var oldCap = oldCapOpt.get();
+            prevModelId = oldCap.getModelId();
+            prevTexture = oldCap.getSelectTexture();
+            prevDisabled = oldCap.isDisabled();
+        }
         AvatarManager.unregister(playerId);
         server.getPlayerList().remove(deadPlayer);
 
@@ -220,7 +230,29 @@ public final class FakeAvatarSpawner {
             }
         }
         cleanupLegacyNametagTeam(server);
-        applyFoxDefaultFallback(fresh, model);
+        if (prevDisabled) {
+            com.micaftic.morpher.capability.ModelInfoCapability.get(fresh).ifPresent(cap -> {
+                cap.setDisabled(true);
+                cap.markDirty();
+                fresh.syncData(com.micaftic.morpher.neoforge.NeoForgeCapabilityTypes.MODEL_INFO.get());
+            });
+        } else if (prevModelId != null && !prevModelId.isBlank()) {
+            final String keepModel = prevModelId;
+            final String keepTex = (prevTexture != null && !prevTexture.isBlank())
+                    ? prevTexture
+                    : com.micaftic.morpher.model.ServerModelManager.resolveTextureOrDefault(keepModel, "default");
+            com.micaftic.morpher.capability.ModelInfoCapability.get(fresh).ifPresent(cap -> {
+                cap.setModelAndTexture(keepModel, keepTex != null ? keepTex : "default");
+                cap.setDisabled(false);
+                cap.setMandatory(true);
+                cap.markDirty();
+                fresh.syncData(com.micaftic.morpher.neoforge.NeoForgeCapabilityTypes.MODEL_INFO.get());
+                cap.createSyncMessage(fresh, true).ifPresent(
+                        com.micaftic.morpher.network.NetworkHandler::sendToAll);
+            });
+        } else {
+            applyFoxDefaultFallback(fresh, model);
+        }
         AvatarManager.register(fresh);
         LOGGER.info("假人 {}（player_id={}）已以新实体(id={})在出生点复活。",
                 model.displayName(), playerId, fresh.getId());
