@@ -1,4 +1,4 @@
-package com.angelavatar.mods.client.mixin;
+package com.angelavatar.mods.mixin.client;
 
 import java.util.function.Supplier;
 

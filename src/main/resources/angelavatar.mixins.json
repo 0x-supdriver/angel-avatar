@@ -1,13 +1,13 @@
 {
   "required": true,
-  "package": "com.angelavatar.mods",
+  "package": "com.angelavatar.mods.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "mixin.PlayerListJoinSilenceMixin"
+    "PlayerListJoinSilenceMixin"
   ],
   "client": [
-    "client.mixin.SkinManagerMixin",
-    "client.mixin.PlayerNametagMixin"
+    "client.SkinManagerMixin",
+    "client.PlayerNametagMixin"
   ],
   "injectors": {
     "defaultRequire": 1
