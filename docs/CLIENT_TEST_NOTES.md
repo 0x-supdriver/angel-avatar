@@ -51,8 +51,9 @@
 - [x] **`interact_entity` / `attack` / `kite` 实体模糊匹配**：已升级 `matchesEntityTarget`，兼容名称包含匹配与实体类型 ID（`boat` / `oak_boat` / `zombie`），实机验证 `target=boat` 成功交互 `Oak Boat`。
 - [x] **`offline` → `online` 原地坐标持久化**：已实测通过，且重新上线时正常刷新了新配置的皮肤。
 
-### 复测收尾小项（已全部完成 + 1 项正式版后规划）
-- [x] **内置 2D 皮肤第二层（问号脸/帽子/外套）**：已在 `FakeAvatarSpawner.createFullSkinClientInfo()` 中将 `modelCustomisation` 设为 `0x7F`（全开 7 处皮肤外层）。
-- [x] **`apply_model` 连续热切换模型即时生效**：已接入 Fox 原生 `NetworkHandler.sendToTrackingEntity(pkt, fake)` 实时推送模型同步包。
-- [x] **`place` 简化 & `pillar_up` 起步居中**：`place` 简化为仅依托相邻实心支撑面右键放置 1 格（带转头）；`pillar_up` 起步先平滑走到当前方块中心再起跳。
+### 复测收尾小项 & 后续增强规划
+- [x] **内置 2D 皮肤第二层（问号脸/帽子/外套）**：`modelCustomisation = 0x7F` 已实测通过，问号脸与外层显示正常。
+- [ ] **`apply_model` 连续热切换模型仍未生效**：已调用 `NetworkHandler.sendToTrackingEntity` 但第 2 次起仍未在客户端刷新，待后续抓客户端 Fox 日志排查（或核对 Fox 客户端缓存/强制同步机制）。
+- [x] **`place` 简化 & `pillar_up` 起步居中**：已完成并编译通过。
+- [ ] **LLM 长文本 / 多段空行自动切块分条发言（`say`）**：LLM 经常一次性返回一大段话或用空行隔开多句放在同一个 `say` 文本块里，后续需给 `say` 增加按换行/标点自动切块 + 模拟打字间隔（如 15–30 tick/条）分条发送，避免 MC 聊天栏瞬间刷屏。
 - [ ] **[正式版后规划]** 新增连续搭桥/延伸方块原语（指定方向与长度连续放置方块）。
