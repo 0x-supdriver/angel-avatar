@@ -45,6 +45,15 @@ public final class AngelAvatarCommands {
                 Commands.literal("angela")
                         .requires(source -> source.permissions().hasPermission(
                                 net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .then(Commands.literal("config")
+                                .then(Commands.literal("list")
+                                        .executes(AngelAvatarCommands::configList))
+                                .then(Commands.literal("reload")
+                                        .executes(AngelAvatarCommands::configReload))
+                                .then(Commands.literal("set")
+                                        .then(Commands.argument("key", StringArgumentType.word())
+                                                .then(Commands.argument("value", StringArgumentType.word())
+                                                        .executes(AngelAvatarCommands::configSet)))))
                         .then(Commands.argument("player_id", StringArgumentType.word())
                                 .then(Commands.literal("model")
                                         .executes(AngelAvatarCommands::applyModel))
@@ -208,5 +217,98 @@ public final class AngelAvatarCommands {
         }
         context.getSource().sendSuccess(() -> Component.literal("已下线假人 " + playerId + "（坐标已保存）。"), true);
         return Command.SINGLE_SUCCESS;
+    }
+
+    private static int configList(CommandContext<CommandSourceStack> context) {
+        var s = AvatarConfig.settings;
+        String msg = String.format(
+                "当前全局配置：health_limit=%d, enable_pvp=%s, invulnerable=%s, idle_dura_minu=%d, keep_inventory_on_death=%s, telemetry.debug=%s",
+                s.healthLimit(), s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), s.keepInventoryOnDeath(),
+                AvatarConfig.telemetry.debug()
+        );
+        context.getSource().sendSuccess(() -> Component.literal(msg), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int configReload(CommandContext<CommandSourceStack> context) {
+        AvatarConfig.load(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get());
+        syncSettingsToOnlineAvatars();
+        context.getSource().sendSuccess(() -> Component.literal("已重新加载 angelavatar 配置文件并同步至在线假人。"), true);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int configSet(CommandContext<CommandSourceStack> context) {
+        String key = StringArgumentType.getString(context, "key").trim().toLowerCase();
+        String raw = StringArgumentType.getString(context, "value").trim();
+        var s = AvatarConfig.settings;
+        switch (key) {
+            case "health_limit" -> {
+                int val;
+                try {
+                    val = Math.max(1, Integer.parseInt(raw));
+                } catch (NumberFormatException e) {
+                    context.getSource().sendFailure(Component.literal("health_limit 必须为正整数。"));
+                    return 0;
+                }
+                AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
+                        val, s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(), s.keepInventoryOnDeath());
+            }
+            case "enable_pvp" -> {
+                boolean b = parseBool(raw);
+                AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
+                        s.healthLimit(), b, s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(), s.keepInventoryOnDeath());
+            }
+            case "invulnerable" -> {
+                boolean b = parseBool(raw);
+                AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
+                        s.healthLimit(), s.enablePvp(), b, s.idleDuraMinu(), s.astrbotToken(), s.keepInventoryOnDeath());
+            }
+            case "idle_dura_minu" -> {
+                int val;
+                try {
+                    val = Math.max(0, Integer.parseInt(raw));
+                } catch (NumberFormatException e) {
+                    context.getSource().sendFailure(Component.literal("idle_dura_minu 必须为非负整数。"));
+                    return 0;
+                }
+                AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
+                        s.healthLimit(), s.enablePvp(), s.invulnerable(), val, s.astrbotToken(), s.keepInventoryOnDeath());
+            }
+            case "keep_inventory_on_death" -> {
+                boolean b = parseBool(raw);
+                AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
+                        s.healthLimit(), s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(), b);
+            }
+            case "telemetry.debug", "debug" -> {
+                boolean b = parseBool(raw);
+                AvatarConfig.telemetry.setDebug(b);
+            }
+            default -> {
+                context.getSource().sendFailure(Component.literal(
+                        "未知配置项：" + key + "（支持 health_limit / enable_pvp / invulnerable / idle_dura_minu / keep_inventory_on_death / telemetry.debug）"));
+                return 0;
+            }
+        }
+        syncSettingsToOnlineAvatars();
+        context.getSource().sendSuccess(() -> Component.literal("已更新配置 " + key + " = " + raw + "（已同步至在线假人）。"), true);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static boolean parseBool(String raw) {
+        return "true".equalsIgnoreCase(raw) || "1".equals(raw) || "on".equalsIgnoreCase(raw);
+    }
+
+    private static void syncSettingsToOnlineAvatars() {
+        var s = AvatarConfig.settings;
+        for (AngelFakePlayer fake : AvatarManager.all()) {
+            fake.setInvulnerable(s.invulnerable());
+            var attr = fake.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH);
+            if (attr != null) {
+                attr.setBaseValue(s.healthLimit());
+            }
+            if (fake.getHealth() > s.healthLimit()) {
+                fake.setHealth(s.healthLimit());
+            }
+        }
     }
 }

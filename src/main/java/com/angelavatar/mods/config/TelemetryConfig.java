@@ -23,7 +23,7 @@ public final class TelemetryConfig {
 
     public static final TelemetryConfig DEFAULTS = createDefaults();
 
-    private final boolean debug;
+    private volatile boolean debug;
     private final double minReportIntervalSeconds;
     private final boolean backoffEnabled;
     private final double backoffMultiplier;
@@ -48,6 +48,10 @@ public final class TelemetryConfig {
 
     public boolean debug() {
         return debug;
+    }
+
+    public void setDebug(boolean debug) {
+        this.debug = debug;
     }
 
     public double minReportIntervalSeconds() {
