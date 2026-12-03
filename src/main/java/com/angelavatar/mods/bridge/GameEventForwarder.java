@@ -49,6 +49,7 @@ public final class GameEventForwarder {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("amount", Math.round(event.getOriginalDamage() * 10.0F) / 10.0F);
         data.put("health_after", Math.round(fake.getHealth() * 10.0F) / 10.0F);
+        data.put("max_hp", Math.round(fake.getMaxHealth() * 10.0F) / 10.0F);
         var attacker = event.getSource().getEntity();
         data.put("source", attacker != null ? attacker.getName().getString() : event.getSource().getMsgId());
         BridgeManager.sendGameEvent(fake.getPlayerId(), "damage", data);

@@ -60,12 +60,12 @@ public final class TelemetryScheduler {
             return null;
         }
 
-        boolean changed = !Objects.equals(st.lastSentData, currentData);
+        boolean changed = !equalsIgnoringVolatileKeys(st.lastSentData, currentData);
 
         // 1. 变更上报（含防抖）
         if (policy.onChange()) {
             if (changed) {
-                if (!Objects.equals(st.lastObservedData, currentData)) {
+                if (!equalsIgnoringVolatileKeys(st.lastObservedData, currentData)) {
                     st.lastObservedData = new LinkedHashMap<>(currentData);
                     st.pendingChangeSinceTick = tick;
                 }
@@ -95,6 +95,32 @@ public final class TelemetryScheduler {
         }
 
         return null;
+    }
+
+    private static final java.util.Set<String> VOLATILE_KEYS = java.util.Set.of("tick", "day_time");
+
+    /** 比较状态快照时忽略纯时钟字段（tick / day_time），避免空闲退避与变更去重被时间戳破坏。 */
+    private static boolean equalsIgnoringVolatileKeys(Map<String, Object> a, Map<String, Object> b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        for (Map.Entry<String, Object> entry : a.entrySet()) {
+            if (VOLATILE_KEYS.contains(entry.getKey())) {
+                continue;
+            }
+            if (!Objects.equals(entry.getValue(), b.get(entry.getKey()))) {
+                return false;
+            }
+        }
+        for (String key : b.keySet()) {
+            if (!VOLATILE_KEYS.contains(key) && !a.containsKey(key)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void markSent(

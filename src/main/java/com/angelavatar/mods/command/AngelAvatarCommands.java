@@ -101,6 +101,11 @@ public final class AngelAvatarCommands {
                 Commands.literal("angela")
                         .requires(source -> source.permissions().hasPermission(
                                 net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .then(Commands.literal("debug")
+                                .then(Commands.literal("chat")
+                                        .then(Commands.argument("sender", StringArgumentType.word())
+                                                .then(Commands.argument("message", StringArgumentType.greedyString())
+                                                        .executes(AngelAvatarCommands::debugChat)))))
                         .then(Commands.literal("models")
                                 .executes(ctx -> listModels(ctx, 1))
                                 .then(Commands.argument("page", IntegerArgumentType.integer(1))
@@ -276,6 +281,26 @@ public final class AngelAvatarCommands {
         }
         String output = sb.toString().trim();
         context.getSource().sendSuccess(() -> Component.literal(output), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /** 联调测试用：从控制台/RCON 模拟真实玩家公屏发言并触发 {@code chat} 事件至外部 AI 桥接。 */
+    private static int debugChat(CommandContext<CommandSourceStack> context) {
+        String sender = StringArgumentType.getString(context, "sender").trim();
+        String message = StringArgumentType.getString(context, "message").trim();
+        if (sender.isEmpty() || message.isEmpty()) {
+            context.getSource().sendFailure(Component.literal("sender 与 message 不能为空。"));
+            return 0;
+        }
+        var server = context.getSource().getServer();
+        server.getPlayerList().broadcastSystemMessage(Component.literal("<" + sender + "> " + message), false);
+
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("sender_name", sender);
+        data.put("sender_id", UUIDUtil.createOfflinePlayerUUID(sender).toString());
+        data.put("text", message);
+        data.put("channel", "global");
+        BridgeManager.broadcastGameEvent("chat", data);
         return Command.SINGLE_SUCCESS;
     }
 

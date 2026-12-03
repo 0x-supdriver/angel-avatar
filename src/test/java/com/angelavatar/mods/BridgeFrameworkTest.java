@@ -35,7 +35,8 @@ public final class BridgeFrameworkTest {
         testNormalizeWsUri();
         testWsAuthSuccessAndCapabilitiesRuntimeAndTasks();
         testWsAuthRejected();
-        System.out.println("ALL 4 v0.3 BRIDGE FRAMEWORK TESTS PASSED.");
+        testTelemetrySchedulerBackoffIgnoresVolatileClock();
+        System.out.println("ALL 5 v0.3 BRIDGE FRAMEWORK TESTS PASSED.");
     }
 
     private static void testEnvelopeCodecAndValidation() {
@@ -130,6 +131,30 @@ public final class BridgeFrameworkTest {
                 client.stop();
             }
         }
+    }
+
+    private static void testTelemetrySchedulerBackoffIgnoresVolatileClock() {
+        var scheduler = new com.angelavatar.mods.bridge.TelemetryScheduler();
+        var policy = new com.angelavatar.mods.config.CollectorPolicy(true, false, true, 1.0D, 0.0D);
+        var config = new com.angelavatar.mods.config.TelemetryConfig(
+                false, 0.0D, true, 2.0D, 30.0D, Map.of("runtime", policy));
+
+        // 首次触发（tick=0），之后仅 tick 字段变化：20t 触发后退避到 40t（tick=40 不触发，tick=60 触发并退避到 80t）
+        assertEq("periodic", scheduler.evaluate("p1", "runtime", 0L, policy, config,
+                Map.of("tick", 0L, "running", List.of(), "queued", List.of())), "tick=0 应触发");
+        assertEq("periodic", scheduler.evaluate("p1", "runtime", 20L, policy, config,
+                Map.of("tick", 20L, "running", List.of(), "queued", List.of())), "tick=20 首次无变化触发并退避至 40t");
+        assertEq(null, scheduler.evaluate("p1", "runtime", 40L, policy, config,
+                Map.of("tick", 40L, "running", List.of(), "queued", List.of())), "退避至 40t 后 tick=40 不应触发");
+        assertEq("periodic", scheduler.evaluate("p1", "runtime", 60L, policy, config,
+                Map.of("tick", 60L, "running", List.of(), "queued", List.of())), "退避 40t 后 tick=60 应触发");
+        // 当有真实状态变化（如 done 非空）时，下次应重置回基础间隔 20t
+        assertEq("periodic", scheduler.evaluate("p1", "runtime", 140L, policy, config,
+                Map.of("tick", 140L, "running", List.of(), "done", List.of(Map.of("action", "say")))),
+                "真实变化后应触发并重置间隔");
+        assertEq("periodic", scheduler.evaluate("p1", "runtime", 160L, policy, config,
+                Map.of("tick", 160L, "running", List.of(), "done", List.of(Map.of("action", "say")))),
+                "重置后 20t 应再次触发");
     }
 
     private static void testWsAuthRejected() throws Exception {
