@@ -109,7 +109,23 @@ public class AngelFakePlayer extends ServerPlayer {
     @Override
     public void die(DamageSource source) {
         this.capabilitySet.runtime().stopAll(this.capabilitySet, createRuntimeContext());
+        boolean keepInv = com.angelavatar.mods.config.AvatarConfig.settings.keepInventoryOnDeath();
+        java.util.List<net.minecraft.world.item.ItemStack> savedSlots = null;
+        if (keepInv) {
+            var inv = this.getInventory();
+            savedSlots = new java.util.ArrayList<>(inv.getContainerSize());
+            for (int i = 0; i < inv.getContainerSize(); i++) {
+                savedSlots.add(inv.getItem(i).copy());
+            }
+            inv.clearContent();
+        }
         super.die(source);
+        if (savedSlots != null) {
+            var inv = this.getInventory();
+            for (int i = 0; i < savedSlots.size(); i++) {
+                inv.setItem(i, savedSlots.get(i));
+            }
+        }
         // 自动复活：回满生命、饱食度与氧气，清除着火与负面状态并回到生成位置。
         this.setHealth(this.getMaxHealth());
         this.getFoodData().setFoodLevel(20);

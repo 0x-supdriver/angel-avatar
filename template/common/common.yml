@@ -8,6 +8,9 @@ enable_pvp: true
 # 是否无敌
 invulnerable: false
 
+# 假人死亡后是否保留物品栏（false 遵循原版掉落规则，true 保留全部物品与装备）
+keep_inventory_on_death: false
+
 # 空闲驻留时间：服务器内无真实玩家时，假人继续停留的分钟数
 idle_dura_minu: 10
 

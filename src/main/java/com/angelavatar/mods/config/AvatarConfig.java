@@ -169,9 +169,10 @@ public final class AvatarConfig {
         int healthLimit = intValue(root.get("health_limit"), ModSettings.DEFAULTS.healthLimit());
         boolean enablePvp = boolValue(root.get("enable_pvp"), ModSettings.DEFAULTS.enablePvp());
         boolean invulnerable = boolValue(root.get("invulnerable"), ModSettings.DEFAULTS.invulnerable());
-        int idleDuraMinu = intValue(root.get("idle_dura_minu"), ModSettings.DEFAULTS.idleDuraMinu());
+        int idleDuraMinu = Math.max(0, intValue(root.get("idle_dura_minu"), ModSettings.DEFAULTS.idleDuraMinu()));
         String astrbotToken = str(root.get("astrbot_token"));
-        return new SettingsRead(new ModSettings(healthLimit, enablePvp, invulnerable, idleDuraMinu, astrbotToken));
+        boolean keepInventoryOnDeath = boolValue(root.get("keep_inventory_on_death"), ModSettings.DEFAULTS.keepInventoryOnDeath());
+        return new SettingsRead(new ModSettings(healthLimit, enablePvp, invulnerable, idleDuraMinu, astrbotToken, keepInventoryOnDeath));
     }
 
     private static int intValue(Object o, int fallback) {
