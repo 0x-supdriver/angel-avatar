@@ -238,7 +238,11 @@ public final class InteractionCapabilities {
                 return false;
             }
 
-            if ((player.fallDistance > 0.0F && !player.onGround()) || (elapsed > 10L && player.onGround())) {
+            if ((!player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D))
+                    || (elapsed > 10L && player.onGround())) {
+                if (!player.onGround() && player.fallDistance <= 0.0F) {
+                    player.fallDistance = 0.25F;
+                }
                 player.swing(InteractionHand.MAIN_HAND, true);
                 player.attack(chosen);
                 return true;
@@ -374,7 +378,8 @@ public final class InteractionCapabilities {
                         player.getX() + nx * 0.85D, player.getY(), player.getZ() + nz * 0.85D, maxSafeFall)) {
                     player.setDeltaMovement(nx * 0.22D, player.getDeltaMovement().y, nz * 0.22D);
                 }
-            } else if (jumpCrit && !player.onGround() && player.fallDistance > 0.0F && dist > 2.65D && dist > 0.01D) {
+            } else if (jumpCrit && !player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D)
+                    && dist > 2.65D && dist > 0.01D) {
                 // 跳劈下落瞬间若略超出剑距，轻微前倾贴近确保暴击命中
                 double nx = -dx / dist;
                 double nz = -dz / dist;
@@ -383,10 +388,14 @@ public final class InteractionCapabilities {
 
             // 按原版武器攻击蓄力条（>= 0.9）且在真实近战有效距离内（<= 3.1 格）触发挥砍
             float charge = player.getAttackStrengthScale(0.5F);
+            boolean falling = !player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D);
             if (dist <= 3.1D && charge >= 0.9F) {
                 if (jumpCrit && player.onGround()) {
                     player.jumpFromGround();
-                } else if (!jumpCrit || (player.fallDistance > 0.0F && !player.onGround())) {
+                } else if (!jumpCrit || falling) {
+                    if (falling && player.fallDistance <= 0.0F) {
+                        player.fallDistance = 0.25F;
+                    }
                     player.swing(InteractionHand.MAIN_HAND, true);
                     player.attack(target);
                 }
