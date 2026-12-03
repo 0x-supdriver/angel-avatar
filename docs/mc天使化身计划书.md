@@ -129,15 +129,17 @@
   2. `CapabilityRegistry` / `CapabilitySet`：服务端只读注册表母版 + 假人实例 1:1 私有能力集；支持单项或按子模块码段批量启停、冷却维护，并支持向 LLM 导出紧凑 JSON Schema 能力集（不含 `handler`、禁用项与示例）。
   3. `CommandSet` / `AngelAvatarCommands`：假人实例私有指令集（`hash_map<string, int>`）与统一指令入口，不含决策逻辑。
   4. `RuntimeContext` / `Task` / `CompletedTask`：挂载于 `AngelFakePlayer.tick()`，维护 `task_q`（等待队列）、`cur_task_q`（按 `channel` 互斥的并行队列）与 `done_task_q`（有界完成态队列），支持 `start_time` 过期跳过、`end_time` 强停与精简紧凑 JSON 运行态上报。
-- **能力子模块划分**：
-  - `0x0` 通用与流控（Core）：`wait`、`stop_all`
+- **能力子模块划分（已实现 22 项原语 + 本地保命反射）**：
+  - `0x0` 通用与流控（Core）：`wait`、`stop_all`、`run_command`
   - `0x1` 移动与寻路（Locomotion）：`move`、`follow`、`wander`、`posture`、`flee`
   - `0x2` 视线与朝向（Head）：`look_at`、`look_dir`
-  - `0x3` 交互与战斗（Interaction）：`interact_block`、`interact_entity`、`use_item`、`attack`
-  - `0x4` 背包与生存（Inventory）：`select_slot`、`equip`、`drop`、`eat`
+  - `0x3` 交互与战斗（Interaction）：`interact_block`、`use_item`、`attack`（含 `jump_crit` 跳劈参数）、`kite`（自适应敌怪速度放风筝，含 `jump_crit`）
+  - `0x4` 背包与生存（Inventory）：`select_slot`、`drop_item`、`eat`
   - `0x5` 交流与演出（Social）：`say`、`emote`
-  - `0x6` 世界编辑与生产（World，二阶段扩展）：`mine`、`place`
-  - `0x7` 预设复合动作（Preset，后续扩展）：`shift_dance` 等模组内置预设动作
+  - `0x6` 世界编辑与生产（World，二阶段挂起）：`mine`、`place`
+  - `0x7` 预设复合动作（Preset，后续挂起）：`shift_dance` 等模组内置预设动作
+  - `0x8` 可选模组兼容（Compat，暂挂起）：TPA 等第三方模组兼容原语
+  - `0x9` 应急生存与保命（Survival / Reflex）：`bury_shelter`（挖三填一）、`pillar_up`（原地垫高）、`seal_entrance`（堵洞）；配套本地自主保命反射层 `SurvivalReflex`（低血量受击时不等待 LLM 直接触发）
 
 #### astr插件兼容层
 
@@ -167,9 +169,8 @@ astrbot握手模块与abstrbot兼容插件创建独占websocket
 - 保活由模组实现
 - 服务器启动时按配置生成假玩家。
 - 假人为 `ServerPlayer` 子类，类名包含 `fakeplayer`，让 Fox 自动识别并渲染。
-- 假人有固定名字、UUID、外观，UUID 由 `player_id` 派生；出现在玩家列表、记分板和世界中。
-- 生成方式与普通玩家一致，默认在主世界出生点；之后位置固定、不可动。
-- 假人被击杀后自动复活，重生回生成位置，流程与普通玩家一致。
+- 身份与展示分离：底层 `GameProfile` 用户名与 UUID 固定使用 `player_id`（1–16 位 `[A-Za-z0-9_]`），使 `/give`、`/tp`、`/damage` 等原版指令直接匹配 `player_id`；`display_name` 仅用于游戏内名牌、Tab 列表与聊天展示。
+- 拟真度与复活：`AngelFakePlayer.tick()` 主动驱动 `doTick()`，使假人与真实玩家一样消耗饱食度/饥饿值、自然回血、同步护甲属性、触发药水与水下氧气消耗、拾取地上掉落物；被击杀后自动复活并重置生命、饱食度、氧气、着火与药水状态。
 - 每个 AstrBot（`astrbot_url` + `astrbot_id`）只允许一个假人实例；重复召唤不执行并打警告。
 - 实现参照 Carpet `EntityPlayerMPFake`：假人继承 `ServerPlayer`，经 `FakeClientConnection` 与 `CommonListenerCookie` 由 `server.getPlayerList().placeNewPlayer(...)` 放入世界；连接与位置保活沿用其 tick 逻辑（`connection.resetPosition()` 并移动区块源），`getIpAddress()` 返回 `127.0.0.1`。
 - Carpet 为 MIT 许可（Copyright (c) 2020 gnembon）；参照或移植其代码须保留其版权与许可声明并随分发提供，详见 
@@ -185,24 +186,22 @@ TODO
 统一根指令前缀 `/angela`，第一参数固定为 `<player_id>`（默认 OP2 权限）：
 
 - 为假人应用 YSM 模型：`/angela <player_id> model`
+- WS 桥接诊断：`/angela <player_id> bridge status|reconnect`
 - 假人能力控制：`/angela <player_id> <action> <act> [args...]`（`act` 支持 `act | stop | enable | disable | status`，`[args...]` 采用 `key=value` 格式）
 - 指定假人上线/下线（规划预留）：`/angela <player_id> online` / `/angela <player_id> offline`
 
-### 6.2 通信通道
+### 6.2 通信通道（已按 v0.3 定稿同步）
 
-1. 传传输层通道：websocket建联
-2. 接受缓冲区：uuid去重， ttl超时验证
-3. 发送缓冲区：事件通知合并
-4. 时钟同步：目前依赖系统时间，由用户自行确保机器时间正确
+1. WebSocket 长连接客户端（`AvatarBridgeClient` + `BridgeManager`）：支持首帧 `auth`（`astrbot_token` 鉴权）、10s `heartbeat`、5s–60s 指数退避重连与单写者串行发送。
+2. 下行动作队列：接收 `{"tasks": [{"action": ..., "args": {...}, "start_time": ..., "end_time": ...}]}`，投递至 MC 服务端主线程 `CapabilitySet`。
+3. 完成态与状态回传：不做逐条阻塞强 `ack`，任务终态统一沉淀至 `done_task_q` 随 `state_report(kind="runtime")` 消费式上报；建连/重连与查询采样均切回 MC 主线程执行。
+4. 统一主动查询接口：`s2c` `type="query"` -> `c2s` `type="query_result"`，插件侧仅需注册一个通用查询 Tool 即可按需拉取已开启 `queryable` 的采集项。
 
+### 6.3 感知与事件回传（已按 v0.3 定稿同步）
 
-### 6.3 感知与事件回传
-
-1. 感知：游戏状态建模与维持
-2. 同步强度多档切换：以游戏一秒20tick为准，假人处于不同状态时自动调整同步强度，期望达到及时性的表现与token消耗兼顾，todo:具体速率需要调优测试。
-   1. 默认档/IDLE：10tick上报一次。假人没有执行高强度动作，自行探索世界的状态
-   2. 低速档：10tick上报一次，假人执行长时间低互动任务的档位，比如长距离赶路，等待熔炉等
-   3. 高速档:5tick上报一次当模型需要做高强度实时性动作的时候，目前没想到场景
+1. **可配置采集策略**（`config/angelavatar/telemetry.yml`）：支持 `periodic`（定时）、`on_change`（变更）、`queryable`（主动查询）三个独立开关自由组合，小数秒自动对齐换算为服务端 tick。
+2. **保护机制**：全局最小上报间隔限速、变更防抖、同帧去重、以及无变化时指数退避降级降速（最高 30s）；支持 `global.debug` 开关控制 `[Telemetry-Debug]` 日志。
+3. **覆盖数据项**：`pose`、`vitals`（含盔甲值与水下氧气值）、`runtime`、`hands`、`hotbar`、`inventory`、`world_env`、`surroundings`，以及实时事件 `chat`、`damage`、`death`、`join`、`leave`、`sight_player`（视野内玩家进出）。
 
 
 ### 6.4 权限与安全
@@ -230,7 +229,7 @@ TODO
 ### 8.1 文件位置与格式
 
 
-双 YAML 配置文件 ，一个是模组配置文件，一个是模型列表，服务器启动时读取一次。配置模板：
+三 YAML 配置文件（`common.yml`、`models.yml`、`telemetry.yml`），模板按 `template/common/` 与 `template/debug/` 分类存放，服务器启动时读取（`telemetry.yml` 缺失时自动生成默认配置）。配置模板：
 
 这个是模型列表模板
 
@@ -277,8 +276,9 @@ idle_dura_minu: 10
 
 | 字段 | 含义 |
 |---|---|
-| `display_name` | 游戏内显示名，出现在聊天、玩家列表等处，允许中文。 |
-| `player_id` | Minecraft ID，服务端据此生成假人 UUID。改动会连带清空假人数据，建议只设定一次。 |
+| `display_name` | 游戏内显示名，出现在名牌、Tab 列表与聊天等处，允许中文，不参与原版指令匹配。 |
+| `player_id` | 假人唯一标识与原版 Minecraft 用户名（1–16 位 `[A-Za-z0-9_]`），服务端据此生成 UUID。改动会连带清空假人数据，建议只设定一次。 |
+| `astrbot_token` | WS 首帧 `auth` 鉴权密钥（`models.yml` 可覆盖 `common.yml` 全局默认）。 |
 | `ysm_model_name` | YSM 模型名，取自 Fox 模型库。 |
 | `2d_skin_id` | 用户自定义的2D 皮肤 ID，按 Minecraft ID。ysm模型失效时降级到这个皮肤，如果这个皮肤也失效，就降级到内置皮肤 |
 | `astrbot_url` | 占位字段；后续阶段用于填写 AstrBot 插件服务地址。 |
