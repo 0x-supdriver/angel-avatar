@@ -12,7 +12,7 @@
 ## 快速开始
 
 1. 安装前置模组 **Fox Model Loader: Revival**（`>= 2.0`）。
-2. 将 [template/common/](file:///home/supdriver/bluefish/mods/template/common/)（或联调用 [template/debug/](file:///home/supdriver/bluefish/mods/template/debug/)）中的配置文件复制到服务端的 `config/angelavatar/`：
+2. 将 [template/common/](./template/common/)（或联调用 [template/debug/](./template/debug/)）中的配置文件复制到服务端的 `config/angelavatar/`：
    - `common.yml`：血量上限、PVP、无敌、死亡保留物品栏、无人自动下线分钟数、默认 WS Token
    - `models.yml`：假人实例清单与 WS 地址
    - `telemetry.yml`：数据采集与限速退避策略（缺失自动生成）
@@ -34,8 +34,8 @@
 python3 scripts/test_server_v02.py --groups all
 ```
 
-更多文档见 [docs/版本手册.md](file:///home/supdriver/bluefish/mods/docs/版本手册.md)、[docs/服务端自动化测试指南.md](file:///home/supdriver/bluefish/mods/docs/服务端自动化测试指南.md) 与 [docs/MOD_DESCRIPTION.md](file:///home/supdriver/bluefish/mods/docs/MOD_DESCRIPTION.md)。
+更多文档见 [第三方 AI 接入指南](./docs/AI_INTEGRATION_GUIDE.md)、[版本手册](./docs/版本手册.md)、[服务端自动化测试指南](./docs/服务端自动化测试指南.md) 与 [模组介绍](./docs/MOD_DESCRIPTION.md)。
 
 ## 许可
 
-本项目采用 [MIT License](file:///home/supdriver/bluefish/mods/LICENSE) 开源。
+本项目采用 [MIT License](./LICENSE) 开源。
