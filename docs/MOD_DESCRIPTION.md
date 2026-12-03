@@ -1,6 +1,6 @@
 # AngelAvatar (天使化身) — Store Description (EN / 中文)
 
-> 本文件专用于 CurseForge / Modrinth 模组发布页简介维护，与仓库 `README.md` 分离。发布前请将文中的 `<your-repo-link>` 替换为实际公开仓库地址。
+> 本文件专用于 CurseForge / Modrinth 模组发布页简介维护，与仓库 `README.md` 分离。
 
 ---
 
@@ -41,7 +41,7 @@ Even without connecting an external AI backend, AngelAvatar works standalone—s
 - **Required**: Minecraft `26.1.2`, **NeoForge**, and **Fox Model Loader: Revival** (for 3D model rendering & sync).
 - **Recommended (Optional, for full AI companionship)**:
   - [AstrBot](https://github.com/AstrBotDevs/AstrBot) — Open-source multi-platform AI chatbot & agent framework.
-  - AngelAvatar AstrBot Bridge Plugin (`<your-plugin-repo-link>`) — Connects AstrBot to this mod over WebSocket.
+  - [AngelAvatar AstrBot Bridge Plugin](https://github.com/sis-shen/angel-avatar-plugin) — Connects AstrBot to this mod over WebSocket.
   - Angel Soul Plugin (`<optional-soul-plugin-link>`) — Recommended for long-term memory and persistent persona across chat platforms and Minecraft.
 
 ---
@@ -49,7 +49,7 @@ Even without connecting an external AI backend, AngelAvatar works standalone—s
 ### Privacy, Network & AI Disclosure
 
 - **Network Transparency**: This mod makes **no** connections to any hardcoded third-party servers and collects **no** telemetry or user data. Outbound WebSocket connections are initiated **only** to the user-configured `astrbot_url` with a user-provided `astrbot_token` in `config/angelavatar/models.yml`. If left blank, no network connection is made.
-- **AI Disclosure**: This mod is designed to bridge Minecraft with user-hosted or user-configured LLM agents (via WebSocket) and was developed with AI-assisted coding tools. All source code is open-source under the **MIT License**: `<your-mod-repo-link>`.
+- **AI Disclosure**: This mod is designed to bridge Minecraft with user-hosted or user-configured LLM agents (via WebSocket) and was developed with AI-assisted coding tools. All source code is open-source under the **MIT License**: [https://github.com/sis-shen/angel-avatar](https://github.com/sis-shen/angel-avatar).
 
 ---
 
@@ -90,7 +90,7 @@ Even without connecting an external AI backend, AngelAvatar works standalone—s
 - **必需前置**：Minecraft `26.1.2`、**NeoForge**、**Fox Model Loader: Revival**。
 - **推荐配合（非强制依赖，搭配可获得最佳长线陪伴体验）**：
   - [AstrBot](https://github.com/AstrBotDevs/AstrBot)（开源跨平台大模型聊天与 Agent 框架）
-  - AngelAvatar 配套 AstrBot 桥接插件（`<your-plugin-repo-link>`）
+  - [AngelAvatar 配套 AstrBot 桥接插件](https://github.com/sis-shen/angel-avatar-plugin)
   - 天使之魂插件（`<optional-soul-plugin-link>`，用于跨平台长期记忆与人格延续）
 
 ---
@@ -98,4 +98,4 @@ Even without connecting an external AI backend, AngelAvatar works standalone—s
 ### 网络安全与开源声明
 
 - 本模组不内置任何第三方远端地址，不收集玩家隐私数据；仅在用户在 `models.yml` 中显式配置了 `astrbot_url` 与 `astrbot_token` 后，才会向用户指定的本地/私有服务发起 WebSocket 连接。
-- 本模组基于 **MIT 协议** 开源：`<your-mod-repo-link>`。
+- 本模组基于 **MIT 协议** 开源：[https://github.com/sis-shen/angel-avatar](https://github.com/sis-shen/angel-avatar)。
