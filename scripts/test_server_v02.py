@@ -255,6 +255,8 @@ def equip_supplies(rcon: RconClient):
         f"item replace entity {RCON_TARGET} hotbar.1 with minecraft:cobblestone 64",
         f"item replace entity {RCON_TARGET} hotbar.2 with minecraft:cooked_beef 16",
         f"item replace entity {RCON_TARGET} hotbar.3 with minecraft:oak_button 4",
+        f"item replace entity {RCON_TARGET} hotbar.4 with minecraft:golden_apple 4",
+        f"item replace entity {RCON_TARGET} hotbar.5 with minecraft:shield 1",
     ]
     for c in cmds:
         resp = rcon.command(c)
@@ -263,19 +265,33 @@ def equip_supplies(rcon: RconClient):
 
 async def run_group_a(rcon: RconClient):
     done_history.clear()
+    cfg_list = rcon.command("angela config list")
+    rcon.command("angela config set keep_inventory_on_death true")
+    rcon.command("angela config set keep_inventory_on_death false")
     rcon.command(f"angela {PLAYER_ID} say act text=hello_v02_rcon")
     await send_ws_action("emote", {"anim": "wave"})
     await send_ws_action("run_command", {"command": "time set day"})
+    await send_ws_action("shift_dance", {"duration_ticks": 15})
+    await asyncio.sleep(1.0)
     await send_ws_action("wait", {"duration_ticks": 100})
     await asyncio.sleep(0.6)
     await send_ws_action("stop_all", {})
     await asyncio.sleep(1.5)
     actions_done = {d.get("action"): d.get("status") for d in done_history}
-    ok = "say" in actions_done and "emote" in actions_done and "run_command" in actions_done
+    ok = (
+        "health_limit=" in cfg_list
+        and "say" in actions_done
+        and "emote" in actions_done
+        and "run_command" in actions_done
+        and "shift_dance" in actions_done
+    )
     return ok, actions_done
 
 
 async def run_group_b(rcon: RconClient):
+    rcon.command(f"execute at {RCON_TARGET} run fill ~-4 ~ ~-4 ~4 ~5 ~4 minecraft:air")
+    rcon.command(f"execute at {RCON_TARGET} run fill ~-4 ~-1 ~-4 ~4 ~-1 ~4 minecraft:dirt")
+    await asyncio.sleep(0.5)
     done_history.clear()
     p0 = (await query_state("pose")).get("data", {})
     await send_ws_action("look_dir", {"yaw": 90.0, "pitch": 15.0})
@@ -285,10 +301,14 @@ async def run_group_b(rcon: RconClient):
     await send_ws_action("move", {"x": p0["x"] + 4, "y": p0["y"], "z": p0["z"] + 4, "mode": "walk"})
     await asyncio.sleep(4.0)
     p_mid = (await query_state("pose")).get("data", {})
+    await send_ws_action("sneak_move", {"x": p_mid["x"] - 2, "y": p_mid["y"], "z": p_mid["z"]})
+    await asyncio.sleep(2.5)
     await send_ws_action("wander", {"radius": 4.0})
-    await asyncio.sleep(2.5)
+    await asyncio.sleep(2.0)
     await send_ws_action("flee", {"distance": 6.0})
-    await asyncio.sleep(2.5)
+    await asyncio.sleep(2.0)
+    await send_ws_action("stop_all", {})
+    await asyncio.sleep(0.5)
     p1 = (await query_state("pose")).get("data", {})
     moved = (
         abs(p_mid.get("x", 0) - p0.get("x", 0)) > 0.5
@@ -296,7 +316,9 @@ async def run_group_b(rcon: RconClient):
         or abs(p1.get("x", 0) - p0.get("x", 0)) > 0.5
     )
     actions_done = {d.get("action"): d.get("status") for d in done_history}
-    return moved and "look_dir" in actions_done, {"before": p0, "mid": p_mid, "after": p1, "done": actions_done}
+    return moved and "look_dir" in actions_done and "sneak_move" in actions_done, {
+        "before": p0, "mid": p_mid, "after": p1, "done": actions_done
+    }
 
 
 async def run_group_c(rcon: RconClient):
@@ -305,26 +327,37 @@ async def run_group_c(rcon: RconClient):
     await send_ws_action("select_slot", {"slot": 1})
     await asyncio.sleep(0.5)
     await send_ws_action("drop_item", {"all": False})
-    rcon.command(f"effect give {RCON_TARGET} minecraft:hunger 3 50")
-    await asyncio.sleep(3.2)
-    await send_ws_action("eat", {})
-    await asyncio.sleep(1.0)
+    await send_ws_action("equip", {"mode": "offhand", "slot": 5})
+    await send_ws_action("eat_slot", {"slot": 4})
+    await asyncio.sleep(0.8)
     p = (await query_state("pose")).get("data", {})
     bx, by, bz = int(p["x"]) + 1, int(p["y"]) + 1, int(p["z"])
     rcon.command(f"setblock {bx} {by} {bz} minecraft:oak_button[face=floor]")
+    rcon.command(f"execute at {RCON_TARGET} run summon minecraft:pig ~1 ~ ~1")
     await asyncio.sleep(0.5)
     await send_ws_action("interact_block", {"x": bx, "y": by, "z": bz})
+    await send_ws_action("interact_entity", {"target": "Pig"})
     await send_ws_action("use_item", {"hand": "main"})
+    px, py, pz = int(p["x"]) - 1, int(p["y"]), int(p["z"])
+    await send_ws_action("place", {"x": px, "y": py, "z": pz})
+    await asyncio.sleep(0.4)
+    await send_ws_action("mine", {"x": px, "y": py, "z": pz})
     await asyncio.sleep(1.5)
     hotbar_after = (await query_state("hotbar")).get("data", {})
     vitals_after = (await query_state("vitals")).get("data", {})
     actions_done = {d.get("action"): d.get("status") for d in done_history}
     ok = (
         len(inv_before.get("armor", [])) == 4
+        and vitals_after.get("armor", 0) >= 15
         and len(inv_before.get("items", [])) > 0
         and actions_done.get("select_slot") == "completed"
         and actions_done.get("drop_item") == "completed"
+        and actions_done.get("equip") == "completed"
+        and actions_done.get("eat_slot") == "completed"
         and actions_done.get("interact_block") == "completed"
+        and actions_done.get("interact_entity") == "completed"
+        and actions_done.get("place") == "completed"
+        and actions_done.get("mine") == "completed"
         and actions_done.get("use_item") == "completed"
     )
     return ok, {"hotbar": hotbar_after, "vitals": vitals_after, "done": actions_done}
@@ -357,11 +390,12 @@ async def run_group_d(rcon: RconClient):
     await send_ws_action("seal_entrance", {"max_range": 4})
     await asyncio.sleep(1.5)
 
-    # 触发 SurvivalReflex（先回满血并等待 0x9 冷却结束，再打残假人）
+    # 触发 SurvivalReflex（清除吸收护盾、回满血、等待冷却后造成穿透护甲的 15 点伤害）
+    rcon.command(f"effect clear {RCON_TARGET}")
     rcon.command(f"effect give {RCON_TARGET} minecraft:instant_health 1 5")
     await asyncio.sleep(3.5)
     done_history.clear()
-    dmg_resp = rcon.command(f"damage {RCON_TARGET} 15 minecraft:generic")
+    dmg_resp = rcon.command(f"damage {RCON_TARGET} 15 minecraft:out_of_world")
     print(f"[RCON] damage -> {dmg_resp}", flush=True)
     await asyncio.sleep(2.5)
     reflex_done = [d for d in done_history if d.get("action") in ("seal_entrance", "pillar_up", "bury_shelter")]
