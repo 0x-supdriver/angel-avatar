@@ -30,7 +30,8 @@
 - [ ] **`F3+T` 重载与断开重进一致性**：待实测。
 
 ### 现场新发现问题（测试中随时追加）
-- （暂无）
+- [ ] **假人死亡复活会广播 `joined the game`**：当前 `respawnAfterDeath` 调用了 `PlayerList.placeNewPlayer(...)` 导致每次复活都会在公屏刷一条假人加入游戏提示（后续应改为静默重生或走不广播加入消息的重生流程）。
+- [ ] **缺少服务端可用 YSM 模型 ID 列表查询指令**：服主/管理员目前不方便直接查服务端已加载的所有模型 ID；后续新增带翻页的查询指令（如 `/angela models [page]`）并为 `/angela set <player_id> apply_model [model_name]` 加上模型 ID 的 Tab 自动补全。
 
 ---
 
