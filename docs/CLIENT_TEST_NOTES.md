@@ -38,3 +38,10 @@
 ### 第 1 组（视线、社交、姿态、移动）
 - [x] `look_dir` / `look_at` 平滑转头、`say`、`shift_dance`、`posture`、`sneak_move` 整体表现正常（注：第 1 项卡地里是测试脚本 `tp ^ ^ ^4` 按低头视线传进地下所致，非模组 bug）。
 - [ ] **`follow` / `move` 移动时不转身转头（像平移）**：当前 `GameInteractionHelper.stepTowards` 仅改了 `yBodyRot`，未同步平滑转动 `yRot` / `yHeadRot`，导致客户端看到假人面向不动、横着滑动；后续改为：当 `HEAD` 通道无独立 `look_at` 任务占领时，移动自动平滑转向前进方向（`smoothLookTowards`）。
+
+### 第 2 组（穿甲、垫高、挖三填一、放方块）& 模型切换复测
+- [ ] **`pillar_up` 只起跳和低头，没有放下任何一个方块**：根因已定位——`PillarUpHandler` 在 `player.getY() >= placePos.getY() + 0.98D` 时调用原版 `useItemOn`，此时假人碰撞箱底部仍侵入 `placePos` 0.02 格，被原版 `BlockItem.place` 碰撞检测拦截（应等脚底完全离开方块顶部 `>= +1.02D` 且确保主手成功切到圆石后再右键放置）。
+- [ ] **`bury_shelter`（挖三填一）算法过于草率**：在脚下存在空洞/不平整地形时只挖了第 1 块石头就停了、未挖够 3 格且未封顶。后续需重写为健壮的状态机：逐格等待假人真实落入后再挖下一格、校验头顶封口位支撑面与碰撞箱不重叠、失败给出明确原因。
+- [ ] **切换 YSM 模型第 1 次有效、后续再切不生效**：需排查 Fox 的 `FakePlayerAppearanceService.apply` 或 `ModelInfoCapability` 同步机制，确保可重复多次热切换不同模型。
+- [ ] **悬空 `place` 未测到单跳支架分支**：因测试脚本偏移 2 格太高触发了防作弊拒绝；后续在平坦测试场地重新验证单跳搭支架 → 放目标 → 拆支架。
+- [ ] **自动化测试脚本 `scripts/test_server_v02.py` 覆盖补强**：后续在服务端自动化脚本中补上 `pillar_up`（验证真实垫高 3 格与方块数）、`bury_shelter`（验证真实挖 3 格 + 封顶 1 格）、`place`（含单跳悬空支架与拆支架）的端到端断言，杜绝改动后回归。
