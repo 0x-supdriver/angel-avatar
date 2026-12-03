@@ -27,8 +27,9 @@
 - [x] **假人死亡复活会广播 `joined the game`**：已通过 `PlayerListJoinSilenceMixin` 在死亡实体重建复活期间静默拦截 `joined the game` 系统广播。
 - [x] **缺少服务端可用 YSM 模型 ID 列表查询指令**：已新增 `/angela models [page]`（每页 10 条分页查询）并为 `/angela set <player_id> apply_model [model_name]` 加上 Fox 模型库 Tab 自动补全。
 - [x] **普通 `attack` 攻击前不转向目标**：已统一升级 `AttackHandler`，普通攻击与跳劈攻击均先平滑转向目标再挥手攻击。
-- [ ] **客户端方案 B 中文名牌（`PlayerNametagMixin`）**：待 Windows 客户端拉取最新代码后实测验证头顶中文名牌显示效果。
-- [ ] **自定义 `.ysm` 模型（大肥鱼）切换、2D 皮肤降级、`F3+T` 与重进一致性**：待复测勾选。
+- [x] **客户端方案 B 中文名牌（`PlayerNametagMixin`）**：已复测通过。
+- [x] **自定义 `.ysm` 模型（大肥鱼）切换、`/angela models` 分页与静默复活**：已复测通过。
+- [ ] **内置兜底 2D 皮肤显示为 Alex 而非 `skin_unknown_fish.png`**（小问题，先挂起后面一起修）：二号机关闭 Fox 默认模型后已正常回退 2D 皮肤，但客户端显示的是默认 Alex 而非内置问号人贴图（排查方向：核对 `ClientFakeSkin.isFake(uuid)` 是否依赖客户端本地 `models.yml` 未同步，或 `SkinManagerMixin` 的 `ResourceTexture` 路径/后缀与 MC 26.1.2 纹理解析规则）。
 
 ---
 
