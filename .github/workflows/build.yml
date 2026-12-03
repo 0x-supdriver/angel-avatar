@@ -1,17 +1,31 @@
-name: Build
+name: Build & Verify AngelAvatar
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        fetch-depth: 0
-          fetch-tags: true
 
-      - name: Setup JDK 25
+      - name: Set up JDK 21 (for NeoForge tooling)
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Set up JDK 25 (primary build & Minecraft 26 runtime)
         uses: actions/setup-java@v4
         with:
           java-version: '25'
@@ -20,5 +34,21 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build with Gradle
-        run: ./gradlew build
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Run unit tests and build mod JAR
+        run: ./gradlew verifyFramework verifyBridge jar --no-configuration-cache -Porg.gradle.java.installations.auto-download=true
+
+      - name: Upload built JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: angelavatar-jar
+          path: build/libs/*.jar
+
+      - name: Create GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/libs/*.jar
+          generate_release_notes: true

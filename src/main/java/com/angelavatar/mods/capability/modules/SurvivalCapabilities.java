@@ -326,7 +326,7 @@ public final class SurvivalCapabilities {
             ItemStack stack = inv.getItem(i);
             if (!stack.isEmpty() && stack.getItem() instanceof BlockItem blockItem) {
                 Block block = blockItem.getBlock();
-                if (block.defaultBlockState().isSolid()) {
+                if (block.defaultBlockState().blocksMotion()) {
                     return i;
                 }
             }
