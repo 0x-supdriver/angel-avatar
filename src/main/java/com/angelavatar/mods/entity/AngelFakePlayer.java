@@ -89,7 +89,9 @@ public class AngelFakePlayer extends ServerPlayer {
     @Override
     public void tick() {
         if (this.tickCount % 10 == 0) {
-            this.connection.resetPosition();
+            if (!this.isPassenger()) {
+                this.connection.resetPosition();
+            }
             this.level().getChunkSource().move(this);
         }
         try {

@@ -110,6 +110,9 @@ public final class SurvivalCapabilities {
         level.destroyBlock(p3, true, player);
 
         // 落入坑底（脚在 p3，头在 p2，头顶封口在 p1）
+        if (player.isPassenger()) {
+            player.stopRiding();
+        }
         player.setPos(p3.getX() + 0.5D, p3.getY(), p3.getZ() + 0.5D);
         player.setDeltaMovement(0.0D, 0.0D, 0.0D);
 
@@ -191,6 +194,9 @@ public final class SurvivalCapabilities {
             }
 
             // 起跳抬升并在原脚下放置方块
+            if (player.isPassenger()) {
+                player.stopRiding();
+            }
             player.setPos(feet.getX() + 0.5D, feet.getY() + 1.05D, feet.getZ() + 0.5D);
             player.setDeltaMovement(0.0D, 0.0D, 0.0D);
             if (placeSolidBlockFromInventory(player, feet)) {
