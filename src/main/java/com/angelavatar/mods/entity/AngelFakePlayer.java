@@ -135,30 +135,15 @@ public class AngelFakePlayer extends ServerPlayer {
             inv.clearContent();
         }
         super.die(source);
-        if (savedSlots != null) {
-            var inv = this.getInventory();
-            for (int i = 0; i < savedSlots.size(); i++) {
-                inv.setItem(i, savedSlots.get(i));
-            }
+        // 交由服务端下一 tick 移除旧死亡实体并重建全新 entityId 的假人实例，
+        // 彻底避免客户端因收到 ENTITY_DIE(3) 事件导致同 entityId 假人无法再次被准星命中。
+        var server = this.level().getServer();
+        final java.util.List<net.minecraft.world.item.ItemStack> toRestore = savedSlots;
+        final Vec3 respawnHome = this.home;
+        if (server != null) {
+            server.execute(() -> FakeAvatarSpawner.respawnAfterDeath(server, this, respawnHome, toRestore));
         }
-        // 自动复活：彻底重置死亡标志与姿态（避免 dead=true 导致复活后无法再受击），回满生命/饱食/氧气并回到出生点。
-        this.dead = false;
-        this.deathTime = 0;
-        this.hurtTime = 0;
-        this.invulnerableTime = 0;
-        this.setPose(net.minecraft.world.entity.Pose.STANDING);
-        this.setHealth(this.getMaxHealth());
-        this.getFoodData().setFoodLevel(20);
-        this.getFoodData().setSaturation(5.0F);
-        this.setAirSupply(this.getMaxAirSupply());
-        this.clearFire();
-        this.removeAllEffects();
-        this.fallDistance = 0.0F;
-        this.setDeltaMovement(Vec3.ZERO);
-        this.pendingExternalMotion = null;
-        this.teleportTo(this.home.x, this.home.y, this.home.z);
-        this.connection.resetPosition();
-        LOGGER.info("假人 {} 已自动复活。", this.getGameProfile().name());
+        LOGGER.info("假人 {} 已死亡，正在执行实体重建复活。", this.getGameProfile().name());
     }
 
     @Override

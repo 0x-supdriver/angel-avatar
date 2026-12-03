@@ -81,6 +81,56 @@ public final class FakeAvatarSpawner {
         return true;
     }
 
+    /**
+     * 死亡后的真正实体级复活：移除旧死亡实体并生成全新 {@code entityId} 的假人实例，
+     * 保证客户端完整收到移除与重生包，彻底避免假人复活后无法被再次攻击的客户端状态脱同步。
+     */
+    public static void respawnAfterDeath(
+            MinecraftServer server,
+            AngelFakePlayer deadPlayer,
+            Vec3 home,
+            List<net.minecraft.world.item.ItemStack> restoredInventory
+    ) {
+        String playerId = deadPlayer.getPlayerId();
+        var model = com.angelavatar.mods.config.AvatarConfig.findByPlayerId(playerId);
+        if (model == null) {
+            return;
+        }
+        GameProfile profile = deadPlayer.getGameProfile();
+        AvatarManager.unregister(playerId);
+        server.getPlayerList().remove(deadPlayer);
+
+        int healthLimit = com.angelavatar.mods.config.AvatarConfig.settings.healthLimit();
+        ServerLevel overworld = server.overworld();
+        AngelFakePlayer fresh = new AngelFakePlayer(server, overworld, profile,
+                ClientInformation.createDefault(), model.playerId(), model.displayName());
+        fresh.setHome(home);
+
+        FakeClientConnection fakeConn = new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
+        fakeConn.bindOwner(fresh);
+        server.getPlayerList()
+                .placeNewPlayer(fakeConn, fresh, CommonListenerCookie.createInitial(profile, false));
+
+        fresh.snapTo(home.x, home.y, home.z);
+        fresh.setGameMode(GameType.SURVIVAL);
+        fresh.setInvulnerable(com.angelavatar.mods.config.AvatarConfig.settings.invulnerable());
+        fresh.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
+        fresh.setHealth(healthLimit);
+        fresh.getFoodData().setFoodLevel(20);
+        fresh.getFoodData().setSaturation(5.0F);
+        fresh.setAirSupply(fresh.getMaxAirSupply());
+        if (restoredInventory != null) {
+            var inv = fresh.getInventory();
+            for (int i = 0; i < Math.min(restoredInventory.size(), inv.getContainerSize()); i++) {
+                inv.setItem(i, restoredInventory.get(i));
+            }
+        }
+        cleanupLegacyNametagTeam(server);
+        AvatarManager.register(fresh);
+        LOGGER.info("假人 {}（player_id={}）已以新实体(id={})在出生点复活。",
+                model.displayName(), playerId, fresh.getId());
+    }
+
     /** 按 Minecraft ID 拉取对应账号的皮肤属性，写入假人 GameProfile。 */
     private static GameProfile resolveSkin(MinecraftServer server, ModelEntry model, UUID uuid) {
         GameProfile profile = new GameProfile(uuid, model.playerId());
