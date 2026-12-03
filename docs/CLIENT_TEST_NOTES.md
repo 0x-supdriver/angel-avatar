@@ -64,12 +64,13 @@
 
 ### 已验证通过项
 - [x] WS 建连、`auth` 鉴权、`capabilities`/`runtime` 动态上报、`plugin_policy` 冲突协商警告均一次通过。
-- [x] `query` / `query_result`（实机触发 `target=surroundings ok=true`）与 `say` 长文本自动切块分条发言（实机间隔 ~1.1s 分条输出）工作正常。
+- [x] `query` / `query_result`（实机触发 `surroundings` 与 `inventory`）与 `say` 长文本自动切块分条发言工作正常。
+- [x] **无客户端 `chat` 模拟指令**：已新增 `/angela debug chat <sender> <msg>`，支持脱离客户端直接通过 RCON 进行真实 AI 对话与指挥联调。
+- [x] **遥测空闲退避修复**：`TelemetryScheduler` 已忽略 `tick`/`day_time` 时钟字段，空闲 12s 上报量由 16+ 条降至 4 条，大幅减轻 WS 与插件事件循环压力。
+- [x] **`damage` 内联上下文优化**：`damage` 事件已内联 `max_hp`、`food`、`armor` 与 8 格内 `nearby` 实体，实机 `damage` 触发 `query` 次数已降为 0，延迟由 **27.98s → 15.06s（-46%）**。
+- [x] **低血量 `SurvivalReflex` + AstrBot 联动**：低血量受僵尸攻击时 **0.0s** 零延迟触发本地 `pillar_up` 垫高 3 格保命。
 
-### 待优化项（已定位根因）
-- [ ] **玩家对话（`chat`）回复延迟过高（需对话加速通道，主要在插件侧）**：
-  - 实机日志时间线：`00:45:04` 玩家说“你好” → `00:45:20` 插件先触发了一轮 `query surroundings` → `00:45:34` & `00:45:48` 先回完了两次 `damage` 受击事件 → 直到 `00:45:55`（51s 后）才回复“你好”。
-  - 根因：模组 WS 传输仅毫秒级，延迟来自插件侧 **事件串行排队（`chat` 被前面的 `damage`/`join` 堵住）+ 闲聊也额外触发工具查询往返**。
-  - 优化方向（同步给 `angel-avatar-plugin`）：
-    1. 为 `chat` 事件增加**高优先级/加速通道**：新 `chat` 到达时优先调度，合并或丢弃积压的旧 `damage`/`join` 事件，避免“你好”排在 3 条旧事件后面。
-    2. 提示词/路由优化：纯闲聊对话直接回复，无需每次先调 `query` 工具；支持为 `chat` 快速回复配置低延迟模型或精简上下文。
+### 待插件侧协同优化项（目标 `< 5s` 反馈）
+- [ ] **进一步压缩 LLM 推理与事件排队耗时**：
+  - 当前实机耗时基准（LongCat2.5）：纯打招呼直出 **4.42s**（已达标 `< 5s`）；带动作生成 **9.63s**；`damage`（无 `query`）**15.06s**；`inventory` 查询 **9.43s**。
+  - 模组侧 WS/主线程采样均在 10ms 内完成，剩余耗时主要来自 AstrBot 插件侧事件排队、`damage` 触发的上下文体积与 LongCat2.5 首字/工具调用推理时间；建议插件侧为 `chat` 与 `damage` 精简上下文并启用快速直出通道（已同步至 `angel-avatar-plugin/MOD_SYNC_NOTES.md`）。
