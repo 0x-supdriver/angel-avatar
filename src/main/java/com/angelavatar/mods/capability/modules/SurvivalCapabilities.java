@@ -7,13 +7,16 @@ import java.util.Optional;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.Capability;
@@ -29,7 +32,7 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
 /**
  * 0x9 应急生存与保命能力子模块：bury_shelter（挖三填一）/ pillar_up（原地垫高）/ seal_entrance（堵洞）。
  *
- * <p>既可由本地自主保命反射层（{@code SurvivalReflex}）在突发濒危时自动触发，也可由 LLM 主动调用。
+ * <p>全部采用多 tick 拟真状态机实现：模拟真人转头看目标、切工具/方块、逐帧挖掘裂纹与挥手、真实起跳垫脚与放置音效。
  */
 public final class SurvivalCapabilities {
 
@@ -48,19 +51,19 @@ public final class SurvivalCapabilities {
         registry.register(new Capability(
                 BURY_SHELTER,
                 "bury_shelter",
-                "应急保命挖三填一：向下挖 3 格落入坑中并在头顶封 1 格实心方块",
+                "应急保命挖三填一：逐格向下拟真挖掘 3 格落入坑中并在头顶封 1 格实心方块",
                 CapabilityChannel.LOCOMOTION,
                 false,
                 true,
                 60,
                 List.of(),
-                SurvivalCapabilities::handleBuryShelter
+                new BuryShelterHandler()
         ));
 
         registry.register(new Capability(
                 PILLAR_UP,
                 "pillar_up",
-                "应急保命原地垫高：循环原地起跳并在脚下垫实心方块以脱离近战围攻",
+                "应急保命原地垫高：循环原地真实起跳并在脚下垫实心方块以脱离近战围攻",
                 CapabilityChannel.LOCOMOTION,
                 false,
                 true,
@@ -74,7 +77,7 @@ public final class SurvivalCapabilities {
         registry.register(new Capability(
                 SEAL_ENTRANCE,
                 "seal_entrance",
-                "应急保命堵洞：检测附近宽度小于 3 格的通道入口并用实心方块封堵",
+                "应急保命堵洞：检测附近宽度小于 3 格的通道入口并逐格拟真封堵",
                 CapabilityChannel.LOCOMOTION,
                 false,
                 true,
@@ -82,76 +85,191 @@ public final class SurvivalCapabilities {
                 List.of(
                         ParamSchema.optional("max_range", ParamSchema.ParamType.INT, 4, "1..6")
                 ),
-                SurvivalCapabilities::handleSealEntrance
+                new SealEntranceHandler()
         ));
     }
 
-    private static CapabilityResult handleBuryShelter(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-        AngelFakePlayer player = ctx.fakePlayer();
-        if (player == null) {
-            return CapabilityResult.failed("假人未上线。");
-        }
-        Level level = player.level();
-        if (findSolidBlockSlot(player) < 0) {
-            return CapabilityResult.failed("背包中没有可用于封顶的实心方块。");
-        }
-        BlockPos feet = player.blockPosition();
-        BlockPos p1 = feet.below(1);
-        BlockPos p2 = feet.below(2);
-        BlockPos p3 = feet.below(3);
-        if (!isSafeToDig(level, p1) || !isSafeToDig(level, p2) || !isSafeToDig(level, p3)) {
-            return CapabilityResult.failed("脚下 3 格存在不可挖掘方块或液体，取消挖三填一。");
+    /** 拟真挖三填一状态机：低头逐格挖掘 p1 → p2 → p3（含裂纹与挥手），自然落坑后抬头封顶 p1。 */
+    private static final class BuryShelterHandler implements CapabilityHandler {
+        private static final String KEY_TARGETS = "bury_targets";
+        private static final String KEY_STAGE = "bury_stage"; // 0,1,2=挖第1/2/3格, 3=等待封顶, 4=完成
+        private static final String KEY_PROGRESS = "bury_progress";
+        private static final String KEY_SEAL_DELAY = "bury_seal_delay";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            Level level = player.level();
+            if (findSolidBlockSlot(player) < 0) {
+                return CapabilityResult.failed("背包中没有可用于封顶的实心方块。");
+            }
+            BlockPos feet = player.blockPosition();
+            BlockPos p1 = feet.below(1);
+            BlockPos p2 = feet.below(2);
+            BlockPos p3 = feet.below(3);
+            if (!isSafeToDig(level, p1) || !isSafeToDig(level, p2) || !isSafeToDig(level, p3)) {
+                return CapabilityResult.failed("脚下 3 格存在不可挖掘方块或液体，取消挖三填一。");
+            }
+            if (player.isPassenger()) {
+                player.stopRiding();
+            }
+            // 对齐当前格中心，防止卡在方块边缘
+            player.setPos(feet.getX() + 0.5D, player.getY(), feet.getZ() + 0.5D);
+            task.putState(KEY_TARGETS, List.of(p1, p2, p3));
+            task.putState(KEY_STAGE, 0);
+            task.putState(KEY_PROGRESS, 0.0F);
+            task.putState(KEY_SEAL_DELAY, 0);
+            return CapabilityResult.accepted(task.uuid(), "开始拟真挖三填一保命掩体。");
         }
 
-        // 向下挖三格
-        player.swing(InteractionHand.MAIN_HAND, true);
-        level.destroyBlock(p1, true, player);
-        level.destroyBlock(p2, true, player);
-        level.destroyBlock(p3, true, player);
+        @Override
+        @SuppressWarnings("unchecked")
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            List<BlockPos> targets = task.getState(KEY_TARGETS, List.class);
+            Integer stage = task.getState(KEY_STAGE, Integer.class);
+            if (targets == null || stage == null || targets.size() < 3) {
+                return true;
+            }
+            Level level = player.level();
 
-        // 落入坑底（脚在 p3，头在 p2，头顶封口在 p1）
-        if (player.isPassenger()) {
-            player.stopRiding();
-        }
-        player.setPos(p3.getX() + 0.5D, p3.getY(), p3.getZ() + 0.5D);
-        player.setDeltaMovement(0.0D, 0.0D, 0.0D);
+            if (stage < 3) {
+                BlockPos digPos = targets.get(stage);
+                lookAtPos(player, Vec3.atCenterOf(digPos));
+                BlockState state = level.getBlockState(digPos);
+                if (state.isAir() || state.canBeReplaced()) {
+                    level.destroyBlockProgress(player.getId(), digPos, -1);
+                    task.putState(KEY_STAGE, stage + 1);
+                    task.putState(KEY_PROGRESS, 0.0F);
+                    return false;
+                }
+                if (!isSafeToDig(level, digPos)) {
+                    level.destroyBlockProgress(player.getId(), digPos, -1);
+                    return true;
+                }
+                selectBestToolInHotbar(player, state);
+                if (ctx.gameTime() % 4L == 0L) {
+                    player.swing(InteractionHand.MAIN_HAND, true);
+                }
+                float step = Math.max(0.02F, state.getDestroyProgress(player, level, digPos));
+                Float prev = task.getState(KEY_PROGRESS, Float.class);
+                float next = (prev == null ? 0.0F : prev) + step;
+                if (next >= 1.0F) {
+                    level.destroyBlockProgress(player.getId(), digPos, -1);
+                    level.destroyBlock(digPos, true, player);
+                    task.putState(KEY_STAGE, stage + 1);
+                    task.putState(KEY_PROGRESS, 0.0F);
+                    if (stage + 1 == 3) {
+                        task.putState(KEY_SEAL_DELAY, 5); // 等待自然落入坑底再抬头封口
+                    }
+                } else {
+                    int crackStage = Math.min(9, (int) (next * 10.0F));
+                    level.destroyBlockProgress(player.getId(), digPos, crackStage);
+                    task.putState(KEY_PROGRESS, next);
+                }
+                return false;
+            }
 
-        if (placeSolidBlockFromInventory(player, p1)) {
-            return CapabilityResult.success("已完成挖三填一保命掩体。");
+            // stage == 3：落入坑底后抬头封顶 p1
+            BlockPos p1 = targets.get(0);
+            BlockPos p3 = targets.get(2);
+            Integer delay = task.getState(KEY_SEAL_DELAY, Integer.class);
+            if (delay != null && delay > 0) {
+                task.putState(KEY_SEAL_DELAY, delay - 1);
+                if (player.getY() > p3.getY() + 0.15D) {
+                    return false;
+                }
+            }
+            // 确保落到坑底后再封顶
+            if (player.getY() > p3.getY() + 0.35D) {
+                return false;
+            }
+            lookAtPos(player, Vec3.atCenterOf(p1));
+            placeSolidBlockFromInventory(player, p1);
+            return true;
         }
-        return CapabilityResult.failed("已向下挖三格，但封顶方块放置失败。");
-    }
 
-    private static CapabilityResult handleSealEntrance(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-        AngelFakePlayer player = ctx.fakePlayer();
-        if (player == null) {
-            return CapabilityResult.failed("假人未上线。");
-        }
-        int maxRange = args.get("max_range") instanceof Number n ? n.intValue() : 4;
-        Optional<List<BlockPos>> entranceOpt = findNarrowEntrance(player, maxRange);
-        if (entranceOpt.isEmpty()) {
-            return CapabilityResult.failed("附近 " + maxRange + " 格内未发现宽度小于 3 格的可封堵入口。");
-        }
-        if (findSolidBlockSlot(player) < 0) {
-            return CapabilityResult.failed("背包中没有可用于堵洞的实心方块。");
-        }
-
-        int placed = 0;
-        for (BlockPos pos : entranceOpt.get()) {
-            if (placeSolidBlockFromInventory(player, pos)) {
-                placed++;
+        @Override
+        @SuppressWarnings("unchecked")
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            List<BlockPos> targets = task.getState(KEY_TARGETS, List.class);
+            if (player != null && targets != null) {
+                for (BlockPos pos : targets) {
+                    player.level().destroyBlockProgress(player.getId(), pos, -1);
+                }
             }
         }
-        if (placed == 0) {
-            return CapabilityResult.failed("未能成功放置堵洞方块。");
-        }
-        return CapabilityResult.success("已用 " + placed + " 个方块封堵通道入口。");
     }
 
+    /** 拟真堵洞状态机：逐格转头看向目标口并每隔 4 tick 放置 1 个实心方块。 */
+    private static final class SealEntranceHandler implements CapabilityHandler {
+        private static final String KEY_CELLS = "seal_cells";
+        private static final String KEY_INDEX = "seal_index";
+        private static final String KEY_NEXT_TICK = "seal_next_tick";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            int maxRange = args.get("max_range") instanceof Number n ? n.intValue() : 4;
+            Optional<List<BlockPos>> entranceOpt = findNarrowEntrance(player, maxRange);
+            if (entranceOpt.isEmpty()) {
+                return CapabilityResult.failed("附近 " + maxRange + " 格内未发现宽度小于 3 格的可封堵入口。");
+            }
+            if (findSolidBlockSlot(player) < 0) {
+                return CapabilityResult.failed("背包中没有可用于堵洞的实心方块。");
+            }
+            task.putState(KEY_CELLS, entranceOpt.get());
+            task.putState(KEY_INDEX, 0);
+            task.putState(KEY_NEXT_TICK, ctx.gameTime());
+            return CapabilityResult.accepted(task.uuid(), "开始拟真封堵通道入口（共 " + entranceOpt.get().size() + " 格）。");
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            List<BlockPos> cells = task.getState(KEY_CELLS, List.class);
+            Integer idx = task.getState(KEY_INDEX, Integer.class);
+            Long nextTick = task.getState(KEY_NEXT_TICK, Long.class);
+            if (cells == null || idx == null || idx >= cells.size()) {
+                return true;
+            }
+            if (nextTick != null && ctx.gameTime() < nextTick) {
+                return false;
+            }
+            if (findSolidBlockSlot(player) < 0) {
+                return true;
+            }
+            BlockPos pos = cells.get(idx);
+            lookAtPos(player, Vec3.atCenterOf(pos));
+            placeSolidBlockFromInventory(player, pos);
+            int nextIdx = idx + 1;
+            task.putState(KEY_INDEX, nextIdx);
+            task.putState(KEY_NEXT_TICK, ctx.gameTime() + 4L);
+            return nextIdx >= cells.size();
+        }
+    }
+
+    /** 拟真原地垫高状态机：低头看脚下，真实起跳（vy=0.42）并在跳起至最高点附近放置脚下方块。 */
     private static final class PillarUpHandler implements CapabilityHandler {
         private static final String KEY_TARGET_HEIGHT = "pillar_target_height";
         private static final String KEY_PLACED = "pillar_placed";
-        private static final String KEY_LAST_STEP_TICK = "pillar_last_step_tick";
+        private static final String KEY_PHASE = "pillar_phase"; // 0=准备起跳, 1=空中等待放置
+        private static final String KEY_PLACE_POS = "pillar_place_pos";
+        private static final String KEY_COOLDOWN_TICK = "pillar_cooldown_tick";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -163,10 +281,16 @@ public final class SurvivalCapabilities {
                 return CapabilityResult.failed("背包中没有可用于垫高的实心方块。");
             }
             int height = args.get("height") instanceof Number n ? n.intValue() : 3;
+            if (player.isPassenger()) {
+                player.stopRiding();
+            }
+            BlockPos feet = player.blockPosition();
+            player.setPos(feet.getX() + 0.5D, player.getY(), feet.getZ() + 0.5D);
             task.putState(KEY_TARGET_HEIGHT, height);
             task.putState(KEY_PLACED, 0);
-            task.putState(KEY_LAST_STEP_TICK, ctx.gameTime() - 4L);
-            return CapabilityResult.accepted(task.uuid(), "开始原地垫高 " + height + " 格。");
+            task.putState(KEY_PHASE, 0);
+            task.putState(KEY_COOLDOWN_TICK, ctx.gameTime());
+            return CapabilityResult.accepted(task.uuid(), "开始拟真原地垫高 " + height + " 格。");
         }
 
         @Override
@@ -175,36 +299,58 @@ public final class SurvivalCapabilities {
             if (player == null || !player.isAlive()) {
                 return true;
             }
-            int targetHeight = task.getState(KEY_TARGET_HEIGHT, Integer.class);
-            int placed = task.getState(KEY_PLACED, Integer.class);
-            if (placed >= targetHeight) {
+            Integer targetHeight = task.getState(KEY_TARGET_HEIGHT, Integer.class);
+            Integer placed = task.getState(KEY_PLACED, Integer.class);
+            Integer phase = task.getState(KEY_PHASE, Integer.class);
+            if (targetHeight == null || placed == null || phase == null || placed >= targetHeight) {
                 return true;
             }
-            Long lastTick = task.getState(KEY_LAST_STEP_TICK, Long.class);
-            if (lastTick != null && (ctx.gameTime() - lastTick) < 4L) {
+            Level level = player.level();
+            player.setXRot(85.0F); // 低头看脚下
+
+            if (phase == 0) {
+                Long cd = task.getState(KEY_COOLDOWN_TICK, Long.class);
+                if (cd != null && ctx.gameTime() < cd) {
+                    return false;
+                }
+                if (!player.onGround()) {
+                    return false;
+                }
+                BlockPos feet = player.blockPosition();
+                if (!level.getBlockState(feet.above(2)).canBeReplaced()) {
+                    return true; // 头顶受阻
+                }
+                if (findSolidBlockSlot(player) < 0) {
+                    return true;
+                }
+                // 真实起跳
+                player.setDeltaMovement(0.0D, 0.42D, 0.0D);
+                player.setOnGround(false);
+                task.putState(KEY_PLACE_POS, feet);
+                task.putState(KEY_PHASE, 1);
                 return false;
             }
-            Level level = player.level();
-            BlockPos feet = player.blockPosition();
-            if (!level.getBlockState(feet.above(2)).canBeReplaced()) {
-                return true; // 头顶受阻，提前结束
-            }
-            if (findSolidBlockSlot(player) < 0) {
-                return true; // 方块耗尽
-            }
 
-            // 起跳抬升并在原脚下放置方块
-            if (player.isPassenger()) {
-                player.stopRiding();
+            // phase == 1：空中等待脚底离开目标方块后放置
+            BlockPos placePos = task.getState(KEY_PLACE_POS, BlockPos.class);
+            if (placePos == null) {
+                return true;
             }
-            player.setPos(feet.getX() + 0.5D, feet.getY() + 1.05D, feet.getZ() + 0.5D);
-            player.setDeltaMovement(0.0D, 0.0D, 0.0D);
-            if (placeSolidBlockFromInventory(player, feet)) {
-                task.putState(KEY_PLACED, placed + 1);
-                task.putState(KEY_LAST_STEP_TICK, ctx.gameTime());
-                return (placed + 1) >= targetHeight;
+            if (player.getY() >= placePos.getY() + 0.98D) {
+                if (placeSolidBlockFromInventory(player, placePos)) {
+                    int nextPlaced = placed + 1;
+                    task.putState(KEY_PLACED, nextPlaced);
+                    task.putState(KEY_PHASE, 0);
+                    task.putState(KEY_COOLDOWN_TICK, ctx.gameTime() + 3L);
+                    return nextPlaced >= targetHeight;
+                }
+                return true;
             }
-            return true;
+            // 若落地仍未跳够高度则中止
+            if (player.onGround() && player.getY() < placePos.getY() + 0.5D) {
+                return true;
+            }
+            return false;
         }
     }
 
@@ -225,7 +371,6 @@ public final class SurvivalCapabilities {
                 Direction left = dir.getCounterClockWise();
                 Direction right = dir.getClockWise();
 
-                // 扫描垂直于通道方向的连通开口宽度
                 List<BlockPos> span = new ArrayList<>();
                 span.add(center);
 
@@ -250,7 +395,6 @@ public final class SurvivalCapabilities {
                     }
                 }
 
-                // 宽度必须小于 3 格（1 或 2 格），且两侧均有实心墙体夹持
                 if (span.size() >= 3) {
                     continue;
                 }
@@ -260,7 +404,6 @@ public final class SurvivalCapabilities {
                     continue;
                 }
 
-                // 收集脚部与头部待封堵坐标（避开假人自身当前位置）
                 List<BlockPos> cellsToFill = new ArrayList<>();
                 for (BlockPos base : span) {
                     if (!base.equals(origin)) {
@@ -295,6 +438,33 @@ public final class SurvivalCapabilities {
         BlockPos feet = player.blockPosition();
         return level.getBlockState(feet.above(2)).canBeReplaced()
                 && level.getBlockState(feet.above(3)).canBeReplaced();
+    }
+
+    static void lookAtPos(AngelFakePlayer player, Vec3 target) {
+        Vec3 eye = player.getEyePosition();
+        double dx = target.x - eye.x;
+        double dy = target.y - eye.y;
+        double dz = target.z - eye.z;
+        double horiz = Math.sqrt(dx * dx + dz * dz);
+        float yaw = (float) (Math.atan2(dz, dx) * (180.0D / Math.PI)) - 90.0F;
+        float pitch = (float) -(Math.atan2(dy, horiz) * (180.0D / Math.PI));
+        player.setYRot(yaw);
+        player.setYHeadRot(yaw);
+        player.setXRot(Math.max(-90.0F, Math.min(90.0F, pitch)));
+    }
+
+    static void selectBestToolInHotbar(AngelFakePlayer player, BlockState state) {
+        Inventory inv = player.getInventory();
+        int bestSlot = inv.getSelectedSlot();
+        float bestSpeed = inv.getItem(bestSlot).getDestroySpeed(state);
+        for (int i = 0; i < 9; i++) {
+            float speed = inv.getItem(i).getDestroySpeed(state);
+            if (speed > bestSpeed) {
+                bestSpeed = speed;
+                bestSlot = i;
+            }
+        }
+        inv.setSelectedSlot(bestSlot);
     }
 
     private static boolean isPassableCell(Level level, BlockPos pos) {
@@ -344,14 +514,23 @@ public final class SurvivalCapabilities {
             return false;
         }
         Inventory inv = player.getInventory();
+        if (slot < 9) {
+            inv.setSelectedSlot(slot);
+        }
         ItemStack stack = inv.getItem(slot);
         if (!(stack.getItem() instanceof BlockItem blockItem)) {
             return false;
         }
+        BlockState placedState = blockItem.getBlock().defaultBlockState();
         player.swing(InteractionHand.MAIN_HAND, true);
-        boolean ok = level.setBlock(pos, blockItem.getBlock().defaultBlockState(), Block.UPDATE_ALL);
-        if (ok && !player.isCreative()) {
-            stack.shrink(1);
+        boolean ok = level.setBlock(pos, placedState, Block.UPDATE_ALL);
+        if (ok) {
+            SoundType sound = placedState.getSoundType();
+            level.playSound(null, pos, sound.getPlaceSound(), SoundSource.BLOCKS,
+                    (sound.getVolume() + 1.0F) / 2.0F, sound.getPitch() * 0.8F);
+            if (!player.isCreative()) {
+                stack.shrink(1);
+            }
         }
         return ok;
     }

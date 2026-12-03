@@ -203,7 +203,12 @@ public class AngelFakePlayer extends ServerPlayer {
                 inv.setItem(i, savedSlots.get(i));
             }
         }
-        // 自动复活：回满生命、饱食度与氧气，清除着火与负面状态并回到生成位置。
+        // 自动复活：彻底重置死亡标志与姿态（避免 dead=true 导致复活后无法再受击），回满生命/饱食/氧气并回到出生点。
+        this.dead = false;
+        this.deathTime = 0;
+        this.hurtTime = 0;
+        this.invulnerableTime = 0;
+        this.setPose(net.minecraft.world.entity.Pose.STANDING);
         this.setHealth(this.getMaxHealth());
         this.getFoodData().setFoodLevel(20);
         this.getFoodData().setSaturation(5.0F);
@@ -211,7 +216,9 @@ public class AngelFakePlayer extends ServerPlayer {
         this.clearFire();
         this.removeAllEffects();
         this.fallDistance = 0.0F;
-        this.setPos(this.home);
+        this.setDeltaMovement(Vec3.ZERO);
+        this.pendingExternalMotion = null;
+        this.teleportTo(this.home.x, this.home.y, this.home.z);
         this.connection.resetPosition();
         this.attachNametagDisplay();
         LOGGER.info("假人 {} 已自动复活。", this.getGameProfile().name());
