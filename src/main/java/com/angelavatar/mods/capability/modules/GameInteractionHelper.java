@@ -75,6 +75,21 @@ public final class GameInteractionHelper {
     /**
      * 检查目标水平步进位置下方是否安全（无超额跌落且非熔岩）。
      */
+    /** 检查假人周围四方向 1 格内是否存在超过安全跌落高度的悬崖边缘。 */
+    public static boolean isNearDropOff(AngelFakePlayer player, int maxSafeFall) {
+        if (!(player.level() instanceof ServerLevel level)) {
+            return false;
+        }
+        double px = player.getX();
+        double py = player.getY();
+        double pz = player.getZ();
+        return !isSafeStep(level, px + 0.9D, py, pz, maxSafeFall)
+                || !isSafeStep(level, px - 0.9D, py, pz, maxSafeFall)
+                || !isSafeStep(level, px, py, pz + 0.9D, maxSafeFall)
+                || !isSafeStep(level, px, py, pz - 0.9D, maxSafeFall);
+    }
+
+    /** 检查目标水平位置下方是否在安全跌落高度内有落脚点（无悬崖/深坑）。 */
     public static boolean isSafeStep(ServerLevel level, double nextX, double currentY, double nextZ, int maxSafeFall) {
         BlockPos base = BlockPos.containing(nextX, Math.floor(currentY), nextZ);
         for (int drop = 0; drop <= maxSafeFall; drop++) {

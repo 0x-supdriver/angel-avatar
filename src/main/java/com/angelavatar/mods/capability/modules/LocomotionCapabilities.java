@@ -31,6 +31,7 @@ public final class LocomotionCapabilities {
     public static final int WANDER = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x02);
     public static final int POSTURE = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x03);
     public static final int FLEE = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x04);
+    public static final int SNEAK_MOVE = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x05);
 
     private static final double ARRIVAL_EPSILON = 0.35D;
     private static final int MAX_STUCK_TICKS = 40;
@@ -116,37 +117,70 @@ public final class LocomotionCapabilities {
                 ),
                 new FleeHandler()
         ));
+
+        registry.register(new Capability(
+                SNEAK_MOVE,
+                "sneak_move",
+                "全程潜行移动至目标坐标（贴边防掉落/潜伏靠近）",
+                CapabilityChannel.LOCOMOTION,
+                true,
+                true,
+                0,
+                List.of(
+                        ParamSchema.required("x", ParamSchema.ParamType.FLOAT),
+                        ParamSchema.required("y", ParamSchema.ParamType.FLOAT),
+                        ParamSchema.required("z", ParamSchema.ParamType.FLOAT)
+                ),
+                new MoveHandler(true)
+        ));
     }
 
     private static final class MoveHandler implements CapabilityHandler {
 
         private static final String KEY_TARGET = "move_target";
         private static final String KEY_SPRINT = "move_sprint";
+        private static final String KEY_FORCE_SNEAK = "move_force_sneak";
         private static final String KEY_STUCK = "move_stuck_ticks";
         private static final String KEY_WAYPOINTS = "move_waypoints";
         private static final String KEY_WAYPOINT_IDX = "move_waypoint_idx";
         private static final String KEY_PATH_FUTURE = "move_path_future";
         private static final String KEY_REPLAN_COUNT = "move_replan_count";
 
+        private final boolean defaultForceSneak;
+
+        MoveHandler() {
+            this(false);
+        }
+
+        MoveHandler(boolean defaultForceSneak) {
+            this.defaultForceSneak = defaultForceSneak;
+        }
+
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
             double x = ((Number) args.get("x")).doubleValue();
             double y = ((Number) args.get("y")).doubleValue();
             double z = ((Number) args.get("z")).doubleValue();
-            boolean sprint = "sprint".equals(args.get("mode"));
+            boolean forceSneak = defaultForceSneak;
+            boolean sprint = !forceSneak && "sprint".equals(args.get("mode"));
             Vec3 target = new Vec3(x, y, z);
             task.putState(KEY_TARGET, target);
             task.putState(KEY_SPRINT, sprint);
+            task.putState(KEY_FORCE_SNEAK, forceSneak);
             task.putState(KEY_STUCK, 0);
             task.putState(KEY_WAYPOINT_IDX, 0);
             task.putState(KEY_REPLAN_COUNT, 0);
 
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
+                if (forceSneak) {
+                    player.setShiftKeyDown(true);
+                }
                 startAsyncPathfind(player, target, task);
             }
+            String modeLabel = forceSneak ? "潜行" : (sprint ? "疾跑" : "步行");
             return CapabilityResult.accepted(task.uuid(),
-                    String.format("开始%s移动至 (%.1f, %.1f, %.1f)。", sprint ? "疾跑" : "步行", x, y, z));
+                    String.format("开始%s移动至 (%.1f, %.1f, %.1f)。", modeLabel, x, y, z));
         }
 
         @SuppressWarnings("unchecked")
@@ -160,6 +194,7 @@ public final class LocomotionCapabilities {
             double dist = Math.hypot(target.x - player.getX(), target.z - player.getZ());
             if (dist <= ARRIVAL_EPSILON) {
                 player.setSprinting(false);
+                player.setShiftKeyDown(false);
                 return true;
             }
 
@@ -197,7 +232,14 @@ public final class LocomotionCapabilities {
                 }
             }
 
-            boolean sprint = Boolean.TRUE.equals(task.getState(KEY_SPRINT, Boolean.class));
+            boolean forceSneak = Boolean.TRUE.equals(task.getState(KEY_FORCE_SNEAK, Boolean.class));
+            boolean needDropDown = stepTarget.y < player.getY() - 0.5D;
+            int maxSafeFall = Math.max(3, GameInteractionHelper.safeFallHeight(player));
+            // 全程潜行原语保持潜行；普通寻路仅在不需要跳下且靠近悬崖边缘时自动潜行防滑落
+            boolean shouldSneak = forceSneak || (!needDropDown && GameInteractionHelper.isNearDropOff(player, maxSafeFall));
+            player.setShiftKeyDown(shouldSneak);
+
+            boolean sprint = !shouldSneak && Boolean.TRUE.equals(task.getState(KEY_SPRINT, Boolean.class));
             boolean moved = GameInteractionHelper.stepTowards(player, stepTarget, sprint);
             if (!moved) {
                 int stuck = Optional.ofNullable(task.getState(KEY_STUCK, Integer.class)).orElse(0) + 1;
@@ -209,6 +251,7 @@ public final class LocomotionCapabilities {
                 }
                 if (stuck >= MAX_STUCK_TICKS) {
                     player.setSprinting(false);
+                    player.setShiftKeyDown(false);
                     return true;
                 }
             } else {
@@ -233,6 +276,7 @@ public final class LocomotionCapabilities {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
                 player.setSprinting(false);
+                player.setShiftKeyDown(false);
                 player.setDeltaMovement(Vec3.ZERO);
             }
         }
@@ -301,6 +345,7 @@ public final class LocomotionCapabilities {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
                 player.setSprinting(false);
+                player.setShiftKeyDown(false);
                 player.setDeltaMovement(Vec3.ZERO);
             }
         }
