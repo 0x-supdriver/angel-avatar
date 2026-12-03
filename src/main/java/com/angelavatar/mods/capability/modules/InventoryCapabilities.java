@@ -27,6 +27,15 @@ public final class InventoryCapabilities {
     public static final int ID_EQUIP = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x01);
     public static final int ID_DROP_ITEM = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x02);
     public static final int ID_EAT = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x03);
+    public static final int ID_EAT_SLOT = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x04);
+
+    private static final java.util.Set<String> HARMFUL_FOOD_IDS = java.util.Set.of(
+            "minecraft:rotten_flesh",
+            "minecraft:poisonous_potato",
+            "minecraft:spider_eye",
+            "minecraft:pufferfish",
+            "minecraft:chicken"
+    );
 
     private InventoryCapabilities() {
     }
@@ -78,13 +87,27 @@ public final class InventoryCapabilities {
         registry.register(new Capability(
                 ID_EAT,
                 "eat",
-                "从主副手或快捷栏寻找食物并进食",
+                "安全进食：自动从主副手或快捷栏寻找安全食物进食（跳过腐肉/毒马铃薯/河豚等有害食物）",
                 CapabilityChannel.HAND,
                 true,
                 true,
                 20,
                 List.of(),
                 InventoryCapabilities::handleEat
+        ));
+
+        registry.register(new Capability(
+                ID_EAT_SLOT,
+                "eat_slot",
+                "强制食用指定快捷栏槽位（0-8）的食物（不做有害食物过滤，支持金苹果/腐肉等）",
+                CapabilityChannel.HAND,
+                true,
+                true,
+                20,
+                List.of(
+                        ParamSchema.required("slot", ParamSchema.ParamType.INT, "0..8")
+                ),
+                InventoryCapabilities::handleEatSlot
         ));
     }
 
@@ -156,27 +179,56 @@ public final class InventoryCapabilities {
         if (!player.canEat(false)) {
             return CapabilityResult.failed("当前饱食度已满，无需进食。");
         }
-        if (isFood(player.getMainHandItem())) {
+        if (isSafeFood(player.getMainHandItem())) {
             player.gameMode.useItem(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND);
-            return CapabilityResult.success("正在食用主手食物。");
+            return CapabilityResult.success("正在食用主手安全食物。");
         }
-        if (isFood(player.getOffhandItem())) {
+        if (isSafeFood(player.getOffhandItem())) {
             player.gameMode.useItem(player, player.level(), player.getOffhandItem(), InteractionHand.OFF_HAND);
-            return CapabilityResult.success("正在食用副手食物。");
+            return CapabilityResult.success("正在食用副手安全食物。");
         }
         Inventory inv = player.getInventory();
         for (int i = 0; i < 9; i++) {
             ItemStack stack = inv.getItem(i);
-            if (isFood(stack)) {
+            if (isSafeFood(stack)) {
                 inv.setSelectedSlot(i);
                 player.gameMode.useItem(player, player.level(), stack, InteractionHand.MAIN_HAND);
-                return CapabilityResult.success("已切换至槽位 " + i + " 并开始进食。");
+                return CapabilityResult.success("已切换至槽位 " + i + " 并开始进食安全食物。");
             }
         }
-        return CapabilityResult.failed("主副手及快捷栏中未找到食物。");
+        return CapabilityResult.failed("主副手及快捷栏中未找到安全食物（已跳过有害食物）。");
+    }
+
+    private static CapabilityResult handleEatSlot(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+        AngelFakePlayer player = ctx.fakePlayer();
+        if (player == null) {
+            return CapabilityResult.failed("假人未上线。");
+        }
+        int slot = ((Number) args.get("slot")).intValue();
+        Inventory inv = player.getInventory();
+        ItemStack stack = inv.getItem(slot);
+        if (!isFood(stack)) {
+            return CapabilityResult.failed("槽位 " + slot + " 不是可食用食物。");
+        }
+        var food = stack.get(DataComponents.FOOD);
+        boolean alwaysEat = food != null && food.canAlwaysEat();
+        if (!player.canEat(alwaysEat)) {
+            return CapabilityResult.failed("当前饱食度已满且该食物不可强食。");
+        }
+        inv.setSelectedSlot(slot);
+        player.gameMode.useItem(player, player.level(), stack, InteractionHand.MAIN_HAND);
+        return CapabilityResult.success("已强制食用槽位 " + slot + " 的食物。");
     }
 
     private static boolean isFood(ItemStack stack) {
         return stack != null && !stack.isEmpty() && stack.has(DataComponents.FOOD);
+    }
+
+    private static boolean isSafeFood(ItemStack stack) {
+        if (!isFood(stack)) {
+            return false;
+        }
+        String itemId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+        return !HARMFUL_FOOD_IDS.contains(itemId);
     }
 }
