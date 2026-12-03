@@ -123,6 +123,16 @@ public final class SocialCapabilities {
                 return i;
             }
         }
+        // 避免把数字/小数或英文单词从中间劈开（例如 "7.8格" 不要在 7.8 后断开）
+        for (int i = maxEnd; i > minSearch; i--) {
+            char prev = text.charAt(i - 1);
+            char next = text.charAt(i);
+            boolean insideNumberOrWord = (Character.isDigit(prev) || prev == '.') && (Character.isDigit(next) || next == '.' || next == '格');
+            boolean insideAsciiWord = prev < 128 && Character.isLetterOrDigit(prev) && next < 128 && Character.isLetterOrDigit(next);
+            if (!insideNumberOrWord && !insideAsciiWord) {
+                return i;
+            }
+        }
         return maxEnd;
     }
 

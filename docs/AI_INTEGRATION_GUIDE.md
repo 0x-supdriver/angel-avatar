@@ -270,7 +270,7 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `event` | 触发时机 | `data` 字段 |
 |---|---|---|
 | `chat` | 真实玩家发送公屏聊天（已过滤假人自身发言，无回环） | `sender_name`, `sender_id`, `text`, `channel` (`"global"`) |
-| `damage` | 假人受到伤害（每次受击触发） | `amount` (float), `health_after` (float), `source` (攻击者名或伤害源 ID) |
+| `damage` | 假人受到伤害（每次受击触发） | `amount` (float), `health_after` (float), `max_hp` (float), `food` (int), `armor` (int), `source` (攻击者名或伤害源 ID), 可选 `nearby[]`（8 格内最多 5 个实体） |
 | `death` | 假人死亡 | `message` (本地化死亡消息) |
 | `join` | 真实玩家加入服务器 | `player_name` |
 | `leave` | 真实玩家离开服务器 | `player_name` |

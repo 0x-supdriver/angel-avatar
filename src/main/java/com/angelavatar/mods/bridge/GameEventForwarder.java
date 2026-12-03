@@ -50,8 +50,15 @@ public final class GameEventForwarder {
         data.put("amount", Math.round(event.getOriginalDamage() * 10.0F) / 10.0F);
         data.put("health_after", Math.round(fake.getHealth() * 10.0F) / 10.0F);
         data.put("max_hp", Math.round(fake.getMaxHealth() * 10.0F) / 10.0F);
+        data.put("food", fake.getFoodData().getFoodLevel());
+        data.put("armor", fake.getArmorValue());
         var attacker = event.getSource().getEntity();
         data.put("source", attacker != null ? attacker.getName().getString() : event.getSource().getMsgId());
+        var nearby = TelemetryCollectors.collectSurroundings(fake, Map.of("radius", 8.0D));
+        Object entitiesObj = nearby.get("entities");
+        if (entitiesObj instanceof java.util.List<?> list && !list.isEmpty()) {
+            data.put("nearby", list.size() > 5 ? list.subList(0, 5) : list);
+        }
         BridgeManager.sendGameEvent(fake.getPlayerId(), "damage", data);
     }
 
