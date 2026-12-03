@@ -125,7 +125,7 @@ public final class GameInteractionHelper {
             return true;
         }
 
-        double speed = sprint ? 0.28D : 0.215D;
+        double speed = player.isShiftKeyDown() ? 0.08D : (sprint ? 0.28D : 0.215D);
         double step = Math.min(speed, horizDist);
         double vx = (dx / horizDist) * step;
         double vz = (dz / horizDist) * step;
@@ -140,7 +140,7 @@ public final class GameInteractionHelper {
             return false;
         }
 
-        // 前方 1 格障碍自动跳跃检测
+        // 前方 1 格障碍自动跳跃检测（交由后续 doTick -> travel 统一做单次原版物理步进，避免重复位移导致瞬移感）
         BlockPos frontFoot = BlockPos.containing(nextX, Math.floor(pos.y), nextZ);
         BlockPos frontHead = frontFoot.above();
         BlockPos frontAboveHead = frontHead.above();
@@ -148,19 +148,13 @@ public final class GameInteractionHelper {
         boolean headClear = level.getBlockState(frontHead).getCollisionShape(level, frontHead).isEmpty()
                 && level.getBlockState(frontAboveHead).getCollisionShape(level, frontAboveHead).isEmpty();
 
+        player.setSprinting(sprint && !player.isShiftKeyDown());
         double vy = player.getDeltaMovement().y;
         if (footBlocked && headClear && player.onGround()) {
             vy = 0.42D; // 原版跳跃初速度
-        } else if (!player.onGround()) {
-            vy = Math.max(-0.8D, vy - 0.08D); // 重力模拟
-        } else {
-            vy = 0.0D;
+            player.setOnGround(false);
         }
-
-        player.setSprinting(sprint);
-        player.setShiftKeyDown(false);
         player.setDeltaMovement(vx, vy, vz);
-        player.move(MoverType.SELF, new Vec3(vx, vy, vz));
         // 若移动中未指定独立 look 任务，默认顺向调整身体 yaw
         float moveYaw = (float) (Math.toDegrees(Math.atan2(-vx, vz)));
         player.setYBodyRot(moveYaw);

@@ -13,7 +13,6 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
-import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 
 import com.angelavatar.mods.bridge.BridgeManager;
@@ -50,18 +49,8 @@ public class AngelAvatarMod {
     }
 
     @SubscribeEvent
-    public void onServerStopping(ServerStoppingEvent event) {
-        for (var fake : AvatarManager.all()) {
-            fake.discardNametagDisplay();
-        }
-    }
-
-    @SubscribeEvent
     public void onServerStopped(ServerStoppedEvent event) {
         com.angelavatar.mods.entity.AvatarStateStore.saveAllOnline(event.getServer());
-        for (var fake : AvatarManager.all()) {
-            fake.discardNametagDisplay();
-        }
         BridgeManager.stopAll();
         AvatarManager.clear();
     }

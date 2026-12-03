@@ -3,7 +3,8 @@
   "package": "com.angelavatar.mods.client.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "SkinManagerMixin"
+    "SkinManagerMixin",
+    "PlayerNametagMixin"
   ],
   "injectors": {
     "defaultRequire": 1
