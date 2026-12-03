@@ -1,6 +1,6 @@
 # AngelAvatar（天使化身）
 
-面向 **Minecraft 26.1.2（NeoForge）** 的纯服务端 AI 假人化身模组：将外部 AI 伙伴（推荐配合 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 与 [angel-avatar-plugin](https://github.com/sis-shen/angel-avatar-plugin)）以高拟真、低 Token 的假玩家实体形式接入游戏世界。
+面向 **Minecraft 26.1.2（NeoForge）** 的纯服务端 AI 假人化身模组：将外部 AI 伙伴（推荐配合 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 与 [angel-avatar-plugin](https://github.com/0x-supdriver/angel-avatar-plugin)）以高拟真、低 Token 的假玩家实体形式接入游戏世界。
 
 ## 核心特性
 
