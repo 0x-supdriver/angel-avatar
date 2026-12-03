@@ -48,6 +48,10 @@ public final class AngelAvatarCommands {
                         .then(Commands.argument("player_id", StringArgumentType.word())
                                 .then(Commands.literal("model")
                                         .executes(AngelAvatarCommands::applyModel))
+                                .then(Commands.literal("online")
+                                        .executes(AngelAvatarCommands::bringOnline))
+                                .then(Commands.literal("offline")
+                                        .executes(AngelAvatarCommands::takeOffline))
                                 .then(Commands.literal("bridge")
                                         .then(Commands.literal("status")
                                                 .executes(AngelAvatarCommands::bridgeStatus))
@@ -175,6 +179,34 @@ public final class AngelAvatarCommands {
         }
         client.reconnectNow();
         context.getSource().sendSuccess(() -> Component.literal("已触发假人 " + playerId + " 重新连接 AstrBot WS。"), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int bringOnline(CommandContext<CommandSourceStack> context) {
+        String playerId = StringArgumentType.getString(context, "player_id");
+        ModelEntry model = AvatarConfig.findByPlayerId(playerId);
+        if (model == null) {
+            context.getSource().sendFailure(Component.literal("未找到 player_id=" + playerId + " 的假人配置。"));
+            return 0;
+        }
+        boolean ok = com.angelavatar.mods.entity.FakeAvatarSpawner.spawnSingle(
+                context.getSource().getServer(), model, AvatarConfig.settings.healthLimit());
+        if (!ok) {
+            context.getSource().sendFailure(Component.literal("假人 " + playerId + " 已在线。"));
+            return 0;
+        }
+        context.getSource().sendSuccess(() -> Component.literal("已上线假人 " + playerId + "。"), true);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int takeOffline(CommandContext<CommandSourceStack> context) {
+        String playerId = StringArgumentType.getString(context, "player_id");
+        boolean ok = com.angelavatar.mods.entity.FakeAvatarSpawner.despawn(context.getSource().getServer(), playerId);
+        if (!ok) {
+            context.getSource().sendFailure(Component.literal("假人 " + playerId + " 当前不在线。"));
+            return 0;
+        }
+        context.getSource().sendSuccess(() -> Component.literal("已下线假人 " + playerId + "（坐标已保存）。"), true);
         return Command.SINGLE_SUCCESS;
     }
 }

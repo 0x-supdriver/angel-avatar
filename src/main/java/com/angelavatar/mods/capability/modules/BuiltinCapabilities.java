@@ -29,6 +29,9 @@ public final class BuiltinCapabilities {
         SocialCapabilities.registerAll(registry);
         InteractionCapabilities.registerAll(registry);
         InventoryCapabilities.registerAll(registry);
+        WorldCapabilities.registerAll(registry);
+        PresetCapabilities.registerAll(registry);
+        CompatCapabilities.registerAll(registry);
         SurvivalCapabilities.registerAll(registry);
     }
 }

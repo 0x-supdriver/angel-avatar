@@ -24,6 +24,7 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
 public final class InventoryCapabilities {
 
     public static final int ID_SELECT_SLOT = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x00);
+    public static final int ID_EQUIP = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x01);
     public static final int ID_DROP_ITEM = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x02);
     public static final int ID_EAT = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x03);
 
@@ -43,6 +44,21 @@ public final class InventoryCapabilities {
                         ParamSchema.required("slot", ParamSchema.ParamType.INT, "0..8")
                 ),
                 InventoryCapabilities::handleSelectSlot
+        ));
+
+        registry.register(new Capability(
+                ID_EQUIP,
+                "equip",
+                "从背包自动穿戴护甲或将指定槽位物品装备到副手",
+                CapabilityChannel.HAND,
+                true,
+                true,
+                10,
+                List.of(
+                        ParamSchema.optional("mode", ParamSchema.ParamType.ENUM, "armor", "armor|offhand"),
+                        ParamSchema.optional("slot", ParamSchema.ParamType.INT, 0, "0..35")
+                ),
+                InventoryCapabilities::handleEquip
         ));
 
         registry.register(new Capability(
@@ -80,6 +96,43 @@ public final class InventoryCapabilities {
         int slot = ((Number) args.get("slot")).intValue();
         player.getInventory().setSelectedSlot(slot);
         return CapabilityResult.success("已切换快捷栏至槽位 " + slot + "。");
+    }
+
+    private static CapabilityResult handleEquip(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+        AngelFakePlayer player = ctx.fakePlayer();
+        if (player == null) {
+            return CapabilityResult.failed("假人未上线。");
+        }
+        String mode = String.valueOf(args.getOrDefault("mode", "armor"));
+        Inventory inv = player.getInventory();
+        if ("offhand".equalsIgnoreCase(mode)) {
+            int slot = args.get("slot") instanceof Number n ? n.intValue() : inv.getSelectedSlot();
+            ItemStack chosen = inv.getItem(slot);
+            if (chosen.isEmpty()) {
+                return CapabilityResult.failed("槽位 " + slot + " 为空，无法装备到副手。");
+            }
+            ItemStack prevOff = player.getOffhandItem().copy();
+            player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, chosen.copy());
+            inv.setItem(slot, prevOff);
+            return CapabilityResult.success("已将槽位 " + slot + " 物品装备到副手。");
+        }
+
+        int equipped = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            var eq = stack.get(DataComponents.EQUIPPABLE);
+            if (eq != null && eq.slot().isArmor() && player.getItemBySlot(eq.slot()).isEmpty()) {
+                player.setItemSlot(eq.slot(), stack.copy());
+                inv.setItem(i, ItemStack.EMPTY);
+                equipped++;
+            }
+        }
+        return equipped > 0
+                ? CapabilityResult.success("已自动穿戴 " + equipped + " 件护甲。")
+                : CapabilityResult.failed("背包中没有可穿戴的空余槽位护甲。");
     }
 
     private static CapabilityResult handleDropItem(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {

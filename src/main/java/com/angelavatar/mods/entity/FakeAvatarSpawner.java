@@ -36,24 +36,49 @@ public final class FakeAvatarSpawner {
         Vec3 home = new Vec3(homePos.getX() + 0.5D, homePos.getY(), homePos.getZ() + 0.5D);
 
         for (ModelEntry model : models) {
-            UUID uuid = UUIDUtil.createOfflinePlayerUUID(model.playerId());
-            if (model.skinId().isEmpty()) {
-                GameProfile profile = new GameProfile(uuid, model.playerId());
-                server.execute(() -> place(server, overworld, home, model, profile, healthLimit));
-            } else {
-                CompletableFuture.supplyAsync(() -> resolveSkin(server, model, uuid))
-                        .orTimeout(SKIN_FETCH_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
-                        .handle((profile, error) -> {
-                            if (error != null) {
-                                LOGGER.warn("拉取账号 {} 的皮肤超时或失败，假人 {} 改用内置占位皮肤。",
-                                        model.skinId(), model.displayName());
-                                return new GameProfile(uuid, model.playerId());
-                            }
-                            return profile;
-                        })
-                        .thenAcceptAsync(profile -> place(server, overworld, home, model, profile, healthLimit), server);
-            }
+            spawnSingle(server, model, healthLimit);
         }
+    }
+
+    public static boolean spawnSingle(MinecraftServer server, ModelEntry model, int healthLimit) {
+        if (AvatarManager.findByPlayerId(model.playerId()).isPresent()) {
+            return false;
+        }
+        ServerLevel overworld = server.overworld();
+        var homePos = overworld.getRespawnData().pos();
+        Vec3 home = new Vec3(homePos.getX() + 0.5D, homePos.getY(), homePos.getZ() + 0.5D);
+        UUID uuid = UUIDUtil.createOfflinePlayerUUID(model.playerId());
+        if (model.skinId().isEmpty()) {
+            GameProfile profile = new GameProfile(uuid, model.playerId());
+            server.execute(() -> place(server, overworld, home, model, profile, healthLimit));
+        } else {
+            CompletableFuture.supplyAsync(() -> resolveSkin(server, model, uuid))
+                    .orTimeout(SKIN_FETCH_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+                    .handle((profile, error) -> {
+                        if (error != null) {
+                            LOGGER.warn("拉取账号 {} 的皮肤超时或失败，假人 {} 改用内置占位皮肤。",
+                                    model.skinId(), model.displayName());
+                            return new GameProfile(uuid, model.playerId());
+                        }
+                        return profile;
+                    })
+                    .thenAcceptAsync(profile -> place(server, overworld, home, model, profile, healthLimit), server);
+        }
+        return true;
+    }
+
+    public static boolean despawn(MinecraftServer server, String playerId) {
+        var opt = AvatarManager.findByPlayerId(playerId);
+        if (opt.isEmpty()) {
+            return false;
+        }
+        AngelFakePlayer player = opt.get();
+        AvatarStateStore.savePose(server, player);
+        player.getCapabilitySet().runtime().stopAll(player.getCapabilitySet(), player.createRuntimeContext());
+        AvatarManager.unregister(playerId);
+        server.getPlayerList().remove(player);
+        LOGGER.info("假人 {}（player_id={}）已下线并保存原地坐标。", player.getDisplayName().getString(), playerId);
+        return true;
     }
 
     /** 按 Minecraft ID 拉取对应账号的皮肤属性，写入假人 GameProfile。 */
@@ -71,6 +96,9 @@ public final class FakeAvatarSpawner {
 
     private static void place(MinecraftServer server, ServerLevel overworld, Vec3 home,
                               ModelEntry model, GameProfile profile, int healthLimit) {
+        if (AvatarManager.findByPlayerId(model.playerId()).isPresent()) {
+            return;
+        }
         AngelFakePlayer player = new AngelFakePlayer(server, overworld, profile,
                 ClientInformation.createDefault(), model.playerId(), model.displayName());
         player.setHome(home);
@@ -79,12 +107,34 @@ public final class FakeAvatarSpawner {
                 .placeNewPlayer(new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND), player,
                         CommonListenerCookie.createInitial(profile, false));
 
-        player.snapTo(home.x, home.y, home.z);
+        var savedOpt = AvatarStateStore.loadPose(server, model.playerId());
+        if (savedOpt.isPresent()) {
+            AvatarStateStore.SavedPose saved = savedOpt.get();
+            ServerLevel targetLevel = overworld;
+            for (ServerLevel lvl : server.getAllLevels()) {
+                if (lvl.dimension().identifier().toString().equals(saved.dim())) {
+                    targetLevel = lvl;
+                    break;
+                }
+            }
+            if (targetLevel != overworld) {
+                player.teleportTo(targetLevel, saved.x(), saved.y(), saved.z(), java.util.Set.of(), saved.yaw(), saved.pitch(), false);
+            } else {
+                player.snapTo(saved.x(), saved.y(), saved.z(), saved.yaw(), saved.pitch());
+            }
+        } else {
+            player.snapTo(home.x, home.y, home.z);
+        }
         player.setGameMode(GameType.SURVIVAL);
+        player.setInvulnerable(com.angelavatar.mods.config.AvatarConfig.settings.invulnerable());
         player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
         player.setHealth(healthLimit);
         AvatarManager.register(player);
 
-        LOGGER.info("已生成假人 {}（player_id={}）于 {}", model.displayName(), model.playerId(), overworld.getRespawnData().pos());
+        LOGGER.info("已生成假人 {}（player_id={}）于 ({}, {}, {})",
+                model.displayName(), model.playerId(),
+                Math.round(player.getX() * 10.0D) / 10.0D,
+                Math.round(player.getY() * 10.0D) / 10.0D,
+                Math.round(player.getZ() * 10.0D) / 10.0D);
     }
 }

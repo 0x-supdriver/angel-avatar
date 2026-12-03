@@ -68,6 +68,7 @@ public final class AvatarBridgeClient {
     private final Supplier<Map<String, Object>> runtimeStateSupplier;
     private final Consumer<List<IncomingTask>> onIncomingTasks;
     private volatile QueryHandler queryHandler;
+    private volatile Consumer<Map<String, Object>> pluginPolicyConsumer;
 
     private final HttpClient httpClient;
     private final ScheduledExecutorService scheduler;
@@ -204,6 +205,10 @@ public final class AvatarBridgeClient {
 
     public void setQueryHandler(QueryHandler queryHandler) {
         this.queryHandler = queryHandler;
+    }
+
+    public void setPluginPolicyConsumer(Consumer<Map<String, Object>> pluginPolicyConsumer) {
+        this.pluginPolicyConsumer = pluginPolicyConsumer;
     }
 
     /** 主动上报一次 {@code state_report}。 */
@@ -347,6 +352,12 @@ public final class AvatarBridgeClient {
         reconnectDelaySec = INITIAL_RECONNECT_SEC;
         lastError = "";
         LOGGER.info("假人 {}（astrbot_id={}）WS 鉴权接入成功。", playerId, astrbotId);
+
+        if (pluginPolicyConsumer != null && payload.get("plugin_policy") instanceof Map<?, ?> rawPolicy) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> policy = new LinkedHashMap<>((Map<String, Object>) rawPolicy);
+            pluginPolicyConsumer.accept(policy);
+        }
 
         // 建连/重连后异步上报一次能力集与运行时状态（避免在 WS IO 线程阻塞等待 MC 主线程）
         scheduler.execute(() -> {

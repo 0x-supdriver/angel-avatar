@@ -69,6 +69,7 @@ public final class BridgeManager {
                 }
                 return res;
             });
+            client.setPluginPolicyConsumer(policy -> server.execute(() -> checkPluginPolicyConflicts(server, playerId, policy)));
             CLIENTS.put(playerId, client);
             client.start();
         }
@@ -129,6 +130,30 @@ public final class BridgeManager {
     /** 向指定假人的桥接客户端上报运行态/位置/生命。 */
     public static void sendStateReport(String playerId, String kind, String reason, Map<String, Object> data) {
         findClient(playerId).ifPresent(client -> client.sendStateReport(kind, reason, data));
+    }
+
+    /** 握手协商：对比插件侧 {@code plugin_policy} 与本地 {@code telemetry.yml}，存在覆盖/节流冲突时在游戏内播报警告。 */
+    private static void checkPluginPolicyConflicts(MinecraftServer server, String playerId, Map<String, Object> policy) {
+        var sightPolicy = com.angelavatar.mods.config.AvatarConfig.telemetry.policy("sight_player");
+        boolean sightActive = sightPolicy.periodic() || sightPolicy.onChange();
+        boolean triggerOnSight = Boolean.TRUE.equals(policy.get("trigger_on_sight_player"));
+        double eventRateLimit = policy.get("event_rate_limit_sec") instanceof Number n ? n.doubleValue() : 1.5D;
+
+        if (sightActive && !triggerOnSight) {
+            broadcastChatWarning(server, "[AngelAvatar] 警告(" + playerId + ")：模组已启用 sight_player 上报，但 AstrBot 插件当前关闭了 trigger_on_sight_player，该事件不会唤醒 AI 思考。");
+        } else if (sightActive && sightPolicy.intervalSeconds() < eventRateLimit) {
+            broadcastChatWarning(server, "[AngelAvatar] 警告(" + playerId + ")：模组 sight_player 间隔(" + sightPolicy.intervalSeconds() + "s) 小于插件冷却(" + eventRateLimit + "s)，高频触发将被插件节流丢弃。");
+        }
+    }
+
+    private static void broadcastChatWarning(MinecraftServer server, String msg) {
+        LOGGER.warn(msg);
+        var component = net.minecraft.network.chat.Component.literal(msg);
+        for (var p : server.getPlayerList().getPlayers()) {
+            if (!(p instanceof com.angelavatar.mods.entity.AngelFakePlayer)) {
+                p.sendSystemMessage(component);
+            }
+        }
     }
 
     /** 将对 MC 服务端世界/实体/能力集的读取统一切换回主线程执行，避免跨线程并发风险。 */

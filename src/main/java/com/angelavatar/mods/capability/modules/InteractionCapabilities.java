@@ -29,6 +29,7 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
 public final class InteractionCapabilities {
 
     public static final int ID_INTERACT_BLOCK = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x00);
+    public static final int ID_INTERACT_ENTITY = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x01);
     public static final int ID_USE_ITEM = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x02);
     public static final int ID_ATTACK = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x03);
     public static final int ID_KITE = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x04);
@@ -51,6 +52,20 @@ public final class InteractionCapabilities {
                         ParamSchema.required("z", ParamSchema.ParamType.INT, "-30000000..30000000")
                 ),
                 InteractionCapabilities::handleInteractBlock
+        ));
+
+        registry.register(new Capability(
+                ID_INTERACT_ENTITY,
+                "interact_entity",
+                "右键交互指定名称或 4.5 格内最近的实体（如村民、动物、船只等）",
+                CapabilityChannel.HAND,
+                true,
+                true,
+                10,
+                List.of(
+                        ParamSchema.optional("target", ParamSchema.ParamType.STRING, "", "len:0..64")
+                ),
+                InteractionCapabilities::handleInteractEntity
         ));
 
         registry.register(new Capability(
@@ -118,6 +133,25 @@ public final class InteractionCapabilities {
         return CapabilityResult.success("已交互方块 (" + x + ", " + y + ", " + z + ")。");
     }
 
+    private static CapabilityResult handleInteractEntity(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+        AngelFakePlayer player = ctx.fakePlayer();
+        if (player == null) {
+            return CapabilityResult.failed("假人未上线。");
+        }
+        String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
+        var chosen = player.level().getEntities(player, player.getBoundingBox().inflate(4.5D), e -> e.isAlive())
+                .stream()
+                .filter(e -> targetName.isEmpty() || e.getName().getString().equalsIgnoreCase(targetName))
+                .min(Comparator.comparingDouble(e -> e.distanceToSqr(player)))
+                .orElse(null);
+        if (chosen == null) {
+            return CapabilityResult.failed("4.5 格内未找到可交互的实体。");
+        }
+        player.swing(InteractionHand.MAIN_HAND, true);
+        player.interactOn(chosen, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        return CapabilityResult.success("已交互实体 " + chosen.getName().getString() + "。");
+    }
+
     private static final class AttackHandler implements com.angelavatar.mods.capability.CapabilityHandler {
         private static final String KEY_TARGET_NAME = "atk_target_name";
         private static final String KEY_START_TICK = "atk_start_tick";
@@ -134,6 +168,11 @@ public final class InteractionCapabilities {
             LivingEntity chosen = findTarget(player, 4.5D, targetName);
             if (chosen == null) {
                 return CapabilityResult.failed("4.5 格内未找到可攻击的目标" + (targetName.isEmpty() ? "" : "：" + targetName) + "。");
+            }
+            if (!com.angelavatar.mods.config.AvatarConfig.settings.enablePvp()
+                    && chosen instanceof net.minecraft.world.entity.player.Player
+                    && !(chosen instanceof AngelFakePlayer)) {
+                return CapabilityResult.failed("服务端已关闭假人 PVP（enable_pvp=false），拒绝攻击玩家。");
             }
             if (jumpCrit && player.onGround()) {
                 task.putState(KEY_TARGET_NAME, targetName);
@@ -178,10 +217,12 @@ public final class InteractionCapabilities {
 
     private static LivingEntity findTarget(AngelFakePlayer player, double radius, String targetName) {
         AABB box = player.getBoundingBox().inflate(radius);
+        boolean allowPvp = com.angelavatar.mods.config.AvatarConfig.settings.enablePvp();
         return player.level().getEntitiesOfClass(
                         LivingEntity.class,
                         box,
                         e -> e != player && e.isAlive()
+                                && (allowPvp || !(e instanceof net.minecraft.world.entity.player.Player) || (e instanceof AngelFakePlayer))
                 ).stream()
                 .filter(e -> targetName == null || targetName.isEmpty()
                         || e.getName().getString().equalsIgnoreCase(targetName))

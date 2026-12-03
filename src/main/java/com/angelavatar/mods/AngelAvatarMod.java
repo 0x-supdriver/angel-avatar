@@ -49,6 +49,7 @@ public class AngelAvatarMod {
 
     @SubscribeEvent
     public void onServerStopped(ServerStoppedEvent event) {
+        com.angelavatar.mods.entity.AvatarStateStore.saveAllOnline(event.getServer());
         BridgeManager.stopAll();
         AvatarManager.clear();
     }

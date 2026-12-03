@@ -25,6 +25,8 @@ public final class GameEventForwarder {
 
     private final TelemetryScheduler scheduler = new TelemetryScheduler();
     private long tickCounter = 0L;
+    private long noRealPlayerTicks = 0L;
+    private boolean idleDespawned = false;
 
     @SubscribeEvent
     public void onServerChat(ServerChatEvent event) {
@@ -67,6 +69,15 @@ public final class GameEventForwarder {
         if (event.getEntity() instanceof AngelFakePlayer) {
             return;
         }
+        noRealPlayerTicks = 0L;
+        if (idleDespawned && event.getEntity().level().getServer() != null) {
+            idleDespawned = false;
+            com.angelavatar.mods.entity.FakeAvatarSpawner.spawn(
+                    event.getEntity().level().getServer(),
+                    AvatarConfig.models,
+                    AvatarConfig.settings.healthLimit()
+            );
+        }
         BridgeManager.broadcastGameEvent("join", Map.of("player_name", event.getEntity().getName().getString()));
     }
 
@@ -81,6 +92,24 @@ public final class GameEventForwarder {
     @SubscribeEvent
     public void onServerTickPost(ServerTickEvent.Post event) {
         tickCounter++;
+        int idleMin = AvatarConfig.settings.idleDuraMinu();
+        if (idleMin > 0 && !idleDespawned && !AvatarManager.all().isEmpty()) {
+            long realPlayers = event.getServer().getPlayerList().getPlayers().stream()
+                    .filter(p -> !(p instanceof AngelFakePlayer))
+                    .count();
+            if (realPlayers == 0) {
+                noRealPlayerTicks++;
+                if (noRealPlayerTicks >= idleMin * 60L * 20L) {
+                    idleDespawned = true;
+                    for (AngelFakePlayer fake : java.util.List.copyOf(AvatarManager.all())) {
+                        com.angelavatar.mods.entity.FakeAvatarSpawner.despawn(event.getServer(), fake.getPlayerId());
+                    }
+                    return;
+                }
+            } else {
+                noRealPlayerTicks = 0L;
+            }
+        }
         TelemetryConfig config = AvatarConfig.telemetry;
         for (AngelFakePlayer fake : AvatarManager.all()) {
             String playerId = fake.getPlayerId();
