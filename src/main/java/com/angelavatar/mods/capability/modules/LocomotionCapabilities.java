@@ -123,6 +123,10 @@ public final class LocomotionCapabilities {
         private static final String KEY_TARGET = "move_target";
         private static final String KEY_SPRINT = "move_sprint";
         private static final String KEY_STUCK = "move_stuck_ticks";
+        private static final String KEY_WAYPOINTS = "move_waypoints";
+        private static final String KEY_WAYPOINT_IDX = "move_waypoint_idx";
+        private static final String KEY_PATH_FUTURE = "move_path_future";
+        private static final String KEY_REPLAN_COUNT = "move_replan_count";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -130,13 +134,22 @@ public final class LocomotionCapabilities {
             double y = ((Number) args.get("y")).doubleValue();
             double z = ((Number) args.get("z")).doubleValue();
             boolean sprint = "sprint".equals(args.get("mode"));
-            task.putState(KEY_TARGET, new Vec3(x, y, z));
+            Vec3 target = new Vec3(x, y, z);
+            task.putState(KEY_TARGET, target);
             task.putState(KEY_SPRINT, sprint);
             task.putState(KEY_STUCK, 0);
+            task.putState(KEY_WAYPOINT_IDX, 0);
+            task.putState(KEY_REPLAN_COUNT, 0);
+
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null) {
+                startAsyncPathfind(player, target, task);
+            }
             return CapabilityResult.accepted(task.uuid(),
                     String.format("开始%s移动至 (%.1f, %.1f, %.1f)。", sprint ? "疾跑" : "步行", x, y, z));
         }
 
+        @SuppressWarnings("unchecked")
         @Override
         public boolean tick(AvatarRuntimeContext ctx, Task task) {
             AngelFakePlayer player = ctx.fakePlayer();
@@ -149,11 +162,51 @@ public final class LocomotionCapabilities {
                 player.setSprinting(false);
                 return true;
             }
+
+            // 接收后台线程池异步计算完成的 A* 路点
+            var future = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
+            if (future != null && future.isDone()) {
+                task.putState(KEY_PATH_FUTURE, null);
+                try {
+                    List<Vec3> computed = (List<Vec3>) future.getNow(List.of());
+                    if (computed != null && !computed.isEmpty()) {
+                        task.putState(KEY_WAYPOINTS, computed);
+                        task.putState(KEY_WAYPOINT_IDX, 0);
+                    }
+                } catch (RuntimeException ignored) {
+                }
+            }
+
+            // 选择当前路点（若异步算路尚未返回则先朝目标预移动）
+            Vec3 stepTarget = target;
+            List<Vec3> waypoints = task.getState(KEY_WAYPOINTS, List.class);
+            if (waypoints != null && !waypoints.isEmpty()) {
+                int idx = Optional.ofNullable(task.getState(KEY_WAYPOINT_IDX, Integer.class)).orElse(0);
+                while (idx < waypoints.size()) {
+                    Vec3 wp = waypoints.get(idx);
+                    double wpDist = Math.hypot(wp.x - player.getX(), wp.z - player.getZ());
+                    if (wpDist <= 0.75D && Math.abs(wp.y - player.getY()) <= 1.2D) {
+                        idx++;
+                    } else {
+                        break;
+                    }
+                }
+                task.putState(KEY_WAYPOINT_IDX, idx);
+                if (idx < waypoints.size()) {
+                    stepTarget = waypoints.get(idx);
+                }
+            }
+
             boolean sprint = Boolean.TRUE.equals(task.getState(KEY_SPRINT, Boolean.class));
-            boolean moved = GameInteractionHelper.stepTowards(player, target, sprint);
+            boolean moved = GameInteractionHelper.stepTowards(player, stepTarget, sprint);
             if (!moved) {
                 int stuck = Optional.ofNullable(task.getState(KEY_STUCK, Integer.class)).orElse(0) + 1;
                 task.putState(KEY_STUCK, stuck);
+                int replans = Optional.ofNullable(task.getState(KEY_REPLAN_COUNT, Integer.class)).orElse(0);
+                if (stuck == 12 && replans < 2 && task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class) == null) {
+                    task.putState(KEY_REPLAN_COUNT, replans + 1);
+                    startAsyncPathfind(player, target, task);
+                }
                 if (stuck >= MAX_STUCK_TICKS) {
                     player.setSprinting(false);
                     return true;
@@ -164,8 +217,19 @@ public final class LocomotionCapabilities {
             return false;
         }
 
+        private static void startAsyncPathfind(AngelFakePlayer player, Vec3 target, Task task) {
+            int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player));
+            var goal = net.minecraft.core.BlockPos.containing(target.x, target.y, target.z);
+            task.putState(KEY_PATH_FUTURE,
+                    LocalAStarPathfinder.findPathAsync(player.level(), player.blockPosition(), goal, maxDrop));
+        }
+
         @Override
         public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            var future = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
+            if (future != null) {
+                future.cancel(false);
+            }
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
                 player.setSprinting(false);

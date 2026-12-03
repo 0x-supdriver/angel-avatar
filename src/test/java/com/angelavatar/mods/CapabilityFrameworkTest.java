@@ -79,7 +79,37 @@ public final class CapabilityFrameworkTest {
         testRuntimeStateCompactJsonExport();
         testCompletedTaskQueueAndDrain();
         testAstrbotTokenFallbackResolution();
-        System.out.println("ALL 14 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testLocalAStarPathfinderAroundWall();
+        System.out.println("ALL 15 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+    }
+
+    private static void testLocalAStarPathfinderAroundWall() {
+        // 构造 9x5x9 网格：y=0 为实心地面，x=2 上 z=-2..2 有一堵 2 格高的墙（z=3 留门洞）
+        int minX = -2, minY = 0, minZ = -4;
+        int sx = 9, sy = 5, sz = 9;
+        byte[] cells = new byte[sx * sy * sz];
+        for (int z = minZ; z < minZ + sz; z++) {
+            for (int x = minX; x < minX + sx; x++) {
+                cells[((0 - minY) * sz + (z - minZ)) * sx + (x - minX)] =
+                        com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        for (int z = -2; z <= 2; z++) {
+            for (int y = 1; y <= 2; y++) {
+                cells[((y - minY) * sz + (z - minZ)) * sx + (2 - minX)] =
+                        com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        var grid = new com.angelavatar.mods.capability.modules.LocalAStarPathfinder.VoxelGrid(
+                minX, minY, minZ, sx, sy, sz, cells);
+        var path = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.findGridPath(
+                grid, 0, 1, 0, 4, 1, 0, 3);
+        assertTrue(!path.isEmpty(), "A* 应绕过墙体找到到达 (4,1,0) 的路径");
+        var last = path.get(path.size() - 1);
+        assertTrue(Math.abs(last.x() - 4) <= 1 && Math.abs(last.z()) <= 1,
+                "终点应靠近目标 (4,1,0)，实际: " + last);
+        boolean passedThroughWall = path.stream().anyMatch(p -> p.x() == 2 && p.z() >= -2 && p.z() <= 2);
+        assertTrue(!passedThroughWall, "路径不应穿过实心墙体");
     }
 
     private static void testCapabilityIdCodeSegments() {

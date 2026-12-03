@@ -1,0 +1,330 @@
+package com.angelavatar.mods.capability.modules;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * 局部 3D A* 寻路器：主线程采集只读体素快照，后台守护线程池异步计算路点，100% 线程安全且零主线程算路开销。
+ */
+public final class LocalAStarPathfinder {
+
+    public static final byte CELL_OPEN = 0;
+    public static final byte CELL_SOLID = 1;
+    public static final byte CELL_DANGER = 2;
+
+    private static final int MAX_HORIZONTAL_SPAN = 56;
+    private static final int MAX_VERTICAL_SPAN = 24;
+    private static final int HORIZONTAL_PADDING = 8;
+    private static final int VERTICAL_PADDING = 5;
+    private static final int MAX_EXPANSIONS = 2500;
+
+    private static final int[][] CARDINALS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    private static final int[][] DIAGONALS = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+
+    private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(
+            Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)),
+            r -> {
+                Thread t = new Thread(r, "angelavatar-pathfinder");
+                t.setDaemon(true);
+                return t;
+            }
+    );
+
+    private LocalAStarPathfinder() {
+    }
+
+    /** 纯 Java 网格坐标点，供离线单元测试与异步寻路内部使用。 */
+    public record GridPoint(int x, int y, int z) {
+    }
+
+    /** 只读内存体素网格快照，可在后台线程安全访问。 */
+    public static final class VoxelGrid {
+        public final int minX, minY, minZ;
+        public final int sizeX, sizeY, sizeZ;
+        private final byte[] cells;
+
+        public VoxelGrid(int minX, int minY, int minZ, int sizeX, int sizeY, int sizeZ, byte[] cells) {
+            this.minX = minX;
+            this.minY = minY;
+            this.minZ = minZ;
+            this.sizeX = sizeX;
+            this.sizeY = sizeY;
+            this.sizeZ = sizeZ;
+            this.cells = cells;
+        }
+
+        public boolean inBounds(int x, int y, int z) {
+            return x >= minX && x < minX + sizeX
+                    && y >= minY && y < minY + sizeY
+                    && z >= minZ && z < minZ + sizeZ;
+        }
+
+        public byte get(int x, int y, int z) {
+            if (!inBounds(x, y, z)) {
+                return CELL_SOLID;
+            }
+            int idx = ((y - minY) * sizeZ + (z - minZ)) * sizeX + (x - minX);
+            return cells[idx];
+        }
+
+        public boolean isStandable(int x, int y, int z) {
+            return get(x, y - 1, z) == CELL_SOLID
+                    && get(x, y, z) == CELL_OPEN
+                    && get(x, y + 1, z) == CELL_OPEN;
+        }
+    }
+
+    /**
+     * 在 MC 主线程采集局部体素快照，随后在后台线程池异步执行 3D A* 寻路。
+     */
+    public static CompletableFuture<List<Vec3>> findPathAsync(
+            Level level, BlockPos start, BlockPos goal, int maxSafeDrop
+    ) {
+        VoxelGrid grid = captureSnapshot(level, start, goal);
+        return CompletableFuture.supplyAsync(
+                () -> findPath(grid, start.getX(), start.getY(), start.getZ(),
+                        goal.getX(), goal.getY(), goal.getZ(), Math.max(1, maxSafeDrop)),
+                EXECUTOR
+        );
+    }
+
+    /** 主线程同步采集只读快照（仅读取已加载区块，避免触发同步区块加载）。 */
+    public static VoxelGrid captureSnapshot(Level level, BlockPos start, BlockPos goal) {
+        int rawMinX = Math.min(start.getX(), goal.getX()) - HORIZONTAL_PADDING;
+        int rawMaxX = Math.max(start.getX(), goal.getX()) + HORIZONTAL_PADDING;
+        int rawMinZ = Math.min(start.getZ(), goal.getZ()) - HORIZONTAL_PADDING;
+        int rawMaxZ = Math.max(start.getZ(), goal.getZ()) + HORIZONTAL_PADDING;
+        int rawMinY = Math.min(start.getY(), goal.getY()) - VERTICAL_PADDING;
+        int rawMaxY = Math.max(start.getY(), goal.getY()) + VERTICAL_PADDING;
+
+        int midX = (start.getX() + goal.getX()) / 2;
+        int midZ = (start.getZ() + goal.getZ()) / 2;
+        int midY = (start.getY() + goal.getY()) / 2;
+
+        int minX = Math.max(rawMinX, midX - MAX_HORIZONTAL_SPAN / 2);
+        int maxX = Math.min(rawMaxX, minX + MAX_HORIZONTAL_SPAN - 1);
+        int minZ = Math.max(rawMinZ, midZ - MAX_HORIZONTAL_SPAN / 2);
+        int maxZ = Math.min(rawMaxZ, minZ + MAX_HORIZONTAL_SPAN - 1);
+        int minY = Math.max(level.getMinY(), Math.max(rawMinY, midY - MAX_VERTICAL_SPAN / 2));
+        int maxY = Math.min(level.getMaxY() - 1, Math.min(rawMaxY, minY + MAX_VERTICAL_SPAN - 1));
+
+        int sizeX = Math.max(1, maxX - minX + 1);
+        int sizeY = Math.max(1, maxY - minY + 1);
+        int sizeZ = Math.max(1, maxZ - minZ + 1);
+        byte[] cells = new byte[sizeX * sizeY * sizeZ];
+
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int y = minY; y <= maxY; y++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int x = minX; x <= maxX; x++) {
+                    cursor.set(x, y, z);
+                    byte code;
+                    if (!level.isLoaded(cursor)) {
+                        code = CELL_SOLID;
+                    } else {
+                        code = classify(level, cursor);
+                    }
+                    int idx = ((y - minY) * sizeZ + (z - minZ)) * sizeX + (x - minX);
+                    cells[idx] = code;
+                }
+            }
+        }
+        return new VoxelGrid(minX, minY, minZ, sizeX, sizeY, sizeZ, cells);
+    }
+
+    private static byte classify(Level level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        if (state.is(Blocks.LAVA) || state.is(Blocks.FIRE) || state.is(Blocks.SOUL_FIRE)
+                || state.is(Blocks.MAGMA_BLOCK) || state.is(Blocks.CACTUS)
+                || state.getFluidState().is(Fluids.LAVA) || state.getFluidState().is(Fluids.FLOWING_LAVA)) {
+            return CELL_DANGER;
+        }
+        if (state.getCollisionShape(level, pos).isEmpty()) {
+            return CELL_OPEN;
+        }
+        return CELL_SOLID;
+    }
+
+    /** 纯内存 3D A* 寻路，返回 {@link Vec3} 路点列表。 */
+    public static List<Vec3> findPath(
+            VoxelGrid grid, int sx, int sy, int sz, int gx, int gy, int gz, int maxSafeDrop
+    ) {
+        List<GridPoint> pts = findGridPath(grid, sx, sy, sz, gx, gy, gz, maxSafeDrop);
+        List<Vec3> out = new ArrayList<>(pts.size());
+        for (GridPoint p : pts) {
+            out.add(new Vec3(p.x() + 0.5D, p.y(), p.z() + 0.5D));
+        }
+        return out;
+    }
+
+    /** 纯内存 3D A* 寻路（零 MC 依赖），支持平走、上跳 1 格、安全下落与对角不卡角。 */
+    public static List<GridPoint> findGridPath(
+            VoxelGrid grid, int sx, int sy, int sz, int gx, int gy, int gz, int maxSafeDrop
+    ) {
+        long startKey = pack(sx, sy, sz);
+        PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(n -> n.f));
+        Map<Long, Double> gScore = new HashMap<>();
+        Map<Long, Long> cameFrom = new HashMap<>();
+
+        double initH = heuristic(sx, sy, sz, gx, gy, gz);
+        open.add(new Node(sx, sy, sz, 0.0D, initH));
+        gScore.put(startKey, 0.0D);
+
+        long bestKey = startKey;
+        double bestDistSq = distSq(sx, sy, sz, gx, gy, gz);
+
+        int expansions = 0;
+        while (!open.isEmpty() && expansions < MAX_EXPANSIONS) {
+            Node cur = open.poll();
+            long curKey = pack(cur.x, cur.y, cur.z);
+            double curBestG = gScore.getOrDefault(curKey, Double.POSITIVE_INFINITY);
+            if (cur.g > curBestG + 1e-6D) {
+                continue;
+            }
+            expansions++;
+
+            double dSq = distSq(cur.x, cur.y, cur.z, gx, gy, gz);
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                bestKey = curKey;
+            }
+            if (dSq <= 1.5D) {
+                return reconstruct(cameFrom, curKey, startKey);
+            }
+
+            // 1. 四方向移动（平走 / 上 1 格 / 下落 1..maxSafeDrop）
+            for (int[] d : CARDINALS) {
+                int nx = cur.x + d[0];
+                int nz = cur.z + d[1];
+                tryStep(grid, cur, curKey, nx, nz, 1.0D, maxSafeDrop, gx, gy, gz, open, gScore, cameFrom);
+            }
+
+            // 2. 对角平走（要求两侧正交格均开放，防止斜角卡墙）
+            for (int[] d : DIAGONALS) {
+                int nx = cur.x + d[0];
+                int nz = cur.z + d[1];
+                if (grid.get(cur.x + d[0], cur.y, cur.z) == CELL_OPEN
+                        && grid.get(cur.x + d[0], cur.y + 1, cur.z) == CELL_OPEN
+                        && grid.get(cur.x, cur.y, cur.z + d[1]) == CELL_OPEN
+                        && grid.get(cur.x, cur.y + 1, cur.z + d[1]) == CELL_OPEN
+                        && grid.isStandable(nx, cur.y, nz)) {
+                    relax(curKey, cur.g + 1.414D, nx, cur.y, nz, gx, gy, gz, open, gScore, cameFrom);
+                }
+            }
+        }
+
+        if (bestKey == startKey) {
+            return List.of();
+        }
+        return reconstruct(cameFrom, bestKey, startKey);
+    }
+
+    private static void tryStep(
+            VoxelGrid grid, Node cur, long curKey, int nx, int nz, double baseCost, int maxSafeDrop,
+            int gx, int gy, int gz,
+            PriorityQueue<Node> open, Map<Long, Double> gScore, Map<Long, Long> cameFrom
+    ) {
+        // 平走
+        if (grid.isStandable(nx, cur.y, nz)) {
+            relax(curKey, cur.g + baseCost, nx, cur.y, nz, gx, gy, gz, open, gScore, cameFrom);
+            return;
+        }
+        // 上跳 1 格
+        if (grid.get(cur.x, cur.y + 2, cur.z) == CELL_OPEN && grid.isStandable(nx, cur.y + 1, nz)) {
+            relax(curKey, cur.g + baseCost + 0.35D, nx, cur.y + 1, nz, gx, gy, gz, open, gScore, cameFrom);
+            return;
+        }
+        // 安全下落 1..maxSafeDrop 格
+        if (grid.get(nx, cur.y, nz) == CELL_OPEN && grid.get(nx, cur.y + 1, nz) == CELL_OPEN) {
+            for (int drop = 1; drop <= maxSafeDrop; drop++) {
+                int ny = cur.y - drop;
+                byte cell = grid.get(nx, ny, nz);
+                if (cell == CELL_DANGER) {
+                    return;
+                }
+                if (grid.isStandable(nx, ny, nz)) {
+                    relax(curKey, cur.g + baseCost + 0.2D * drop, nx, ny, nz, gx, gy, gz, open, gScore, cameFrom);
+                    return;
+                }
+                if (cell == CELL_SOLID) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private static void relax(
+            long fromKey, double tentativeG, int nx, int ny, int nz, int gx, int gy, int gz,
+            PriorityQueue<Node> open, Map<Long, Double> gScore, Map<Long, Long> cameFrom
+    ) {
+        long nKey = pack(nx, ny, nz);
+        if (tentativeG < gScore.getOrDefault(nKey, Double.POSITIVE_INFINITY)) {
+            gScore.put(nKey, tentativeG);
+            cameFrom.put(nKey, fromKey);
+            open.add(new Node(nx, ny, nz, tentativeG, tentativeG + heuristic(nx, ny, nz, gx, gy, gz)));
+        }
+    }
+
+    private static List<GridPoint> reconstruct(Map<Long, Long> cameFrom, long endKey, long startKey) {
+        List<GridPoint> path = new ArrayList<>();
+        long cur = endKey;
+        while (cur != startKey) {
+            path.add(new GridPoint(unpackX(cur), unpackY(cur), unpackZ(cur)));
+            Long prev = cameFrom.get(cur);
+            if (prev == null) {
+                break;
+            }
+            cur = prev;
+        }
+        Collections.reverse(path);
+        return path;
+    }
+
+    private static double heuristic(int x, int y, int z, int gx, int gy, int gz) {
+        return Math.abs(x - gx) + Math.abs(z - gz) + Math.abs(y - gy) * 1.2D;
+    }
+
+    private static double distSq(int x, int y, int z, int gx, int gy, int gz) {
+        double dx = x - gx;
+        double dy = y - gy;
+        double dz = z - gz;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private static long pack(int x, int y, int z) {
+        return ((long) (x & 0x3FFFFFF) << 38) | ((long) (z & 0x3FFFFFF) << 12) | (y & 0xFFFL);
+    }
+
+    private static int unpackX(long key) {
+        int v = (int) ((key >> 38) & 0x3FFFFFF);
+        return (v & 0x2000000) != 0 ? (v | ~0x3FFFFFF) : v;
+    }
+
+    private static int unpackZ(long key) {
+        int v = (int) ((key >> 12) & 0x3FFFFFF);
+        return (v & 0x2000000) != 0 ? (v | ~0x3FFFFFF) : v;
+    }
+
+    private static int unpackY(long key) {
+        int v = (int) (key & 0xFFFL);
+        return (v & 0x800) != 0 ? (v | ~0xFFF) : v;
+    }
+
+    private record Node(int x, int y, int z, double g, double f) {
+    }
+}
