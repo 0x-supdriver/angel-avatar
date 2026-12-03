@@ -31,7 +31,8 @@
 
 ### 现场新发现问题（测试中随时追加）
 - [ ] **假人死亡复活会广播 `joined the game`**：当前 `respawnAfterDeath` 调用了 `PlayerList.placeNewPlayer(...)` 导致每次复活都会在公屏刷一条假人加入游戏提示（后续应改为静默重生或走不广播加入消息的重生流程）。
-- [ ] **缺少服务端可用 YSM 模型 ID 列表查询指令**：服主/管理员目前不方便直接查服务端已加载的所有模型 ID；后续新增带翻页的查询指令（如 `/angela models [page]`）并为 `/angela set <player_id> apply_model [model_name]` 加上模型 ID 的 Tab 自动补全。
+- [ ] **缺少服务端可用 YSM 模型 ID 列表查询指令**：Fox 自身无模型列表查询且 `/ysm model set` 无模型名 Tab 补全；后续新增带翻页的查询指令（如 `/angela models [page]`）并为 `/angela set <player_id> apply_model [model_name]` 加上模型 ID 的 Tab 自动补全。
+- [ ] **普通 `attack` 攻击前不转向目标**：当前 `AttackHandler` 仅在 `jump_crit` 跳劈分支调了朝向，普通攻击直接原地挥手打人，看着非常假；后续统一改为先平滑转向目标再挥手攻击。
 
 ---
 
