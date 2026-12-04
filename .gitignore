@@ -56,3 +56,9 @@ tmp/
 logs/
 hs_err_pid*
 replay_pid*
+
+### Python 测试脚本 ###
+__pycache__/
+
+### ZCode 会话目录 ###
+.zcode/
