@@ -70,7 +70,9 @@
 - [x] **`damage` 内联上下文优化**：`damage` 事件已内联 `max_hp`、`food`、`armor` 与 8 格内 `nearby` 实体，实机 `damage` 触发 `query` 次数已降为 0，延迟由 **27.98s → 15.06s（-46%）**。
 - [x] **低血量 `SurvivalReflex` + AstrBot 联动**：低血量受僵尸攻击时 **0.0s** 零延迟触发本地 `pillar_up` 垫高 3 格保命。
 
-### 待插件侧协同优化项（目标 `< 5s` 反馈）
-- [ ] **进一步压缩 LLM 推理与事件排队耗时**：
-  - 当前实机耗时基准（LongCat2.5）：纯打招呼直出 **4.42s**（已达标 `< 5s`）；带动作生成 **9.63s**；`damage`（无 `query`）**15.06s**；`inventory` 查询 **9.43s**。
-  - 模组侧 WS/主线程采样均在 10ms 内完成，剩余耗时主要来自 AstrBot 插件侧事件排队、`damage` 触发的上下文体积与 LongCat2.5 首字/工具调用推理时间；建议插件侧为 `chat` 与 `damage` 精简上下文并启用快速直出通道（已同步至 `angel-avatar-plugin/MOD_SYNC_NOTES.md`）。
+### 第二次联调复测结果（2026-12-04 08:03–08:05，插件已部署 `event_scheduler` 与紧凑 `capabilities`）
+- [x] **`damage` 延迟继续下降**：单次受击响应由 **15.06s → 11.31s**（`queries=[]`，AI 直接读出了模组内联的 `nearby` 实体与 `health_after`）。
+- [x] **背包主动查询 `query(inventory)`**：总耗时 **9.39s**（其中 `3.77s` 发出 `query`，模组毫秒级返回，AI 准确报出全部格子与护甲）。
+- [ ] **发现插件侧 `event_scheduler` 残留积压/漏唤醒问题**：
+  - 时间线：`08:03:25` `[1]` 刚回完 → `08:03:30` 发 `[2]`（`跳一下或者做个蹲起舞`）未触发任何回复或动作（`runtime` 退避至 16s 证实未执行）→ `08:03:59` 发 `damage` 反而于 `08:04:11` 抢先响应 → 直到 `08:04:18` 再次发 `chat` 才把 `08:03:30` 那条旧 `chat` 一并冲出来在 `08:04:34` 执行。
+  - 怀疑根因：插件侧 `mc_action(say)` 走 WS 主动推消息，未必每次都触发 AstrBot 原生 `@filter.after_message_sent` 释放调度槽位，或新 `chat` 到达时未检查/排空前序已挂起事件。已将精确时间线同步给 `angel-avatar-plugin/MOD_SYNC_NOTES.md`。
