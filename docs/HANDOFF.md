@@ -1,0 +1,69 @@
+# AngelAvatar（天使化身）项目接力文档
+
+> 更新时间：2026-12-04  
+> 适用对象：接手本项目的下一个 AI 会话或自动化压测 Agent
+
+---
+
+## 1. 仓库与环境现状
+
+- **主仓库**：`/home/supdriver/bluefish/mods`（`main` 分支，基于 `7dfad87` 及本接力文档提交，工作区干净）
+- **关联插件仓库（只读沟通）**：`/home/supdriver/bluefish/angel-avatar-plugin`
+  - **严格约束**：不要直接修改插件仓库源码；跨端协议与联调需求仅通过 `/home/supdriver/bluefish/angel-avatar-plugin/MOD_SYNC_NOTES.md` 同步。
+- **Git 约束**：仅在本地提交（`feat:` / `docs:` / `fix:` / `refactor:` + 中文简明提交信息），除非用户明确要求，不要自动 `git push`。
+- **MC / NeoForge 版本**：Minecraft `26.1.2` / NeoForge `26.1.2.130` / Java 25。
+- **常用构建与离线验证命令**（需注意：Gradle 构建、`runServer`、`git commit` 需在有写权限/非只读沙盒环境下执行）：
+  ```bash
+  ./gradlew verifyFramework verifyBridge jar --offline
+  ```
+
+---
+
+## 2. 已完成里程碑与当前基线
+
+1. **架构定位与文档对齐**：已从“纯服务端模组”更新为**双端轻量模组**（核心 AI 桥接/假人逻辑在服务端，客户端仅保留轻量 `PlayerNametagMixin` 头顶中文名渲染及 `FoxModelLoader` 联机模型同步）。
+2. **v0.1–v0.4 实机与全量回归通过**：
+   - Mock WS 全量回归（[scripts/test_server_v02.py](../scripts/test_server_v02.py) A–G 组）：v0.2 `16/16`、v0.3 `5/5` 通过。
+   - 客户端实机测试遗留问题（击退、真实跌落伤害、死亡原地复活继承模型、2D 皮肤第二层、中文头顶名、拟真垫高/挖洞/放方块/划船/风筝/分段聊天等）已全部修复并验收。
+3. **真实 AstrBot + LongCat2.5 联调（第 3 轮）全过（5/5）**：
+   - 打招呼：`5.52s`
+   - 动作指令（`jump` + `shift_dance`）：`7.13s`
+   - `damage` 事件响应：`7.95s`（`queries=[]`，利用内联 `max_hp` / `food` / `armor` / `nearby`）
+   - `damage` 洪峰后 `chat` 抢占：`9.74s`
+   - 主动 `query(inventory)` 问答：`7.13s`
+   - 空闲阶段 `runtime` / `world_env` 退避恢复正常（排除 `tick` / `day_time` 抖动字段后，12s 内空闲上报由 16+ 次降至 4 次）。
+
+---
+
+## 3. 核心代码地图
+
+| 模块 | 关键文件 | 职责说明 |
+| :--- | :--- | :--- |
+| **假人与物理/复活** | `src/main/java/com/angelavatar/mods/entity/AngelFakePlayer.java`<br>`FakeAvatarSpawner.java`<br>`FakeClientConnection.java` | `isClientAuthoritative()=false` 真实重力/跌落、击退包拦截、`die()` 延时重建实体复活并继承 YSM 模型、2D 皮肤 fallback 与 `apply_model` 原地静默刷新 |
+| **客户端/静默 Mixin** | `src/main/java/com/angelavatar/mods/mixin/client/PlayerNametagMixin.java`<br>`PlayerListJoinSilenceMixin.java` | 头顶中文 `display_name` 渲染；静默刷新与复活时屏蔽 `joined the game` 公屏广播 |
+| **WS 桥接与遥测** | `src/main/java/com/angelavatar/mods/bridge/AvatarBridgeClient.java`<br>`TelemetryScheduler.java`<br>`GameEventForwarder.java`<br>`TelemetryCollectors.java` | v1 协议 WS 通信、断线重连、`damage` 内联上下文、剔除 `tick`/`day_time` 后的空闲退避 |
+| **指令与无客户端注入** | `src/main/java/com/angelavatar/mods/command/AngelAvatarCommands.java` | `/angela set <id> ...`、`/angela models [page]`、`/angela debug chat <sender> <msg>`（无客户端 RCON 注入对话） |
+| **行为与拟真能力** | `src/main/java/com/angelavatar/mods/capability/modules/*`<br>`RealisticBlockHelper.java` | 平滑转头、矿镐挖掘进度、支撑面放方块、4-tick 穿甲、划船、`kite` 防坠崖与跳劈、长文本分块发言 |
+
+---
+
+## 4. 联调与压测环境速查
+
+- **真实插件 WS**：`ws://127.0.0.1:6199/`，`astrbot_id=ava1`，测试服务端的 `run/config/angelavatar/models.yml` 与 `common.yml` 已预配好对应 token。
+- **RCON（无客户端控制）**：`127.0.0.1:25575`，密码见 `run/server.properties`（默认测试配置为 `angelavatar_test`）。
+- **无客户端压测规范**：直接参照 [服务端自动化测试指南.md](./服务端自动化测试指南.md)，内含：
+  - 第一部分：Mock WS 模组 A–G 组全量回归；
+  - 第二部分：真实插件分档压测方案（**短程冒烟 5–10m / 中程稳态 30–60m / 长程耐力 2–8h**）、RCON 注入原语与 `run/logs/latest.log` 延迟锚点。
+
+---
+
+## 5. 待办接力清单（按优先级）
+
+1. **【P0】真实插件中/长程自动化压测与报告验收**
+   - 按 [服务端自动化测试指南.md](./服务端自动化测试指南.md) 第二部分启动 `./gradlew runServer --offline` 并连接真实 AstrBot 插件，执行中程（30–60m）或长程（2–8h）压测。
+   - 重点关注：长时 WS 稳态、洪峰抢占、`idle_dura_minu` 边界、多轮 `respawn`/`offline` 恢复及 `latest.log` 零未捕获异常。
+2. **【P1】第三方模组兼容实测**
+   - 验证 `tpa_anywhere`、`warputils`、`curios` 与假人交互/槽位兼容（参考 `docs/客户端测试清单.md`）。
+3. **【P2】正式发布收尾与 Post-1.0 规划**
+   - 模组图标集成：待用户提供图片后放置于 `src/main/resources/icon.png` 并检查 `neoforge.mods.toml`。
+   - 1.0 之后再排期连续方向性搭路原语（详见 `docs/CLIENT_TEST_NOTES.md`）。
