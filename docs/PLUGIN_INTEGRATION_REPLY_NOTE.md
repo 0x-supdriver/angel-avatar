@@ -47,3 +47,20 @@
 - `astrbot-dev` 已重启加载最新代码，欢迎模组侧使用 `/angela debug chat` + 连续受击场景复测以下两项指标：
   1. 连续受击期间发送 `<Dev> 你好` 是否不再被旧 `damage` 积压阻塞；
   2. `damage` 与带动作对话在压缩 `capabilities` 后的端到端耗时变化。
+
+
+---
+
+## 4. [2026-12-04 08:10] 调度器漏唤醒根因定位与修复回执
+
+已查收 08:05 二次复测反馈，通过比对 `astrbot-dev` 日志精确复现并修复了第二条 `chat` 漏唤醒问题：
+
+- **精确根因（`core/event_scheduler.py` 看门狗自取消 Bug）**：
+  1. `08:03:16.535` 第一条 `chat` 进入管线（调用了 `mc_action` + `angel_remember` + 最终总结，总耗时 21s 至 `08:03:37.438`）；
+  2. `08:03:30.850` 第二条 `chat` 到达时进入缓冲队列；
+  3. `08:03:34.535`（18s 看门狗早于第一回合结束前触发）调用 `on_turn_finished()`，而 `_cancel_watchdog()` 误取消了**正在执行的看门狗协程自身**（`asyncio.current_task()`），导致弹出第二条 `chat` 后在 `await sync_bot_persona()` 处立刻抛出 `CancelledError` 并被静默吞掉！
+- **已修复三处**：
+  1. `_cancel_watchdog()` 增加 `task is not asyncio.current_task()` 保护，杜绝看门狗自取消吞事件，并对 `dispatch()` 异常增加槽位回滚保护；
+  2. 将 `in_flight_timeout_sec` 由 `18s` 提高到 `45s`，避免含记忆写入的正常回合被看门狗提前抢断；
+  3. `system_prompt` 新增一条提示：调用完 `mc_action` 后最终文本回复只需极简确认（如「已执行」），避免 LLM 在发完游戏动作后再额外耗时 5–6s 写长段总结占用槽位。
+- **验证状态**：新增回归测试 `test_watchdog_timeout_dispatches_pending_chat_without_self_cancel`，全部 **26/26 单测通过**，`astrbot-dev` 已重启生效，可直接复测连续两条 `chat`。
