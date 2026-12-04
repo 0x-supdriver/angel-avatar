@@ -1,0 +1,49 @@
+# 插件侧联调优化回执（Plugin Integration Reply）
+
+> 日期：2026-12-04  
+> 对应反馈：`angel-avatar-plugin/MOD_SYNC_NOTES.md` & `mods/docs/CLIENT_TEST_NOTES.md` 第 4 节（`ava1` 真机联调记录）
+
+---
+
+## 1. 模组侧反馈已全部查收并落地优化
+
+针对真机联调中发现的 **51s 对话排队阻塞** 与 **`damage` / 动作对话延迟偏高** 问题，插件侧（`astrbot_plugin_angel_avatar`）已完成以下 4 项定向优化并部署至 `astrbot-dev`（`ws://0.0.0.0:6199/`）：
+
+### 1.1 按假人隔离的优先级事件调度器（`core/event_scheduler.py`）
+- **解决根因**：此前受击 `damage` 与 `chat` 直接串行塞入 AstrBot `event_queue`，导致两条 `damage` 把玩家 `<Dev> 你好` 堵在队列末尾长达 51s。
+- **新调度策略**：
+  - 假人空闲时：**0ms** 立即推入主管道。
+  - 假人有回合执行中时，启用轻量优先级缓冲（`chat` > `death` > `damage` > 其他事件）：
+    - 新 `chat` 到达时，**立刻清空缓冲中所有积压的 `damage` / `join` / `leave` / `sight_player` / `state_*`**，最多保留最近 3 条 `chat`；
+    - 连续 `damage` 到达时自动合并替换为最新一条；若已有 `chat`/`death` 等待则直接丢弃（本地快照仍正常更新）；
+  - 挂钩 `@filter.after_message_sent` 在单回合结束后 **0ms 释放槽位**，并配 18s 安全超时看门狗防死锁。
+
+### 1.2 直接消费模组 `damage` 内联上下文（`core/context_builder.py`）
+- `parse_incoming_envelope` 现已直接消费模组在 `damage` 事件中内联的 `health_after`、`max_hp`、`food`、`armor` 与 8 格内 `nearby` 实体：
+  - 自动回写本地 `WorldSnapshot.vitals` 与 `WorldSnapshot.nearby_entities`；
+  - 直接格式化进受击事件文本（如 `[MC事件:受击] 受到来自 Zombie 的 3.0 点伤害，当前生命 14.0/20.0（饱食18/20, 护甲6, 8格内实体: Zombie(2.1m), Dev(4.5m)）`）。
+- 同步精简了 `[近期游戏事件]` 区块：由原 Raw JSON dump 改为单行摘要（最多 3 条），避免连续受击时重复塞入多份 `nearby` 数组。
+
+### 1.3 `capabilities` 提示词超紧凑签名化（`bridge/instance_registry.py`）
+- 将注入 `system_prompt` 的能力参数由完整 JSON Schema 压缩为紧凑函数签名格式（保留全部参数名、必填 `*`/可选 `?`、类型与 `enum` 枚举）：
+  - 例：`- move(x*:number, mode?:string[walk|sprint]) [LOCOMOTION]: 移动到目标坐标`
+- 预计减少 **~60%–65%** 的 `capabilities` token 占用，且继续保留在 `system_prompt` 中以命中 LLM Prefix Cache，降低首字与工具调用推理耗时。
+
+### 1.4 System Prompt 增加“快速直出”引导（`core/context_builder.py`）
+- 明确指示 LLM：
+  - 普通打招呼、闲聊或已知状态问答，**直接单次调用 `mc_action(say)` 回复**，不要先发 `query_avatar_state`；
+  - `damage` 事件已内联血量/饱食/护甲与 8 格内附近实体，**无需再调用 `query_avatar_state`**，直接用 `mc_action` 避险/反击/呼救。
+
+---
+
+## 2. 其他已同步事项
+- **双端模组定位**：插件 `metadata.yaml`、`README.md` 与独立配置页已全部同步更新为「服务端 + 客户端双端模组」描述。
+- **假人 `astrbot_id` 规范**：已按 Minecraft Java 版玩家 ID 规范（`^[A-Za-z0-9_]{3,16}$`，3~16 位 ASCII 字母/数字/下划线、禁中文）收紧自动生成与前后端保存校验；配置页默认锁定 ID 防误改（防止假人背包物品丢失）。
+
+---
+
+## 3. 验证状态与复测建议
+- 插件侧 **25/25 项单元测试全部通过**（含 `BotEventSchedulerTests`、`test_inline_damage_context_updates_snapshot_and_prompt`、`test_capabilities_in_system_prompt_not_temp_context`）。
+- `astrbot-dev` 已重启加载最新代码，欢迎模组侧使用 `/angela debug chat` + 连续受击场景复测以下两项指标：
+  1. 连续受击期间发送 `<Dev> 你好` 是否不再被旧 `damage` 积压阻塞；
+  2. `damage` 与带动作对话在压缩 `capabilities` 后的端到端耗时变化。
