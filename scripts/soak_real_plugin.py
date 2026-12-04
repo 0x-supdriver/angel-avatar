@@ -41,7 +41,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOG_PATH = os.path.join(ROOT, "run", "logs", "latest.log")
 OUT_DIR = os.path.join(ROOT, "run", "soak_results")
 
-REPLY_TIMEOUT = 45.0        # 单轮等待假人首条回复上限
+REPLY_TIMEOUT = 150.0       # 单轮等待假人首条回复上限（长程档：1h 档实测最慢补达 135.7s）
 SETTLE_QUIET = 5.0          # 分块发言静默判定窗口
 SETTLE_MAX = 30.0           # 分块发言收敛总上限
 ANCHOR_TIMEOUT = 6.0        # 注入行/受击行出现在日志里的上限
@@ -49,7 +49,7 @@ WS_AUTH_TIMEOUT = 30.0      # offline→online 后等待 WS 鉴权锚点上限
 RESPAWN_TIMEOUT = 30.0      # 死亡→原地复活锚点上限
 IDLE_WINDOW_SEC = 120.0     # 每 25 轮插入的纯静默空闲窗（验证退避）
 STATUS_INTERVAL = 300.0     # 周期性 bridge status 健康检查间隔
-MIN_ROUND_BUDGET = 100.0    # 剩余时间不足以跑完一整轮时收尾
+MIN_ROUND_BUDGET = 400.0    # 剩余时间不足以跑完一整轮（含 150s×2 超时路径）时收尾
 
 MONTHS = {"Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
           "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12}
@@ -304,17 +304,21 @@ class LogTail:
 
 # ---------------- 压测主逻辑 ----------------
 class SoakRunner:
-    def __init__(self, rcon, tail, duration, stop_at_end):
+    def __init__(self, rcon, tail, duration, stop_at_end, idle_dura=120):
         self.rcon = rcon
         self.tail = tail
         self.duration = duration
         self.stop_at_end = stop_at_end
+        self.idle_dura = idle_dura
         self.results = {
             "meta": {
                 "start_wall": datetime.now().isoformat(timespec="seconds"),
                 "duration_target_sec": duration,
                 "player_id": PLAYER_ID,
                 "log_path": LOG_PATH,
+                "reply_timeout_s": REPLY_TIMEOUT,
+                "idle_dura_minu": idle_dura,
+                "stop_at_end": stop_at_end,
             },
             "rounds": [],
             "idle_windows": [],
@@ -512,6 +516,7 @@ class SoakRunner:
             "kill @e[type=minecraft:zombie]",
             "kill @e[type=minecraft:item]",
             f"effect give {PLAYER_ID} minecraft:instant_health 1 5",
+            f"give {PLAYER_ID} minecraft:cooked_beef 8",
         ):
             try:
                 acts.append({cmd.split(" ", 1)[0] + "…": self.rcon_cmd(cmd)})
@@ -551,8 +556,8 @@ class SoakRunner:
             print("  ✗ 假人未处于 CONNECTED，终止。请先确认服务端已启动且 WS 鉴权成功。", flush=True)
             return 2
         try:
-            resp = self.rcon_cmd("angela config set idle_dura_minu 120")
-            print(f"  idle_dura_minu → 120: {resp}", flush=True)
+            resp = self.rcon_cmd(f"angela config set idle_dura_minu {self.idle_dura}")
+            print(f"  idle_dura_minu → {self.idle_dura}: {resp}", flush=True)
         except Exception as e:
             print(f"  ! 配置调整失败（将继续，风险自负）: {e}", flush=True)
         # 顺手清一次场
@@ -692,33 +697,50 @@ class SoakRunner:
             return (f"n={n} avg={sum(xs)/n/1000:.2f}s p50={xs[n//2]/1000:.2f}s "
                     f"p90={xs[int(n*0.9)]/1000:.2f}s max={xs[-1]/1000:.2f}s")
 
-        print("\n========== Soak 汇总 ==========", flush=True)
-        print(f"对话首字延迟:   {stats(chat_lat)}", flush=True)
-        print(f"受击→首字:      {stats(dmg_lat)}", flush=True)
-        print(f"洪峰插话→首字:  {stats(pre_lat)}", flush=True)
-        print(f"总轮次: {len(rounds)} | 失败/超时轮: {len(timeouts)}", flush=True)
+        lines = ["", "========== Soak 汇总 =========="]
+        lines.append(f"对话首字延迟:   {stats(chat_lat)}")
+        lines.append(f"受击→首字:      {stats(dmg_lat)}")
+        lines.append(f"洪峰插话→首字:  {stats(pre_lat)}")
+        lines.append(f"总轮次: {len(rounds)} | 失败/超时轮: {len(timeouts)}")
         sc = self.results["status_checks"]
-        print(f"bridge status 检查: {len(sc)} 次, 全部 CONNECTED: {all(c['ok'] for c in sc)}", flush=True)
+        lines.append(f"bridge status 检查: {len(sc)} 次, 全部 CONNECTED: {all(c['ok'] for c in sc)}")
         fails = [c for c in sc if not c["ok"]]
         if fails:
-            print(f"  非 CONNECTED 记录: {fails}", flush=True)
+            lines.append(f"  非 CONNECTED 记录: {fails}")
         for w in self.results["idle_windows"]:
-            print(f"空闲窗@轮{w['round']}: runtime 退避间隔 {w['runtime_intervals']}", flush=True)
+            lines.append(f"空闲窗@轮{w['round']}: runtime 退避间隔 {w['runtime_intervals']}")
         lc = [r for r in rounds if r["scenario"].startswith("lifecycle")]
         lc_ok = [r for r in lc if r.get("ok")]
-        print(f"offline/online 与死亡复活: {len(lc_ok)}/{len(lc)} 成功", flush=True)
+        lines.append(f"offline/online 与死亡复活: {len(lc_ok)}/{len(lc)} 成功")
         for r in lc:
             if not r.get("ok"):
-                print(f"  失败轮: #{r['round']} {r.get('scenario')} {r.get('stage')} {r.get('error')}", flush=True)
+                lines.append(f"  失败轮: #{r['round']} {r.get('scenario')} {r.get('stage')} {r.get('error')}")
         nq = sum(len(r.get("queries") or []) for r in rounds)
-        print(f"主动 query 总数: {nq}", flush=True)
-        print(f"日志疑似错误行: {len(self.results['errors'])}（见 JSON）", flush=True)
-        print(f"结果文件: {self.out_path}", flush=True)
+        lines.append(f"主动 query 总数: {nq}")
+        lines.append(f"日志疑似错误行: {len(self.results['errors'])}（见 JSON）")
+        lines.append(f"结果文件: {self.out_path}")
+        for line in lines:
+            print(line, flush=True)
+        # 汇总同步落盘，供无人值守场景直接查看（无需解析 stdout/JSON）
+        try:
+            summary_path = self.out_path.replace(".json", "_SUMMARY.md")
+            with open(summary_path, "w", encoding="utf-8") as f:
+                f.write(f"# AngelAvatar 稳态压测汇总（自动生成）\n\n"
+                        f"- 开始: {self.results['meta'].get('start_wall')}"
+                        f" / 结束: {self.results['meta'].get('end_wall', '未完成')}\n"
+                        f"- 目标时长: {self.results['meta']['duration_target_sec']}s"
+                        f" / 实际: {self.results['meta'].get('actual_duration_sec', '—')}s\n\n```\n"
+                        + "\n".join(l for l in lines if l.strip()) + "\n```\n")
+            print(f"汇总文件: {summary_path}", flush=True)
+        except OSError as e:
+            print(f"! 汇总文件写入失败: {e}", flush=True)
 
 
 def main():
     ap = argparse.ArgumentParser(description="AngelAvatar 真实插件稳态压测")
     ap.add_argument("--duration", type=float, default=3600.0, help="压测总时长（秒），默认 3600")
+    ap.add_argument("--idle-dura", type=int, default=120,
+                    help="压测期间 idle_dura_minu（RCON 运行时生效不落盘；长程档建议 0 关闭自动下线）")
     ap.add_argument("--stop-at-end", action="store_true", help="结束时通过 RCON 下发 stop 关服")
     args = ap.parse_args()
 
@@ -735,13 +757,27 @@ def main():
 
     tail = LogTail(LOG_PATH)
     tail.start()
-    runner = SoakRunner(rcon, tail, args.duration, args.stop_at_end)
+    runner = SoakRunner(rcon, tail, args.duration, args.stop_at_end, idle_dura=args.idle_dura)
     try:
         code = runner.run()
+    except Exception:
+        # 无人值守场景：脚本自身异常也必须落盘数据并（按需）关服，避免服务端悬挂 8h
+        import traceback
+        traceback.print_exc()
+        code = 1
     finally:
         tail.stop()
+        try:
+            runner.dump()
+        except Exception:
+            pass
+        if code != 0 and args.stop_at_end:
+            try:
+                print("异常退出，尝试通过 RCON stop 关服…", flush=True)
+                rcon.command("stop")
+            except Exception as e:
+                print(f"! 异常退出时关服失败（需手动处理）: {e}", flush=True)
         rcon.close()
-        runner.dump()
     return code
 
 
