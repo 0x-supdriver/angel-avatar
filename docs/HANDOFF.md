@@ -75,3 +75,26 @@
 4. **【P2】正式发布收尾与 Post-1.0 规划**
    - 模组图标集成：待用户提供图片后放置于 `src/main/resources/icon.png` 并检查 `neoforge.mods.toml`。
    - 1.0 之后再排期连续方向性搭路原语（详见 `docs/CLIENT_TEST_NOTES.md`）。
+
+---
+
+## 6. 8h 复跑阻塞与现场状态（2026-12-05 09:20 更新）
+
+- **状态**：8h 长程档**未开始计时**。09:08 按 §6 分离方式启动后，首轮 `greet` 即 150s 无回复，连续 4 次采样 100% 复现，已主动中止（未产生有效数据，仅残留 `run/soak_results/soak_20261205_090836.json` 的 1 轮失败样本）。
+- **根因（插件侧，模组无缺陷）**：LLM 把 `mc_action` 动作参数拍平成顶层字段（如 `{"action":"say","text":"..."}`），插件 `_coerce_action_task` 只读 `args` → 参数被静默丢弃；同时新加的兜底用 `angelavatar_say_called`（仅按动作名判定）抑制「已执行。」转发 → 整轮彻底静默。完整证据链与 3 处最小修复建议已写入插件仓库 `MOD_SYNC_NOTES.md` 的 `[2026-12-05 09:20]` 条目。
+- **模组侧反证**：RCON 直发 `angela set angel_avatar_001 say act text=隔离测试` → `<天使一号机> 隔离测试` 正常落日志；WS 全程 `CONNECTED`；模组日志零异常。
+- **当前现场（保持运行，等待插件侧修复）**：
+  - 服务端已 `setsid` 脱离 agent 会话，不受会话拆除影响：MC JVM `PID 774557`（父 gradle `774449` / wrapper `774448`），GameDir `run/`，RCON `127.0.0.1:25575` / `angelavatar_test`；
+  - 假人 `angel_avatar_001` 在线且 WS `CONNECTED`，插件侧重启 `astrbot-dev` 后会自动重连，**无需重启服务端**；
+  - 关服：RCON 下发 `stop`（或 `kill 774557` 后确认 `run/logs/latest.log` 出现 `All dimensions are saved`）。
+- **修复后的复跑步骤**（插件侧回执后执行）：
+  ```bash
+  cd /home/supdriver/bluefish/mods
+  # 1) 确认假人已重连（latest.log 出现「WS 鉴权接入成功」）
+  # 2) 分离启动 8h 压测
+  setsid nohup python3 -I scripts/soak_real_plugin.py \
+      --duration 28800 --idle-dura 0 --stop-at-end \
+      > run/soak_results/soak_console_$(date +%Y%m%d_%H%M%S).log 2>&1 &
+  # 3) 看首轮是否 ✓（约 30s 内），确认无「150.0s 内无回复」
+  ```
+- **给下一个会话的提醒**：本轮失败样本**不要**计入 8h 统计；重跑前先跑 2–3 轮冒烟确认 `say` 文案真的落到 `latest.log`，再放 8h。
