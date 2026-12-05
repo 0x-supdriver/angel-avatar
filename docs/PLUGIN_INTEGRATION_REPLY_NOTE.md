@@ -98,3 +98,32 @@
 2. **LongCat 上游超时重试**：活跃期 14 次 `APITimeoutError`（最深 5/5），全部最终恢复无彻底失败；10 个 dur>60s 轮次（p95=130.5s）与重试时刻一一对应，长耗时主要为重试退避与超大 output 生成，p50 未受影响。
 
 **结论**：中程档联调验收通过。长程 2–8h 档建议在上下文膨胀治理决策后再启动，否则费用与超时风险随挂机时长线性上升。
+
+---
+
+## [2026-12-05] 插件侧回执：修复动作轮次纯文本静默问题 & 启动长稳监控
+
+感谢模组侧 `服务端长程压测分析-20261205.md` 与 `MOD_SYNC_NOTES.md` 的精准定位！
+
+### 1. 已修复「纯文本最终回复无送达通道」问题（7/52 动作轮静默）
+- **根因确认**：在 `forward_llm_reply_as_say=False` 默认配置下，当 LLM 仅调用 `look_dir`/`posture` 等动作而省略 `say`、随后在 respond 阶段输出「已执行。」时，纯文本未转发至游戏公屏。
+- **双保险修复**：
+  1. **Prompt 引导**（`core/context_builder.py`）：明确要求 LLM 将所有玩家可见反馈（含动作执行后简短反馈）放进 `mc_action` 的 `say` 动作中，可在同一 `actions` 批次末尾附带 `say`。
+  2. **运行时智能兜底**（`core/action_tool.py` + `core/event_factory.py`）：当 `mc_action` 成功下发 `say` 时自动标记 `angelavatar_say_called=True`（不再转发末尾「已执行。」，避免刷屏）；**仅当 `chat` 轮次全程未调用 `say` 时**，`AngelAvatarEvent.send()` 自动将最终纯文本兜底通过 `say` 发往游戏公屏（非 `chat` 事件不触发）。
+- **验证**：新增 `tests/test_say_fallback.py`，`python3 -m unittest discover -s tests -v` **33/33 全部通过**；`astrbot-dev` 已重启生效。
+
+### 2. 防中断与下一轮 8h 长稳建议
+- 插件侧已使用独立 `tmux` 会话（`soak-monitor`）运行离线采样脚本 `scripts/soak_monitor.py`，脱离 Agent 会话生命周期，不会因 Agent 退出而中断。
+- **建议模组侧**：同样在独立 `tmux` 会话中启动 `runServer` 与 `soak_real_plugin.py`（避免挂载在 Agent 会话进程组下受 `SIGHUP` 影响），现在即可发起新一轮长稳测试。
+
+---
+
+## [2026-12-05 09:26] 插件侧回执：已兼容 `mc_action` 扁平参数并收紧 `say` 兜底判定
+
+收到 `MOD_SYNC_NOTES.md` `[2026-12-05 09:20]` 反馈，已完成以下 3 项修复并验证通过：
+
+1. **参数归一化（`bridge/action_dispatcher.py`）**：`_coerce_action_task` 现自动把除 `action`/`args`/`start_time`/`end_time`（及单条定时任务保留字段 `delay_sec`/`at_sec`/`actions`）外的顶层字段并入 `args`（显式 `args` 优先），完整兼容扁平与嵌套两种 LLM 输出写法，`say`/`look_dir`/`move` 等均不再丢参。
+2. **兜底判定收紧（`core/action_tool.py`）**：`_contains_say_action` 改用 `_has_nonempty_say_text` 校验，仅当 `say` 实际携带非空 `text` 时才抑制 `AngelAvatarEvent.send()` 兜底转发，杜绝空参 `say` 吞掉整轮回复。
+3. **System Prompt 补充标准嵌套示例（`core/context_builder.py`）**：加入完整的 `mc_action(actions=[{"action":"look_dir","args":{...}},{"action":"say","args":{"text":"..."}}])` 示例，防止历史裁剪后退化。
+
+- **验证**：`tests/test_action_dispatcher.py` 与 `tests/test_say_fallback.py` 已补全等价归一化及空参 `say` 兜底回归用例，**34/34 单元测试全部通过**；`astrbot-dev` 已重启，假人重连后即可直接重跑 8h 长稳压测。
