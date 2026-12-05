@@ -98,3 +98,17 @@
   # 3) 看首轮是否 ✓（约 30s 内），确认无「150.0s 内无回复」
   ```
 - **给下一个会话的提醒**：本轮失败样本**不要**计入 8h 统计；重跑前先跑 2–3 轮冒烟确认 `say` 文案真的落到 `latest.log`，再放 8h。
+
+---
+
+## 7. 长程首跑 5h07m 被 Server Watchdog 强杀 + 续跑段（2026-12-05 14:55 更新）
+
+**结论**：非模组缺陷，是宿主机内存换页把服务端 tick 拖停 60s，被 watchdog 强杀。
+
+- **时间线**：09:30:41 启动 → 前 5h07m 共 653 轮 **0 失败**（WS 恒连、零异常）→ 14:13:59 起单 tick 停摆 → **14:14:59 Server Watchdog 强杀**（`single tick took 60.09 seconds`，gradle `runServer FAILED` exit 1）→ 之后脚本 32 轮 `Connection refused`（RCON 连不上，已及时停止）。
+- **证据**：崩溃报告 `run/crash-reports/crash-2026-12-05_14.14.59-server.txt`；JVM 堆 used 397MB / max 1958MB（**非堆泄漏**）；栈停在原版自然刷怪 `ChunkMap.getPlayersCloseForSpawning`（微秒级路径，却卡 60s）；主机 7.6G 内存仅剩 137M、swap 8G 用 7.8G、**无 OOM-killer**；`zcode-cli`（PID 777699，09:36 启动）RSS 2.3G + swap 5.4G，另一实例 1.5G；`run/world` 仅 16M，排除世界膨胀。
+- **处置**：两个空闲 `zcode-cli` 于 14:50 自行退出（可用内存回到 4.4G，swap 降至 2.2G）；14:54 重启服务端（`run/logs/server_console_seg2.log`）；14:55:31 启动续跑段 `--duration 9269`（至 17:30 自动 `stop-at-end`），soak PID `803476`。
+- **数据落盘**：
+  - 段 1：`run/soak_results/soak_20261205_093041.json`（685 轮：653 ok / 32 崩溃后失败）；console `soak_console_20261205_093041.log`；
+  - 段 2：`run/soak_results/soak_20261205_145531.json` + `soak_console_seg2_20261205_145531.log`。
+- **判定口径**：8h 门槛需按「两段合计 5h07m + 2h35m，中间因宿主机内存压力非计划重启一次」表述，不能算作单段连续 8h；报告需单列该环境事件。
