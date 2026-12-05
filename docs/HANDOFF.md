@@ -74,7 +74,10 @@
 3. **【P1】第三方模组兼容实测**
    - 验证 `tpa_anywhere`、`warputils`、`curios` 与假人交互/槽位兼容（参考 `docs/客户端测试清单.md`）。
 4. **【P2】正式发布收尾与 Post-1.0 规划**
-   - 模组图标集成：待用户提供图片后放置于 `src/main/resources/icon.png` 并检查 `neoforge.mods.toml`。
+   - ~~模组图标集成~~（已完成：`src/main/resources/icon.png` + `neoforge.mods.toml`，版本已定为 `1.0.0-beta`）。
+   - **【挂起 · 后续兼容开发目标】模型加载器迁移至 Yes Steve Model (YSM) 并改为可选依赖**：
+     - 背景：已确认源头模型加载器 **Yes Steve Model (YSM)** 已有 `26.1.2` 版本；而本模组核心定位是**动作原语实现**与**高省 token 的环境数据采集**，模型加载属于附属视觉增强能力。
+     - 目标：后续详细调研 YSM 与 Fox Model Loader 的机制差异，将前置模组从 `Fox Model Loader: Revival` 切换为 **YSM**（或兼容双端），并将模型加载器前置改造为 **`type="optional"`（软依赖隔离，未安装时优雅降级为 2D 皮肤裸跑）**，同时顺便解决 Modrinth 平台无独立前置跳转的问题。
    - 1.0 之后再排期连续方向性搭路原语（详见 `docs/CLIENT_TEST_NOTES.md`）。
 
 ---
