@@ -62,3 +62,6 @@ __pycache__/
 
 ### ZCode 会话目录 ###
 .zcode/
+
+### 本地接力文档（仅本地保留，不随仓库分发） ###
+docs/HANDOFF.md
