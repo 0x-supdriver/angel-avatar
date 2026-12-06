@@ -479,11 +479,18 @@ public final class InteractionCapabilities {
             String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
             int duration = args.get("duration_ticks") instanceof Number n ? n.intValue() : 100;
             boolean jumpCrit = Boolean.TRUE.equals(args.get("jump_crit"));
+            LivingEntity initial = findTarget(player, 16.0D, targetName);
+            if (initial == null) {
+                return CapabilityResult.failed("16 格内未找到可战斗的目标"
+                        + (targetName.isEmpty() ? "" : "：" + targetName)
+                        + "（若目标过远，请先用 move 走近些）。");
+            }
             task.putState(KEY_TARGET_NAME, targetName);
             task.putState(KEY_END_TICK, ctx.gameTime() + duration);
             task.putState(KEY_JUMP_CRIT, jumpCrit);
             return CapabilityResult.accepted(task.uuid(),
-                    "开始自动放风筝战斗（持续 " + duration + " tick" + (jumpCrit ? "，含跳劈暴击" : "") + "）。");
+                    "开始自动放风筝追战 " + initial.getName().getString()
+                            + "（持续 " + duration + " tick" + (jumpCrit ? "，含跳劈暴击" : "") + "）。");
         }
 
         @Override
@@ -494,11 +501,13 @@ public final class InteractionCapabilities {
             }
             Long endTick = task.getState(KEY_END_TICK, Long.class);
             if (endTick != null && ctx.gameTime() >= endTick) {
+                player.setSprinting(false);
                 return true;
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
-            LivingEntity target = findTarget(player, 8.0D, targetName);
+            LivingEntity target = findTarget(player, 16.0D, targetName);
             if (target == null) {
+                player.setSprinting(false);
                 return true;
             }
 
@@ -546,12 +555,8 @@ public final class InteractionCapabilities {
                     player.jumpFromGround();
                 }
             } else if (dist > 3.0D && dist > 0.01D) {
-                double nx = -dx / dist;
-                double nz = -dz / dist;
-                if (GameInteractionHelper.isSafeStep(player.level(),
-                        player.getX() + nx * 0.85D, player.getY(), player.getZ() + nz * 0.85D, maxSafeFall)) {
-                    player.setDeltaMovement(nx * 0.22D, player.getDeltaMovement().y, nz * 0.22D);
-                }
+                // 使用统一 stepTowards 追近（自动 1 格跳台阶、水中浮起防卡住）
+                GameInteractionHelper.stepTowards(player, target.position(), dist > 5.0D);
             } else if (jumpCrit && !player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D)
                     && dist > 2.65D && dist > 0.01D) {
                 // 跳劈下落瞬间若略超出剑距，轻微前倾贴近确保暴击命中
