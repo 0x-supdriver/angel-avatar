@@ -97,7 +97,9 @@ public final class RuntimeContext {
 
         Task conflict = findChannelConflict(capability.channel(), set.registry());
         if (conflict != null) {
-            if (!task.preempt()) {
+            Capability conflictCap = set.registry().findById(conflict.capabilityId()).orElse(null);
+            boolean conflictProtected = conflictCap != null && !conflictCap.interruptible();
+            if (!task.preempt() || conflictProtected) {
                 enqueue(task);
                 return CapabilityResult.accepted(task.uuid(),
                         "通道 " + capability.channel() + " 忙碌，任务已按顺序入队等待。");
@@ -182,7 +184,9 @@ public final class RuntimeContext {
             }
             Task conflict = findChannelConflict(cap.channel(), set.registry());
             if (conflict != null) {
-                if (!task.preempt()) {
+                Capability conflictCap = set.registry().findById(conflict.capabilityId()).orElse(null);
+                boolean conflictProtected = conflictCap != null && !conflictCap.interruptible();
+                if (!task.preempt() || conflictProtected) {
                     continue;
                 }
                 cancelRunningTask(conflict, set, ctx, "被队列中的可打断任务抢占");

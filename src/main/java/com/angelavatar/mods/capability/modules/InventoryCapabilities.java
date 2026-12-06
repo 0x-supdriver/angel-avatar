@@ -45,9 +45,9 @@ public final class InventoryCapabilities {
         registry.register(new Capability(
                 ID_SELECT_SLOT,
                 "select_slot",
-                "按顺序轮询将指定序号格子（0-35）的物品切换至主手第 0 格",
+                "按顺序轮询将指定序号格子（0-35）的物品切换至主手第 0 格（不可打断，后续同通道动作会自动排队等切完再执行）",
                 CapabilityChannel.HAND,
-                true,
+                false,
                 true,
                 5,
                 List.of(

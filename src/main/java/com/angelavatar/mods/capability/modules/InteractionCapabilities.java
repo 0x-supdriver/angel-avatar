@@ -88,7 +88,7 @@ public final class InteractionCapabilities {
         registry.register(new Capability(
                 ID_USE_ITEM,
                 "use_item",
-                "右键使用主手或副手物品（支持 slot 直接切槽；远程攻击如三叉戟/弓/弩/雪球可直接传 target=目标名，模组会自动 3D A* 绕障走到清晰视野位置、瞄准目标再蓄力发射！）",
+                "右键使用主手或副手物品（支持 slot 切槽、target=目标名 自动绕障找视野瞄准、shots=1..16 连续发射；弩会自动完成「装填+发射」全流程并适配快速装填附魔与副手烟花火箭！）",
                 CapabilityChannel.HAND,
                 true,
                 true,
@@ -97,7 +97,8 @@ public final class InteractionCapabilities {
                         ParamSchema.optional("hand", ParamSchema.ParamType.ENUM, "main", "main|off"),
                         ParamSchema.optional("hold_ticks", ParamSchema.ParamType.INT, 0, "0..200"),
                         ParamSchema.optional("slot", ParamSchema.ParamType.INT, -1, "-1..35"),
-                        ParamSchema.optional("target", ParamSchema.ParamType.STRING, "", "len:0..64")
+                        ParamSchema.optional("target", ParamSchema.ParamType.STRING, "", "len:0..64"),
+                        ParamSchema.optional("shots", ParamSchema.ParamType.INT, 1, "1..16")
                 ),
                 new UseItemHandler()
         ));
@@ -429,6 +430,9 @@ public final class InteractionCapabilities {
         private static final String KEY_TARGET_NAME = "use_target_name";
         private static final String KEY_LOS_DEADLINE = "use_los_deadline";
         private static final String KEY_PATH_FOLLOWER = "use_path_follower";
+        private static final String KEY_CROSSBOW_FIRE_NEXT = "use_crossbow_fire_next";
+        private static final String KEY_SHOTS_LEFT = "use_shots_left";
+        private static final String KEY_NEXT_SHOT_TICK = "use_next_shot_tick";
 
         private static final double RANGED_SEARCH_RANGE = 24.0D;
 
@@ -443,10 +447,13 @@ public final class InteractionCapabilities {
             int reqHoldTicks = args.get("hold_ticks") instanceof Number n ? Math.max(0, n.intValue()) : 0;
             int reqSlot = args.get("slot") instanceof Number n ? n.intValue() : -1;
             String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
+            int shots = args.get("shots") instanceof Number n ? Math.max(1, Math.min(16, n.intValue())) : 1;
 
             task.putState(KEY_HAND, hand);
             task.putState(KEY_REQ_HOLD, reqHoldTicks);
             task.putState(KEY_TARGET_NAME, targetName);
+            task.putState(KEY_SHOTS_LEFT, shots);
+            task.putState(KEY_CROSSBOW_FIRE_NEXT, Boolean.FALSE);
 
             // 若指定了远程目标，先校验目标是否存在于 24 格内
             LivingEntity rangedTarget = null;
@@ -506,19 +513,20 @@ public final class InteractionCapabilities {
                 return CapabilityResult.failed((hand == InteractionHand.OFF_HAND ? "副手" : "主手") + "为空，无法使用物品。");
             }
             int holdTicks = reqHoldTicks;
+            boolean isUnchargedCrossbow = stack.is(net.minecraft.world.item.Items.CROSSBOW)
+                    && !net.minecraft.world.item.CrossbowItem.isCharged(stack);
             boolean isChargeableWeapon = stack.is(net.minecraft.world.item.Items.BOW)
                     || stack.is(net.minecraft.world.item.Items.TRIDENT)
-                    || (stack.is(net.minecraft.world.item.Items.CROSSBOW)
-                        && !net.minecraft.world.item.CrossbowItem.isCharged(stack));
-            // 弓/三叉戟/弩在未显式传 hold_ticks 时自动赋予合理默认蓄力时长，避免 0 tick 空拉射不出去
-            if (holdTicks <= 0) {
+                    || isUnchargedCrossbow;
+            // 弓/三叉戟/弩在未显式传 hold_ticks 时自动赋予合理默认蓄力时长（弩自动适配快速装填附魔）
+            if (isUnchargedCrossbow) {
+                int minCharge = net.minecraft.world.item.CrossbowItem.getChargeDuration(stack, player) + 2;
+                holdTicks = Math.max(holdTicks, minCharge);
+            } else if (holdTicks <= 0) {
                 if (stack.is(net.minecraft.world.item.Items.BOW)) {
                     holdTicks = 20;
                 } else if (stack.is(net.minecraft.world.item.Items.TRIDENT)) {
                     holdTicks = 12;
-                } else if (stack.is(net.minecraft.world.item.Items.CROSSBOW)
-                        && !net.minecraft.world.item.CrossbowItem.isCharged(stack)) {
-                    holdTicks = 25;
                 }
             }
             boolean retryOnInterrupt = stack.is(net.minecraft.world.item.Items.SHIELD);
@@ -528,17 +536,28 @@ public final class InteractionCapabilities {
             if (useRes == net.minecraft.world.InteractionResult.FAIL
                     || (isChargeableWeapon && !player.isUsingItem())) {
                 return CapabilityResult.failed("使用 " + stack.getHoverName().getString()
-                        + " 失败（如激流三叉戟需在水中/雨中，弓/弩需箭矢，或当前条件不满足）。");
+                        + " 失败（如激流三叉戟需在水中/雨中，弓/弩需箭矢或副手烟花火箭，或当前条件不满足）。");
             }
             if (holdTicks <= 0 || (!player.isUsingItem() && !retryOnInterrupt)) {
+                int shotsLeft = task.getState(KEY_SHOTS_LEFT, Integer.class) != null
+                        ? task.getState(KEY_SHOTS_LEFT, Integer.class) - 1 : 0;
+                task.putState(KEY_SHOTS_LEFT, shotsLeft);
+                if (shotsLeft > 0) {
+                    task.putState(KEY_STARTED, Boolean.FALSE);
+                    task.putState(KEY_NEXT_SHOT_TICK, ctx.gameTime() + 4L);
+                    return CapabilityResult.accepted(task.uuid(), "已发射 1 发，准备继续连射...");
+                }
                 return CapabilityResult.success("已使用 " + (hand == InteractionHand.OFF_HAND ? "副手" : "主手") + " 物品。");
             }
             task.putState(KEY_STARTED, Boolean.TRUE);
             task.putState(KEY_RELEASE_TICK, ctx.gameTime() + holdTicks);
             task.putState(KEY_HAND, hand);
             task.putState(KEY_RETRY_HOLD, retryOnInterrupt);
+            task.putState(KEY_CROSSBOW_FIRE_NEXT, isUnchargedCrossbow);
             return CapabilityResult.accepted(task.uuid(),
-                    "正在持续使用 " + (hand == InteractionHand.OFF_HAND ? "副手" : "主手") + " 物品（" + holdTicks + " tick）...");
+                    isUnchargedCrossbow
+                            ? ("正在装填弩并准备自动发射（" + holdTicks + " tick）...")
+                            : ("正在持续使用 " + (hand == InteractionHand.OFF_HAND ? "副手" : "主手") + " 物品（" + holdTicks + " tick）..."));
         }
 
         @Override
@@ -553,6 +572,13 @@ public final class InteractionCapabilities {
                     : null;
 
             if (Boolean.FALSE.equals(task.getState(KEY_STARTED, Boolean.class))) {
+                Long nextShotTick = task.getState(KEY_NEXT_SHOT_TICK, Long.class);
+                if (nextShotTick != null && ctx.gameTime() < nextShotTick) {
+                    if (rangedTarget != null) {
+                        aimAtRangedTarget(player, rangedTarget);
+                    }
+                    return false;
+                }
                 HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
                 if (switcher != null && switcher.step(player, ctx.gameTime()) == HandItemSwitcher.Status.ROLLING) {
                     return false;
@@ -594,8 +620,34 @@ public final class InteractionCapabilities {
             }
             Long releaseTick = task.getState(KEY_RELEASE_TICK, Long.class);
             if (releaseTick == null || ctx.gameTime() >= releaseTick) {
+                InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
+                if (hand == null) {
+                    hand = InteractionHand.MAIN_HAND;
+                }
                 if (player.isUsingItem()) {
                     player.releaseUsingItem();
+                }
+                // 弩装填完成后自动补一次右键发射，避免只装填不射击
+                if (Boolean.TRUE.equals(task.getState(KEY_CROSSBOW_FIRE_NEXT, Boolean.class))) {
+                    task.putState(KEY_CROSSBOW_FIRE_NEXT, Boolean.FALSE);
+                    var stack = player.getItemInHand(hand);
+                    if (stack.is(net.minecraft.world.item.Items.CROSSBOW)
+                            && net.minecraft.world.item.CrossbowItem.isCharged(stack)) {
+                        if (rangedTarget != null) {
+                            aimAtRangedTarget(player, rangedTarget);
+                        }
+                        player.swing(hand, true);
+                        player.gameMode.useItem(player, player.level(), stack, hand);
+                    }
+                }
+                int shotsLeft = task.getState(KEY_SHOTS_LEFT, Integer.class) != null
+                        ? task.getState(KEY_SHOTS_LEFT, Integer.class) - 1 : 0;
+                task.putState(KEY_SHOTS_LEFT, shotsLeft);
+                if (shotsLeft > 0 && (targetName == null || targetName.isEmpty() || rangedTarget != null)) {
+                    task.putState(KEY_STARTED, Boolean.FALSE);
+                    task.putState(KEY_NEXT_SHOT_TICK, ctx.gameTime() + 4L);
+                    task.putState(KEY_LOS_DEADLINE, ctx.gameTime() + 80L);
+                    return false;
                 }
                 return true;
             }
