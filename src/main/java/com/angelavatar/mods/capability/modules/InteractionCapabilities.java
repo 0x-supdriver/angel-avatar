@@ -374,6 +374,14 @@ public final class InteractionCapabilities {
             }
             return false;
         }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null) {
+                player.setSprinting(false);
+            }
+        }
     }
 
     private static boolean matchesEntityTarget(net.minecraft.world.entity.Entity e, String targetName) {
@@ -689,8 +697,16 @@ public final class InteractionCapabilities {
         @Override
         public void onCancel(AvatarRuntimeContext ctx, Task task) {
             AngelFakePlayer player = ctx.fakePlayer();
-            if (player != null && player.isUsingItem()) {
+            if (player == null) {
+                return;
+            }
+            if (player.isUsingItem()) {
                 player.stopUsingItem();
+            }
+            player.setSprinting(false);
+            HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+            if (switcher != null) {
+                switcher.cancel(player);
             }
         }
     }

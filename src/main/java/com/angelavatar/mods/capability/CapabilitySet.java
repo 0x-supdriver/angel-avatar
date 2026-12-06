@@ -84,16 +84,23 @@ public final class CapabilitySet {
         if (!entry.enabled()) {
             return CapabilityResult.rejected("能力 " + cap.name() + " 已禁用。");
         }
-        if (entry.state() == CapabilityEntry.State.COOLDOWN) {
-            long remain = Math.max(1L, entry.cooldownUntilTick() - now);
-            return CapabilityResult.rejected("能力 " + cap.name() + " 冷却中，剩余 " + remain + " tick。");
-        }
 
         Map<String, Object> normalizedArgs;
         try {
             normalizedArgs = ParamSchema.validateAndNormalize(cap.paramsSchema(), rawArgs);
         } catch (IllegalArgumentException e) {
             return CapabilityResult.rejected("参数校验失败: " + e.getMessage());
+        }
+
+        // 支持通过通用参数 queue / preempt 控制同通道冲突时是抢占还是进入等待队列顺序执行
+        boolean preempt = cap.interruptible();
+        if (parseOptionalBool(normalizedArgs.get("queue")) == Boolean.TRUE) {
+            preempt = false;
+        } else {
+            Boolean explicitPreempt = parseOptionalBool(normalizedArgs.get("preempt"));
+            if (explicitPreempt != null) {
+                preempt = explicitPreempt;
+            }
         }
 
         // 支持通过通用参数 start_time / end_time / timeout_ticks 指定时间窗
@@ -110,15 +117,16 @@ public final class CapabilitySet {
             }
         }
 
-        // 支持通过通用参数 queue / preempt 控制同通道冲突时是抢占还是进入等待队列顺序执行
-        boolean preempt = cap.interruptible();
-        if (parseOptionalBool(normalizedArgs.get("queue")) == Boolean.TRUE) {
-            preempt = false;
-        } else {
-            Boolean explicitPreempt = parseOptionalBool(normalizedArgs.get("preempt"));
-            if (explicitPreempt != null) {
-                preempt = explicitPreempt;
+        if (entry.state() == CapabilityEntry.State.COOLDOWN) {
+            if (!preempt) {
+                Task queued = new Task(capabilityId, normalizedArgs, resolvedStart, resolvedEnd, false);
+                runtime.enqueue(queued);
+                long remain = Math.max(1L, entry.cooldownUntilTick() - now);
+                return CapabilityResult.accepted(queued.uuid(),
+                        "能力 " + cap.name() + " 冷却中（剩余 " + remain + " tick），已按顺序入队等待冷却结束执行。");
             }
+            long remain = Math.max(1L, entry.cooldownUntilTick() - now);
+            return CapabilityResult.rejected("能力 " + cap.name() + " 冷却中，剩余 " + remain + " tick。");
         }
 
         Task task = new Task(capabilityId, normalizedArgs, resolvedStart, resolvedEnd, preempt);

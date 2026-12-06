@@ -87,7 +87,8 @@ public final class CapabilityFrameworkTest {
         testLocalAStarPreferLadderDescentOver4BlockDrop();
         testAllFourConfigsAndSparseOverrideRoundTrip();
         testQueueParamPreventsPreemptionAndChainsFifo();
-        System.out.println("ALL 22 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testProtectedTaskQueueFifoAndCooldownQueue();
+        System.out.println("ALL 23 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -833,6 +834,72 @@ public final class CapabilityFrameworkTest {
         String schemaJson = set.formatEnabledJsonSchema();
         assertTrue(schemaJson.contains("\"scheduling_hint\""), "导出的能力清单应包含调度提示");
         assertTrue(schemaJson.contains("\"interruptible\":true"), "导出的能力应暴露 interruptible 属性");
+    }
+
+    private static void testProtectedTaskQueueFifoAndCooldownQueue() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        java.util.List<String> events = new java.util.ArrayList<>();
+        int capSelect = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x0A);
+        int capShoot = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x0B);
+
+        registry.register(new Capability(
+                capSelect, "fake_select", "模拟不可打断切槽", CapabilityChannel.HAND, false, true, 0, List.of(),
+                new CapabilityHandler() {
+                    @Override
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        events.add("select:start");
+                        task.putState("n", 0);
+                        return CapabilityResult.accepted(task.uuid(), "switching");
+                    }
+
+                    @Override
+                    public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                        int n = task.getState("n", Integer.class) + 1;
+                        task.putState("n", n);
+                        if (n >= 2) {
+                            events.add("select:done");
+                            return true;
+                        }
+                        return false;
+                    }
+                }));
+
+        registry.register(new Capability(
+                capShoot, "fake_shoot", "模拟可抢占发射（带 3 tick 冷却）", CapabilityChannel.HAND, true, true, 3,
+                List.of(ParamSchema.required("id", ParamSchema.ParamType.STRING)),
+                new CapabilityHandler() {
+                    @Override
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        events.add("shoot:start:" + args.get("id"));
+                        return CapabilityResult.accepted(task.uuid(), "shooting");
+                    }
+
+                    @Override
+                    public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                        events.add("shoot:done:" + task.args().get("id"));
+                        return true;
+                    }
+                }));
+
+        CapabilitySet set = new CapabilitySet("p_protect", registry);
+        FakeContext ctx = new FakeContext("p_protect", set, 1L);
+
+        // 1. 先执行不可打断的 fake_select
+        set.execute(capSelect, Map.of(), ctx, 0L, 0L);
+        // 2. 连发两个默认可抢占的 fake_shoot（即使没传 queue=true，也不得打断 fake_select，且出队时两发不会同 tick 互抢）
+        set.execute(capShoot, Map.of("id", "1"), ctx, 0L, 0L);
+        set.execute(capShoot, Map.of("id", "2"), ctx, 0L, 0L);
+
+        for (long t = 2L; t <= 12L; t++) {
+            ctx.setGameTime(t);
+            set.tick(t, ctx);
+        }
+
+        assertEq(
+                List.of("select:start", "select:done", "shoot:start:1", "shoot:done:1", "shoot:start:2", "shoot:done:2"),
+                events,
+                "不可打断任务后排队的多个任务应严格 FIFO 顺序执行且遵守冷却，不得同 tick 互抢"
+        );
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {

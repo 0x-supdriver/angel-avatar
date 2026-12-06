@@ -59,9 +59,9 @@ public final class InventoryCapabilities {
         registry.register(new Capability(
                 ID_EQUIP,
                 "equip",
-                "拟真逐件穿戴背包中的护甲（带穿甲音效）或将指定槽位物品装备到副手",
+                "拟真逐件穿戴背包中的护甲（带穿甲音效）或将指定槽位物品装备到副手（不可打断，后续同通道动作自动排队等待装备完成）",
                 CapabilityChannel.HAND,
-                true,
+                false,
                 true,
                 10,
                 List.of(

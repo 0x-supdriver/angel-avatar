@@ -182,14 +182,14 @@ public final class RuntimeContext {
                 queueChanged = true;
                 continue;
             }
+            entry.refreshCooldown(gameTime);
+            if (entry.state() == CapabilityEntry.State.COOLDOWN) {
+                continue;
+            }
+            // 已进入 task_q 的任务严格按 FIFO 等待同通道完全空闲，绝不在同 tick 内相互抢占
             Task conflict = findChannelConflict(cap.channel(), set.registry());
             if (conflict != null) {
-                Capability conflictCap = set.registry().findById(conflict.capabilityId()).orElse(null);
-                boolean conflictProtected = conflictCap != null && !conflictCap.interruptible();
-                if (!task.preempt() || conflictProtected) {
-                    continue;
-                }
-                cancelRunningTask(conflict, set, ctx, "被队列中的可打断任务抢占");
+                continue;
             }
 
             pendingIt.remove();
