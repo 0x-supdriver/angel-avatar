@@ -554,21 +554,26 @@ public final class InteractionCapabilities {
             double dx = player.getX() - target.getX();
             double dz = player.getZ() - target.getZ();
             double dist = Math.hypot(dx, dz);
+            double eyeReach = eyeDistanceToBox(player.getEyePosition(), target.getBoundingBox());
+            double maxReach = player.entityInteractionRange();
+            float charge = player.getAttackStrengthScale(0.5F);
             double mobSpeed = target.getDeltaMovement().horizontalDistance();
             double bias = com.angelavatar.mods.config.AvatarConfig.behavior.kiteDistanceBias();
-            // 收敛至原版近战剑距（3.0 格）内的安全拉扯区：2.1 ~ 2.85 格
-            double idealDist = Math.max(2.1D, Math.min(2.85D, 2.2D + mobSpeed * 2.5D + bias));
+            // 仅在攻击蓄力冷却期且贴得过近时做拉扯后退；蓄力快满（>=0.85）或超出 3D 剑距时主动压上进身出刀
+            double retreatDist = Math.max(1.6D, Math.min(2.4D, 1.9D + mobSpeed * 1.5D + bias));
 
             // 平滑面向目标
             float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), target.getEyePosition());
             GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 35.0F, 25.0F);
 
-            // 根据敌怪速度自适应拉扯移动（跳劈滞空期间不倒退，避免跃起后脱离 3.0 格剑距空挥）
             int maxSafeFall = GameInteractionHelper.safeFallHeight(player);
             boolean jumpCrit = Boolean.TRUE.equals(task.getState(KEY_JUMP_CRIT, Boolean.class));
             boolean inCritJump = jumpCrit && !player.onGround();
-            if (!inCritJump && dist < idealDist && dist > 0.01D) {
-                double retreatSpeed = Math.max(0.16D, Math.min(0.24D, mobSpeed * 1.1D + 0.08D));
+            boolean shouldRetreat = !inCritJump && charge < 0.85F && eyeReach < retreatDist && dist > 0.01D;
+            boolean needApproach = eyeReach > maxReach - 0.15D || (charge >= 0.85F && eyeReach > 2.45D);
+
+            if (shouldRetreat) {
+                double retreatSpeed = Math.max(0.15D, Math.min(0.22D, mobSpeed * 1.0D + 0.08D));
                 double nx = dx / dist;
                 double nz = dz / dist;
                 boolean safeBack = GameInteractionHelper.isSafeStep(player.level(),
@@ -594,16 +599,16 @@ public final class InteractionCapabilities {
                 if (player.horizontalCollision && player.onGround()) {
                     player.jumpFromGround();
                 }
-            } else if (dist > 3.0D && dist > 0.01D) {
+            } else if (needApproach && dist > 0.01D) {
                 // 使用统一 PathFollower 3D A* 绕障追近（自动绕墙、爬梯、跳台阶、水中浮起）
                 var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
                 if (follower == null) {
                     follower = new LocalAStarPathfinder.PathFollower();
                     task.putState(KEY_PATH_FOLLOWER, follower);
                 }
-                follower.stepTowards(player, target.position(), !player.hasLineOfSight(target), dist > 5.0D, ctx.gameTime());
+                follower.stepTowards(player, target.position(), !player.hasLineOfSight(target), dist > 4.5D, ctx.gameTime());
             } else if (jumpCrit && !player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D)
-                    && dist > 2.65D && dist > 0.01D) {
+                    && eyeReach > 2.5D && dist > 0.01D) {
                 // 跳劈下落瞬间若略超出剑距，轻微前倾贴近确保暴击命中
                 double nx = -dx / dist;
                 double nz = -dz / dist;
@@ -611,10 +616,7 @@ public final class InteractionCapabilities {
             }
 
             // 按原版武器攻击蓄力条（>= 0.9）且在原版 3D 实体触及距离内（眼睛到目标 AABB 最近点 <= entityInteractionRange）触发挥砍
-            float charge = player.getAttackStrengthScale(0.5F);
             boolean falling = !player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D);
-            double eyeReach = eyeDistanceToBox(player.getEyePosition(), target.getBoundingBox());
-            double maxReach = player.entityInteractionRange();
             if (eyeReach <= maxReach && charge >= 0.9F) {
                 if (jumpCrit && player.onGround()) {
                     player.jumpFromGround();
