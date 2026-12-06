@@ -25,6 +25,8 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Upgraded `use_item` with optional `hold_ticks` (`0..200`) for sustained right-click release (`releaseUsingItem`), enabling bows, crossbows, shields, tridents, and potions.
   - Upgraded boat rowing (`move` while seated in a boat) to replicate vanilla `AbstractBoat.controlBoat()` acceleration, water drag, turning inertia, and left/right paddle animation.
   - Upgraded `place` and `interact_block` to smoothly aim (`smoothLookTowards`) before clicking, and switched `mine` / `bury_shelter` to `player.gameMode.destroyBlock` (real tool durability, harvest tiers, Fortune/Silk Touch drops, hunger exhaustion, and NeoForge `BlockEvent.BreakEvent` claim compatibility).
+- **Nearby Player Held-Item Telemetry**:
+  - `sight_player` (optional `player_hands` map) and `surroundings` now report non-empty `main_hand` / `off_hand` item IDs of nearby players (omitted when empty-handed to stay token-thrifty).
 - **Documentation**:
   - Added a dedicated command manual (`docs/命令手册.md`) linked directly from `README.md`.
 
@@ -46,6 +48,8 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - 升级 `use_item`：新增可选参数 `hold_ticks`（`0..200`）支持按住右键蓄力与到期 `releaseUsingItem()` 释放，正式支持拉弓、蓄弩、举盾、喝药水与三叉戟。
   - 升级坐船划行：复刻原版 `AbstractBoat.controlBoat()` 转向惯性、加速度、水阻与左右船桨联动，不再恒速硬推船体。
   - 升级 `place` 与 `interact_block` 为平滑转头瞄准后再挥手点击；`mine` 与 `bury_shelter` 改用原版 `player.gameMode.destroyBlock`，补齐工具耐久、挖掘等级、时运/精准采集附魔掉落、饥饿消耗与领地保护事件兼容。
+- **视野内玩家主副手物品上报**：
+  - `sight_player`（新增可选 `player_hands` 字段）与 `surroundings` 现会在附近玩家主/副手非空时上报手持物品 ID（空手不发字段，保持省 Token）。
 - **文档完善**：
   - 新增管理员命令手册（`docs/命令手册.md`）并在 `README.md` 显式引入。
 

@@ -196,6 +196,14 @@ public final class TelemetryCollectors {
             info.put("x", round1(e.getX()));
             info.put("y", round1(e.getY()));
             info.put("z", round1(e.getZ()));
+            if (e instanceof Player otherPlayer) {
+                if (!otherPlayer.getMainHandItem().isEmpty()) {
+                    info.put("main_hand", BuiltInRegistries.ITEM.getKey(otherPlayer.getMainHandItem().getItem()).toString());
+                }
+                if (!otherPlayer.getOffhandItem().isEmpty()) {
+                    info.put("off_hand", BuiltInRegistries.ITEM.getKey(otherPlayer.getOffhandItem().getItem()).toString());
+                }
+            }
             list.add(info);
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -211,13 +219,28 @@ public final class TelemetryCollectors {
                 box,
                 p -> p != fake && !(p instanceof AngelFakePlayer)
         );
-        List<String> names = new ArrayList<>();
+        players.sort(java.util.Comparator.comparing(p -> p.getName().getString()));
+        List<String> names = new ArrayList<>(players.size());
+        Map<String, Map<String, String>> playerHands = new LinkedHashMap<>();
         for (Player p : players) {
-            names.add(p.getName().getString());
+            String name = p.getName().getString();
+            names.add(name);
+            Map<String, String> held = new LinkedHashMap<>();
+            if (!p.getMainHandItem().isEmpty()) {
+                held.put("main_hand", BuiltInRegistries.ITEM.getKey(p.getMainHandItem().getItem()).toString());
+            }
+            if (!p.getOffhandItem().isEmpty()) {
+                held.put("off_hand", BuiltInRegistries.ITEM.getKey(p.getOffhandItem().getItem()).toString());
+            }
+            if (!held.isEmpty()) {
+                playerHands.put(name, held);
+            }
         }
-        names.sort(String::compareTo);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("players", names);
+        if (!playerHands.isEmpty()) {
+            out.put("player_hands", playerHands);
+        }
         return out;
     }
 
