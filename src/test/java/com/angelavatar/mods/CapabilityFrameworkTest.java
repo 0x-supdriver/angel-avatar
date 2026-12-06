@@ -85,7 +85,8 @@ public final class CapabilityFrameworkTest {
         testHandItemSwitcherRollSequence();
         testIdleChannelPreemptedByNormalTask();
         testLocalAStarPreferLadderDescentOver4BlockDrop();
-        System.out.println("ALL 20 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testAllFourConfigsAndSparseOverrideRoundTrip();
+        System.out.println("ALL 21 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -694,6 +695,84 @@ public final class CapabilityFrameworkTest {
                 .filter(p -> p.x() == 1 && p.z() == 1 && p.y() >= 1 && p.y() <= 4)
                 .count();
         assertTrue(ladderSteps >= 3, "下 4 格高台应沿梯子逐格下降而非直接跳崖，实际梯子格数=" + ladderSteps);
+    }
+
+    private static void testAllFourConfigsAndSparseOverrideRoundTrip() {
+        try {
+            java.nio.file.Path tmp = java.nio.file.Files.createTempDirectory("angelavatar_cfg_test");
+            try {
+                // 1. 首次零配置加载：应自动创建默认配置（含空 models.yml）而不报错
+                com.angelavatar.mods.config.AvatarConfig.load(tmp);
+                assertEq(0, com.angelavatar.mods.config.AvatarConfig.models.size(), "首次加载默认 models 应为空列表");
+
+                // 2. 保存并重载 common.yml
+                var common = new com.angelavatar.mods.config.ModSettings(40, false, true, 15, "tok_xyz", true);
+                com.angelavatar.mods.config.AvatarConfig.saveCommon(common);
+
+                // 3. 保存并重载 behavior.yml（覆盖全部 21 项含权限、睡觉豁免、5 项待机子开关）
+                var beh = new com.angelavatar.mods.config.BehaviorConfig(
+                        false, 0.50D, false, 9.0D, false, 4000, 2, 0.4D,
+                        true, 5.0D, 12.0D, 0.80D, 0.6D, 2.5D,
+                        com.angelavatar.mods.config.BehaviorConfig.INV_READ_ONLY, false,
+                        true, false, true, false, true
+                );
+                com.angelavatar.mods.config.AvatarConfig.saveBehavior(beh);
+
+                // 4. 保存并重载 telemetry.yml
+                var cols = new java.util.LinkedHashMap<>(com.angelavatar.mods.config.TelemetryConfig.DEFAULTS.collectors());
+                cols.put("pose", new com.angelavatar.mods.config.CollectorPolicy(true, true, true, 3.0D, 0.25D));
+                var tel = new com.angelavatar.mods.config.TelemetryConfig(true, 0.5D, false, 3.0D, 60.0D, cols);
+                com.angelavatar.mods.config.AvatarConfig.saveTelemetry(tel);
+
+                // 5. 保存并重载 models.yml
+                var m1 = new com.angelavatar.mods.config.ModelEntry("测试机", "bot_001", "default", "Notch", "ws://127.0.0.1:6199", "b1", "t1");
+                com.angelavatar.mods.config.AvatarConfig.saveModels(List.of(m1));
+
+                // 6. 保存单实例稀疏覆盖（仅覆写 2 项）
+                var ov = new com.angelavatar.mods.config.AvatarBehaviorOverride();
+                ov.playerInventoryAccess = com.angelavatar.mods.config.BehaviorConfig.INV_OP_ONLY;
+                ov.idlePeekContainer = Boolean.FALSE;
+                com.angelavatar.mods.config.AvatarConfig.saveOverride("bot_001", ov);
+
+                // 重新从磁盘全量 load 验证往返一致
+                com.angelavatar.mods.config.AvatarConfig.load(tmp);
+                assertEq(40, com.angelavatar.mods.config.AvatarConfig.settings.healthLimit(), "common healthLimit 往返");
+                assertEq(false, com.angelavatar.mods.config.AvatarConfig.settings.enablePvp(), "common enablePvp 往返");
+                assertEq("tok_xyz", com.angelavatar.mods.config.AvatarConfig.settings.astrbotToken(), "common token 往返");
+
+                assertEq(com.angelavatar.mods.config.BehaviorConfig.INV_READ_ONLY,
+                        com.angelavatar.mods.config.AvatarConfig.behavior.playerInventoryAccess(), "behavior 背包权限往返");
+                assertEq(false, com.angelavatar.mods.config.AvatarConfig.behavior.exemptFromSleepRatio(), "behavior 睡觉豁免往返");
+                assertEq(false, com.angelavatar.mods.config.AvatarConfig.behavior.idleLookAround(), "behavior 待机张望往返");
+
+                assertEq(true, com.angelavatar.mods.config.AvatarConfig.telemetry.debug(), "telemetry debug 往返");
+                assertEq(3.0D, com.angelavatar.mods.config.AvatarConfig.telemetry.policy("pose").intervalSeconds(), "telemetry pose 周期往返");
+
+                assertEq(1, com.angelavatar.mods.config.AvatarConfig.models.size(), "models 列表往返");
+                assertEq("bot_001", com.angelavatar.mods.config.AvatarConfig.models.get(0).playerId(), "models playerId 往返");
+
+                // 校验稀疏覆盖合并生效：覆写项优先，未覆写项继承全局
+                var eff = com.angelavatar.mods.config.AvatarConfig.effectiveBehavior("bot_001");
+                assertEq(com.angelavatar.mods.config.BehaviorConfig.INV_OP_ONLY, eff.playerInventoryAccess(), "单实例覆写背包权限应生效");
+                assertEq(false, eff.idlePeekContainer(), "单实例覆写翻箱开关应生效");
+                assertEq(true, eff.idleFidgetBag(), "单实例未覆写项应继承全局");
+
+                // 清空覆盖后自动移除条目并完全恢复继承全局
+                com.angelavatar.mods.config.AvatarConfig.saveOverride("bot_001", new com.angelavatar.mods.config.AvatarBehaviorOverride());
+                assertEq(com.angelavatar.mods.config.BehaviorConfig.INV_READ_ONLY,
+                        com.angelavatar.mods.config.AvatarConfig.effectiveBehavior("bot_001").playerInventoryAccess(),
+                        "清空覆写后应恢复继承全局");
+            } finally {
+                // 恢复默认内存态以免影响后续测试
+                com.angelavatar.mods.config.AvatarConfig.settings = com.angelavatar.mods.config.ModSettings.DEFAULTS;
+                com.angelavatar.mods.config.AvatarConfig.behavior = com.angelavatar.mods.config.BehaviorConfig.DEFAULTS;
+                com.angelavatar.mods.config.AvatarConfig.telemetry = com.angelavatar.mods.config.TelemetryConfig.DEFAULTS;
+                com.angelavatar.mods.config.AvatarConfig.overrides.clear();
+                com.angelavatar.mods.config.AvatarConfig.models.clear();
+            }
+        } catch (java.io.IOException e) {
+            throw new AssertionError("配置往返测试 IO 异常: " + e.getMessage(), e);
+        }
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {

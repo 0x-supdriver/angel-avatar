@@ -2,8 +2,11 @@ package com.angelavatar.mods.client;
 
 import java.lang.reflect.Type;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.function.Consumer;
 
 import com.google.gson.reflect.TypeToken;
 
@@ -16,32 +19,46 @@ import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 
 import com.angelavatar.mods.config.AvatarBehaviorOverride;
 import com.angelavatar.mods.config.BehaviorConfig;
+import com.angelavatar.mods.config.CollectorPolicy;
+import com.angelavatar.mods.config.ModSettings;
 import com.angelavatar.mods.config.ModelEntry;
+import com.angelavatar.mods.config.TelemetryConfig;
 import com.angelavatar.mods.network.AngelNetwork;
 
 /**
- * AngelAvatar 原生双端配置与假人管理界面（0 第三方依赖，强制 OP2 权限校验）：
+ * AngelAvatar 原生全功能配置中心（0 第三方依赖，严格 OP2 权限校验）：
  * <ul>
- *   <li>Tab 0：全局行为配置（写回服务端 behavior.yml）</li>
- *   <li>Tab 1：假人管理（models.yml 可视化列表、新增、编辑、热上线与删除）</li>
- *   <li>Tab 2：单实例稀疏配置（仅覆写与全局不同项，未覆写项显示“继承全局”）</li>
+ *   <li>覆盖全部 4 个配置文件（common.yml / behavior.yml / telemetry.yml / models.yml）+ 单实例稀疏覆盖（overrides.json）；</li>
+ *   <li>行为、采集与单实例配置均采用分子 Tab 结构，并严格遵循“一行最多 2 个开关 / 一行 1 个数值”的清爽排版。</li>
  * </ul>
  */
 public final class AngelConfigScreen extends Screen {
 
     private static final Type MODEL_LIST_TYPE = new TypeToken<List<ModelEntry>>() {}.getType();
+    private static final String[] COLLECTOR_NAMES = {
+            "pose", "vitals", "runtime", "hands", "hotbar", "inventory", "world_env", "surroundings", "sight_player"
+    };
 
     private final Screen parent;
     private final boolean offlinePreview;
-    private int activeTab;
+    private int activeTab; // 0=common, 1=behavior, 2=telemetry, 3=models, 4=override
+    private int behaviorSubTab = 0; // 0=生存与寻路, 1=交互与权限, 2=IDLE待机
+    private int telemetrySubTab = 0; // 0=全局与退避, 1=采集器策略
+    private int overrideSubTab = 0; // 0=生存与交互, 1=IDLE待机
+    private int selectedCollectorIdx = 0;
     private String focusPlayerId;
 
-    // 服务端快照工作副本
+    // 4 个配置文件 + 单实例覆盖的工作副本
+    private ModSettings commonDraft;
     private BehaviorConfig globalDraft;
+    private TelemetryConfig.SnapshotDto telemetryDraft;
     private AvatarBehaviorOverride overrideDraft;
     private List<ModelEntry> modelsList;
 
-    // Tab 1（假人管理）表单输入框
+    // common.yml Token 输入框
+    private EditBox boxGlobalToken;
+
+    // models.yml 假人表单输入框
     private int selectedModelIdx = -1;
     private EditBox boxDisplayName;
     private EditBox boxPlayerId;
@@ -51,40 +68,60 @@ public final class AngelConfigScreen extends Screen {
     private EditBox boxAstrbotId;
     private EditBox boxAstrbotToken;
 
+    // 数值行居中文本渲染队列（每帧随 init 刷新）
+    private final List<RowText> rowTexts = new ArrayList<>();
     private String statusBanner = "";
 
-    /** 离线/主菜单预览入口（由 Mods -> Config 调用）。 */
+    private record RowText(int x, int y, String text, int color) {}
+
     public static AngelConfigScreen offline(Screen parent) {
-        return new AngelConfigScreen(parent, true, 0, "", BehaviorConfig.DEFAULTS, new AvatarBehaviorOverride(), List.of());
+        return new AngelConfigScreen(
+                parent, true, 0, "",
+                ModSettings.DEFAULTS, BehaviorConfig.DEFAULTS,
+                TelemetryConfig.DEFAULTS.toSnapshotDto(),
+                new AvatarBehaviorOverride(), List.of()
+        );
     }
 
-    /** 联机/单人世界实时快照入口（由 ConfigSnapshotPayload 调用）。 */
     public static AngelConfigScreen fromSnapshot(Screen parent, AngelNetwork.ConfigSnapshotPayload payload) {
+        ModSettings common = AngelNetwork.GSON.fromJson(payload.commonJson(), ModSettings.class);
+        if (common == null) common = ModSettings.DEFAULTS;
         BehaviorConfig global = AngelNetwork.GSON.fromJson(payload.globalBehaviorJson(), BehaviorConfig.class);
         if (global == null) global = BehaviorConfig.DEFAULTS;
+        TelemetryConfig.SnapshotDto tel = AngelNetwork.GSON.fromJson(payload.telemetryJson(), TelemetryConfig.SnapshotDto.class);
+        if (tel == null) tel = TelemetryConfig.DEFAULTS.toSnapshotDto();
         AvatarBehaviorOverride ov = AngelNetwork.GSON.fromJson(payload.overrideJson(), AvatarBehaviorOverride.class);
         if (ov == null) ov = new AvatarBehaviorOverride();
         List<ModelEntry> models = AngelNetwork.GSON.fromJson(payload.modelsJson(), MODEL_LIST_TYPE);
         if (models == null) models = new ArrayList<>();
-        return new AngelConfigScreen(parent, false, payload.focusTab(), payload.focusPlayerId(), global, ov, models);
+        return new AngelConfigScreen(parent, false, payload.focusTab(), payload.focusPlayerId(),
+                common, global, tel, ov, models);
     }
 
     private AngelConfigScreen(Screen parent, boolean offlinePreview, int activeTab, String focusPlayerId,
-                              BehaviorConfig globalDraft, AvatarBehaviorOverride overrideDraft, List<ModelEntry> models) {
+                              ModSettings commonDraft, BehaviorConfig globalDraft,
+                              TelemetryConfig.SnapshotDto telemetryDraft,
+                              AvatarBehaviorOverride overrideDraft, List<ModelEntry> models) {
         super(Component.literal("AngelAvatar 配置中心（OP2）"));
         this.parent = parent;
         this.offlinePreview = offlinePreview;
-        this.activeTab = Math.max(0, Math.min(2, activeTab));
+        this.activeTab = Math.max(0, Math.min(4, activeTab));
         this.focusPlayerId = focusPlayerId != null ? focusPlayerId : "";
+        this.commonDraft = commonDraft;
         this.globalDraft = globalDraft;
+        this.telemetryDraft = telemetryDraft;
         this.overrideDraft = overrideDraft;
         this.modelsList = new ArrayList<>(models);
         syncSelectedModelIdx();
     }
 
     public void applySnapshot(AngelNetwork.ConfigSnapshotPayload payload) {
+        ModSettings common = AngelNetwork.GSON.fromJson(payload.commonJson(), ModSettings.class);
+        if (common != null) this.commonDraft = common;
         BehaviorConfig global = AngelNetwork.GSON.fromJson(payload.globalBehaviorJson(), BehaviorConfig.class);
         if (global != null) this.globalDraft = global;
+        TelemetryConfig.SnapshotDto tel = AngelNetwork.GSON.fromJson(payload.telemetryJson(), TelemetryConfig.SnapshotDto.class);
+        if (tel != null) this.telemetryDraft = tel;
         AvatarBehaviorOverride ov = AngelNetwork.GSON.fromJson(payload.overrideJson(), AvatarBehaviorOverride.class);
         if (ov != null) this.overrideDraft = ov;
         List<ModelEntry> models = AngelNetwork.GSON.fromJson(payload.modelsJson(), MODEL_LIST_TYPE);
@@ -92,7 +129,7 @@ public final class AngelConfigScreen extends Screen {
         if (payload.focusPlayerId() != null && !payload.focusPlayerId().isEmpty()) {
             this.focusPlayerId = payload.focusPlayerId();
         }
-        this.activeTab = Math.max(0, Math.min(2, payload.focusTab()));
+        this.activeTab = Math.max(0, Math.min(4, payload.focusTab()));
         syncSelectedModelIdx();
         this.statusBanner = "§a已同步服务端最新配置";
         this.rebuildWidgets();
@@ -117,132 +154,313 @@ public final class AngelConfigScreen extends Screen {
     @Override
     protected void init() {
         super.init();
-        int panelW = Math.min(380, this.width - 20);
+        rowTexts.clear();
+        int panelW = Math.min(410, this.width - 16);
         int left = (this.width - panelW) / 2;
-        int top = 16;
 
         if (offlinePreview) {
             this.addRenderableWidget(Button.builder(Component.literal("返回"), b -> onClose())
-                    .bounds(this.width / 2 - 50, this.height / 2 + 24, 100, 20)
-                    .build());
+                    .bounds(this.width / 2 - 50, this.height / 2 + 26, 100, 20).build());
             return;
         }
 
-        // 顶部 3 个标签页
-        int tabW = (panelW - 12) / 3;
-        this.addRenderableWidget(Button.builder(
-                        Component.literal(activeTab == 0 ? "§e[全局行为配置]" : "全局行为配置"),
-                        b -> { activeTab = 0; rebuildWidgets(); })
-                .bounds(left, top + 16, tabW, 20).build());
-        this.addRenderableWidget(Button.builder(
-                        Component.literal(activeTab == 1 ? "§e[假人管理 (" + modelsList.size() + ")]" : "假人管理 (" + modelsList.size() + ")"),
-                        b -> { activeTab = 1; rebuildWidgets(); })
-                .bounds(left + tabW + 6, top + 16, tabW, 20).build());
-        this.addRenderableWidget(Button.builder(
-                        Component.literal(activeTab == 2 ? "§e[单实例覆盖]" : "单实例覆盖"),
-                        b -> {
-                            activeTab = 2;
-                            if (!focusPlayerId.isEmpty()) {
-                                ClientPacketDistributor.sendToServer(new AngelNetwork.RequestConfigPayload(2, focusPlayerId));
-                            } else {
-                                rebuildWidgets();
-                            }
-                        })
-                .bounds(left + (tabW + 6) * 2, top + 16, tabW, 20).build());
-
-        int contentTop = top + 44;
-        switch (activeTab) {
-            case 0 -> initGlobalTab(left, contentTop, panelW);
-            case 1 -> initModelsTab(left, contentTop, panelW);
-            case 2 -> initOverrideTab(left, contentTop, panelW);
+        // 顶层 5 个主 Tab（4 个配置文件 + 单实例覆盖）
+        String[] tabNames = {
+                "通用(common)",
+                "行为(behavior)",
+                "采集(telemetry)",
+                "假人(" + modelsList.size() + ")",
+                "单实例覆盖"
+        };
+        int gap = 4;
+        int tabW = (panelW - gap * (tabNames.length - 1)) / tabNames.length;
+        for (int i = 0; i < tabNames.length; i++) {
+            final int idx = i;
+            String label = (activeTab == i ? "§e[" + tabNames[i] + "]" : tabNames[i]);
+            this.addRenderableWidget(Button.builder(Component.literal(label), b -> {
+                activeTab = idx;
+                if (idx == 4 && !focusPlayerId.isEmpty()) {
+                    ClientPacketDistributor.sendToServer(new AngelNetwork.RequestConfigPayload(4, focusPlayerId));
+                } else {
+                    rebuildWidgets();
+                }
+            }).bounds(left + i * (tabW + gap), 20, tabW, 18).build());
         }
 
-        // 底部关闭按钮
+        int contentTop = 44;
+        switch (activeTab) {
+            case 0 -> initCommonTab(left, contentTop, panelW);
+            case 1 -> initBehaviorTab(left, contentTop, panelW);
+            case 2 -> initTelemetryTab(left, contentTop, panelW);
+            case 3 -> initModelsTab(left, contentTop, panelW);
+            case 4 -> initOverrideTab(left, contentTop, panelW);
+        }
+
         this.addRenderableWidget(Button.builder(Component.literal("关闭"), b -> onClose())
-                .bounds(left + panelW - 60, this.height - 28, 60, 20).build());
+                .bounds(left + panelW - 58, this.height - 26, 58, 20).build());
     }
 
-    // ==================== Tab 0：全局行为配置 ====================
+    // ==================== Tab 0：common.yml ====================
 
-    private void initGlobalTab(int left, int y, int w) {
-        int colW = (w - 8) / 2;
-        int col2 = left + colW + 8;
-        int rowH = 22;
+    private void initCommonTab(int left, int y, int w) {
+        int half = (w - 8) / 2;
+        int row = 22;
 
-        // 左列：生存与交互权限
-        addToggleBtn(left, y, colW, "低血保命反射", globalDraft.survivalReflexEnabled(),
-                v -> globalDraft = withGlobal(v, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
-        addToggleBtn(left, y + rowH, colW, "允许修改地形", globalDraft.allowWorldModify(),
-                v -> globalDraft = withGlobal(null, null, v, null, null, null, null, null, null, null, null, null, null, null, null));
-        addCycleBtn(left, y + rowH * 2, colW,
-                "保命血量线: " + String.format(Locale.ROOT, "%.0f%%", globalDraft.lowHealthRatio() * 100),
-                () -> {
-                    double next = globalDraft.lowHealthRatio() + 0.10D;
-                    if (next > 0.75D) next = 0.20D;
-                    globalDraft = withGlobal(null, Math.round(next * 100.0D) / 100.0D, null, null, null, null, null, null, null, null, null, null, null, null, null);
-                });
-        addToggleBtn(left, y + rowH * 3, colW, "悬崖自动潜行", globalDraft.edgeAutoSneak(),
-                v -> globalDraft = withGlobal(null, null, null, v, null, null, null, null, null, null, null, null, null, null, null));
-        addCycleBtn(left, y + rowH * 4, colW,
-                "玩家背包权限: " + accessLabel(globalDraft.playerInventoryAccess()),
-                () -> {
-                    String next = switch (globalDraft.playerInventoryAccess()) {
-                        case BehaviorConfig.INV_READ_WRITE -> BehaviorConfig.INV_READ_ONLY;
-                        case BehaviorConfig.INV_READ_ONLY -> BehaviorConfig.INV_OP_ONLY;
-                        default -> BehaviorConfig.INV_READ_WRITE;
-                    };
-                    globalDraft = withGlobal(null, null, null, null, null, null, null, null, next, null, null, null, null, null, null);
-                });
-        addToggleBtn(left, y + rowH * 5, colW, "睡觉人数豁免", globalDraft.exemptFromSleepRatio(),
-                v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, v, null, null, null, null, null));
+        // 开关类：一行最多 2 个
+        addToggleBtn(left, y, half, "允许假人 PVP", commonDraft.enablePvp(),
+                v -> commonDraft = new ModSettings(commonDraft.healthLimit(), v, commonDraft.invulnerable(),
+                        commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath()));
+        addToggleBtn(left + half + 8, y, half, "假人无敌模式", commonDraft.invulnerable(),
+                v -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(), v,
+                        commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath()));
 
-        // 右列：IDLE 待机池总控与 5 项子开关
-        addToggleBtn(col2, y, colW, "IDLE 待机总开关", globalDraft.idleFidgetEnabled(),
-                v -> globalDraft = withGlobal(null, null, null, null, null, null, v, null, null, null, null, null, null, null, null));
-        addCycleBtn(col2, y + rowH, colW,
-                "待机触发概率: " + String.format(Locale.ROOT, "%.0f%%", globalDraft.idleFidgetChance() * 100),
-                () -> {
-                    double next = globalDraft.idleFidgetChance() + 0.15D;
-                    if (next > 1.01D) next = 0.20D;
-                    globalDraft = withGlobal(null, null, null, null, null, null, null, Math.min(1.0D, Math.round(next * 100.0D) / 100.0D), null, null, null, null, null, null, null);
-                });
-        addToggleBtn(col2, y + rowH * 2, colW, "待机·低头翻包", globalDraft.idleFidgetBag(),
-                v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, v, null, null, null, null));
-        addToggleBtn(col2, y + rowH * 3, colW, "待机·四处张望", globalDraft.idleLookAround(),
-                v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, v, null, null, null));
-        addToggleBtn(col2, y + rowH * 4, colW, "待机·蹲起小跳", globalDraft.idleCrouchJump(),
-                v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, v, null, null));
-        int halfW = (colW - 4) / 2;
-        addToggleBtn(col2, y + rowH * 5, halfW, "空挥", globalDraft.idleAirSwing(),
-                v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, v, null));
-        addToggleBtn(col2 + halfW + 4, y + rowH * 5, halfW, "翻箱", globalDraft.idlePeekContainer(),
-                v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, null, v));
+        addToggleBtn(left, y + row, half, "死亡不掉落", commonDraft.keepInventoryOnDeath(),
+                v -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
+                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), v));
 
-        // 底部保存
-        this.addRenderableWidget(Button.builder(Component.literal("§a保存全局配置（立即热生效）"), b -> {
+        // 数值类：一行 1 个
+        addNumericRow(left, y + row * 2, w, "血量上限 (health_limit)", commonDraft.healthLimit() + " HP",
+                () -> commonDraft = new ModSettings(Math.max(2, commonDraft.healthLimit() - 2), commonDraft.enablePvp(),
+                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath()),
+                () -> commonDraft = new ModSettings(Math.min(200, commonDraft.healthLimit() + 2), commonDraft.enablePvp(),
+                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath()));
+
+        addNumericRow(left, y + row * 3, w, "无人自动离线 (idle_dura_minu)",
+                commonDraft.idleDuraMinu() == 0 ? "0（不自动离线）" : (commonDraft.idleDuraMinu() + " 分钟"),
+                () -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
+                        commonDraft.invulnerable(), Math.max(0, commonDraft.idleDuraMinu() - 5), currentToken(), commonDraft.keepInventoryOnDeath()),
+                () -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
+                        commonDraft.invulnerable(), Math.min(720, commonDraft.idleDuraMinu() + 5), currentToken(), commonDraft.keepInventoryOnDeath()));
+
+        rowTexts.add(new RowText(left, y + row * 4 + 5, "全局默认 Token:", 0xFFE0E0E0));
+        boxGlobalToken = new EditBox(this.font, left + 92, y + row * 4, w - 92, 18, Component.literal("astrbot_token"));
+        boxGlobalToken.setMaxLength(128);
+        boxGlobalToken.setValue(commonDraft.astrbotToken());
+        this.addRenderableWidget(boxGlobalToken);
+
+        this.addRenderableWidget(Button.builder(Component.literal("§a保存 common.yml"), b -> {
+            ModSettings toSave = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
+                    commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath());
+            commonDraft = toSave;
+            ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
+                    AngelNetwork.SaveConfigPayload.KIND_COMMON, focusPlayerId, AngelNetwork.GSON.toJson(toSave)));
+            statusBanner = "§e正在保存 common.yml...";
+        }).bounds(left, this.height - 26, 130, 20).build());
+    }
+
+    private String currentToken() {
+        return boxGlobalToken != null ? boxGlobalToken.getValue().trim() : commonDraft.astrbotToken();
+    }
+
+    // ==================== Tab 1：behavior.yml（3 个子 Tab） ====================
+
+    private void initBehaviorTab(int left, int y, int w) {
+        addSubTabs(left, y, w, new String[]{"生存与寻路", "交互与权限", "IDLE 待机"}, behaviorSubTab,
+                idx -> { behaviorSubTab = idx; rebuildWidgets(); });
+
+        int sy = y + 24;
+        int half = (w - 8) / 2;
+        int row = 21;
+
+        if (behaviorSubTab == 0) {
+            // 开关类（最多 2 个/行）
+            addToggleBtn(left, sy, half, "低血保命反射", globalDraft.survivalReflexEnabled(),
+                    v -> globalDraft = withGlobal(v, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
+            addToggleBtn(left + half + 8, sy, half, "允许修改地形", globalDraft.allowWorldModify(),
+                    v -> globalDraft = withGlobal(null, null, v, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
+
+            addToggleBtn(left, sy + row, half, "悬崖自动潜行", globalDraft.edgeAutoSneak(),
+                    v -> globalDraft = withGlobal(null, null, null, null, v, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
+
+            // 数值类（1 个/行）
+            addNumericRow(left, sy + row * 2, w, "保命血量阈值",
+                    String.format(Locale.ROOT, "%.0f%%", globalDraft.lowHealthRatio() * 100),
+                    () -> globalDraft = withGlobal(null, clamp(globalDraft.lowHealthRatio() - 0.05D, 0.05D, 0.90D), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null),
+                    () -> globalDraft = withGlobal(null, clamp(globalDraft.lowHealthRatio() + 0.05D, 0.05D, 0.90D), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
+
+            addNumericRow(left, sy + row * 3, w, "保命反射冷却",
+                    String.format(Locale.ROOT, "%.1f 秒", globalDraft.reflexCooldownSeconds()),
+                    () -> globalDraft = withGlobal(null, null, null, Math.max(1.0D, globalDraft.reflexCooldownSeconds() - 1.0D), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null),
+                    () -> globalDraft = withGlobal(null, null, null, Math.min(60.0D, globalDraft.reflexCooldownSeconds() + 1.0D), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
+
+            addNumericRow(left, sy + row * 4, w, "A* 最大扩展节点",
+                    String.valueOf(globalDraft.pathfindingMaxExpansions()),
+                    () -> globalDraft = withGlobal(null, null, null, null, null, Math.max(500, globalDraft.pathfindingMaxExpansions() - 500), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null),
+                    () -> globalDraft = withGlobal(null, null, null, null, null, Math.min(10000, globalDraft.pathfindingMaxExpansions() + 500), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
+
+            addNumericRow(left, sy + row * 5, w, "额外安全落差加成",
+                    globalDraft.maxDropBonus() + " 格",
+                    () -> globalDraft = withGlobal(null, null, null, null, null, null, Math.max(0, globalDraft.maxDropBonus() - 1), null, null, null, null, null, null, null, null, null, null, null, null, null, null),
+                    () -> globalDraft = withGlobal(null, null, null, null, null, null, Math.min(3, globalDraft.maxDropBonus() + 1), null, null, null, null, null, null, null, null, null, null, null, null, null, null));
+
+            addNumericRow(left, sy + row * 6, w, "放风筝距离偏移",
+                    String.format(Locale.ROOT, "%+.1f 格", globalDraft.kiteDistanceBias()),
+                    () -> globalDraft = withGlobal(null, null, null, null, null, null, null, clamp(globalDraft.kiteDistanceBias() - 0.1D, -1.0D, 1.5D), null, null, null, null, null, null, null, null, null, null, null, null, null),
+                    () -> globalDraft = withGlobal(null, null, null, null, null, null, null, clamp(globalDraft.kiteDistanceBias() + 0.1D, -1.0D, 1.5D), null, null, null, null, null, null, null, null, null, null, null, null, null));
+        } else if (behaviorSubTab == 1) {
+            addToggleBtn(left, sy, half, "睡觉人数豁免", globalDraft.exemptFromSleepRatio(),
+                    v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, v, null, null, null, null, null));
+            addCycleBtn(left, sy + row, w,
+                    "普通玩家右键假人背包权限: " + accessLabel(globalDraft.playerInventoryAccess()),
+                    () -> {
+                        String next = switch (globalDraft.playerInventoryAccess()) {
+                            case BehaviorConfig.INV_READ_WRITE -> BehaviorConfig.INV_READ_ONLY;
+                            case BehaviorConfig.INV_READ_ONLY -> BehaviorConfig.INV_OP_ONLY;
+                            default -> BehaviorConfig.INV_READ_WRITE;
+                        };
+                        globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, null, next, null, null, null, null, null, null);
+                    });
+        } else {
+            // IDLE 待机：开关一行最多 2 个
+            addToggleBtn(left, sy, half, "IDLE 待机总开关", globalDraft.idleFidgetEnabled(),
+                    v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, v, null, null, null, null, null, null, null, null, null, null, null, null));
+            addToggleBtn(left + half + 8, sy, half, "待机·低头翻包", globalDraft.idleFidgetBag(),
+                    v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, v, null, null, null, null));
+
+            addToggleBtn(left, sy + row, half, "待机·四处张望", globalDraft.idleLookAround(),
+                    v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, v, null, null, null));
+            addToggleBtn(left + half + 8, sy + row, half, "待机·蹲起小跳", globalDraft.idleCrouchJump(),
+                    v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, v, null, null));
+
+            addToggleBtn(left, sy + row * 2, half, "待机·无害空挥", globalDraft.idleAirSwing(),
+                    v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, v, null));
+            addToggleBtn(left + half + 8, sy + row * 2, half, "待机·翻箱倒柜", globalDraft.idlePeekContainer(),
+                    v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, v));
+
+            // 数值类：一行 1 个
+            addNumericRow(left, sy + row * 3, w, "待机触发概率",
+                    String.format(Locale.ROOT, "%.0f%%", globalDraft.idleFidgetChance() * 100),
+                    () -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, clamp(globalDraft.idleFidgetChance() - 0.05D, 0.0D, 1.0D), null, null, null, null, null, null, null, null, null),
+                    () -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, clamp(globalDraft.idleFidgetChance() + 0.05D, 0.0D, 1.0D), null, null, null, null, null, null, null, null, null));
+
+            addNumericRow(left, sy + row * 4, w, "检查最小间隔",
+                    String.format(Locale.ROOT, "%.1f 秒", globalDraft.idleFidgetIntervalMinSeconds()),
+                    () -> {
+                        double n = Math.max(1.0D, globalDraft.idleFidgetIntervalMinSeconds() - 1.0D);
+                        globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, n, Math.max(n, globalDraft.idleFidgetIntervalMaxSeconds()), null, null, null, null, null, null, null, null, null, null);
+                    },
+                    () -> {
+                        double n = Math.min(120.0D, globalDraft.idleFidgetIntervalMinSeconds() + 1.0D);
+                        globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, n, Math.max(n, globalDraft.idleFidgetIntervalMaxSeconds()), null, null, null, null, null, null, null, null, null, null);
+                    });
+
+            addNumericRow(left, sy + row * 5, w, "检查最大间隔",
+                    String.format(Locale.ROOT, "%.1f 秒", globalDraft.idleFidgetIntervalMaxSeconds()),
+                    () -> {
+                        double n = Math.max(globalDraft.idleFidgetIntervalMinSeconds(), globalDraft.idleFidgetIntervalMaxSeconds() - 2.0D);
+                        globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, n, null, null, null, null, null, null, null, null, null, null);
+                    },
+                    () -> {
+                        double n = Math.min(300.0D, globalDraft.idleFidgetIntervalMaxSeconds() + 2.0D);
+                        globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, n, null, null, null, null, null, null, null, null, null, null);
+                    });
+
+            addNumericRow(left, sy + row * 6, w, "翻找最长时长 (2t/格)",
+                    String.format(Locale.ROOT, "%.1f ~ %.1f 秒", globalDraft.idleFidgetDurationMinSeconds(), globalDraft.idleFidgetDurationMaxSeconds()),
+                    () -> {
+                        double n = Math.max(globalDraft.idleFidgetDurationMinSeconds(), globalDraft.idleFidgetDurationMaxSeconds() - 0.5D);
+                        globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, n, null, null, null, null, null, null, null);
+                    },
+                    () -> {
+                        double n = Math.min(8.0D, globalDraft.idleFidgetDurationMaxSeconds() + 0.5D);
+                        globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, n, null, null, null, null, null, null, null);
+                    });
+        }
+
+        this.addRenderableWidget(Button.builder(Component.literal("§a保存 behavior.yml"), b -> {
             ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
                     AngelNetwork.SaveConfigPayload.KIND_GLOBAL, focusPlayerId, AngelNetwork.GSON.toJson(globalDraft)));
-            this.statusBanner = "§e正在保存全局配置...";
-        }).bounds(left, this.height - 28, 170, 20).build());
+            statusBanner = "§e正在保存 behavior.yml...";
+        }).bounds(left, this.height - 26, 136, 20).build());
     }
 
-    // ==================== Tab 1：假人管理（models.yml 增删改） ====================
+    // ==================== Tab 2：telemetry.yml（2 个子 Tab） ====================
+
+    private void initTelemetryTab(int left, int y, int w) {
+        addSubTabs(left, y, w, new String[]{"全局与退避", "采集器策略"}, telemetrySubTab,
+                idx -> { telemetrySubTab = idx; rebuildWidgets(); });
+
+        int sy = y + 24;
+        int half = (w - 8) / 2;
+        int row = 22;
+
+        if (telemetrySubTab == 0) {
+            addToggleBtn(left, sy, half, "采集调试日志", telemetryDraft.debug(),
+                    v -> telemetryDraft = withTelemetry(v, null, null, null, null, null));
+            addToggleBtn(left + half + 8, sy, half, "空闲指数退避", telemetryDraft.backoffEnabled(),
+                    v -> telemetryDraft = withTelemetry(null, null, v, null, null, null));
+
+            addNumericRow(left, sy + row, w, "最小上报间隔",
+                    String.format(Locale.ROOT, "%.2f 秒", telemetryDraft.minReportIntervalSeconds()),
+                    () -> telemetryDraft = withTelemetry(null, Math.max(0.0D, round2(telemetryDraft.minReportIntervalSeconds() - 0.1D)), null, null, null, null),
+                    () -> telemetryDraft = withTelemetry(null, Math.min(10.0D, round2(telemetryDraft.minReportIntervalSeconds() + 0.1D)), null, null, null, null));
+
+            addNumericRow(left, sy + row * 2, w, "退避倍率",
+                    String.format(Locale.ROOT, "%.1fx", telemetryDraft.backoffMultiplier()),
+                    () -> telemetryDraft = withTelemetry(null, null, null, Math.max(1.0D, round2(telemetryDraft.backoffMultiplier() - 0.5D)), null, null),
+                    () -> telemetryDraft = withTelemetry(null, null, null, Math.min(5.0D, round2(telemetryDraft.backoffMultiplier() + 0.5D)), null, null));
+
+            addNumericRow(left, sy + row * 3, w, "最大退避周期",
+                    String.format(Locale.ROOT, "%.1f 秒", telemetryDraft.maxBackoffIntervalSeconds()),
+                    () -> telemetryDraft = withTelemetry(null, null, null, null, Math.max(5.0D, telemetryDraft.maxBackoffIntervalSeconds() - 5.0D), null),
+                    () -> telemetryDraft = withTelemetry(null, null, null, null, Math.min(120.0D, telemetryDraft.maxBackoffIntervalSeconds() + 5.0D), null));
+        } else {
+            String curName = COLLECTOR_NAMES[selectedCollectorIdx];
+            addCycleBtn(left, sy, w,
+                    "当前采集器 (" + (selectedCollectorIdx + 1) + "/" + COLLECTOR_NAMES.length + "): §e" + curName + " §7(点击切换)",
+                    () -> selectedCollectorIdx = (selectedCollectorIdx + 1) % COLLECTOR_NAMES.length);
+
+            CollectorPolicy pol = telemetryDraft.collectors().getOrDefault(
+                    curName, new CollectorPolicy(false, false, true, 5.0D, 0.5D));
+
+            addToggleBtn(left, sy + row, half, "定期上报 (periodic)", pol.periodic(),
+                    v -> updateCollector(curName, new CollectorPolicy(v, pol.onChange(), pol.queryable(), pol.intervalSeconds(), pol.debounceSeconds())));
+            addToggleBtn(left + half + 8, sy + row, half, "变化上报 (on_change)", pol.onChange(),
+                    v -> updateCollector(curName, new CollectorPolicy(pol.periodic(), v, pol.queryable(), pol.intervalSeconds(), pol.debounceSeconds())));
+
+            addToggleBtn(left, sy + row * 2, half, "主动查询 (queryable)", pol.queryable(),
+                    v -> updateCollector(curName, new CollectorPolicy(pol.periodic(), pol.onChange(), v, pol.intervalSeconds(), pol.debounceSeconds())));
+
+            addNumericRow(left, sy + row * 3, w, "上报周期 (interval)",
+                    String.format(Locale.ROOT, "%.1f 秒", pol.intervalSeconds()),
+                    () -> updateCollector(curName, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), Math.max(0.5D, round2(pol.intervalSeconds() - 1.0D)), pol.debounceSeconds())),
+                    () -> updateCollector(curName, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), Math.min(120.0D, round2(pol.intervalSeconds() + 1.0D)), pol.debounceSeconds())));
+
+            addNumericRow(left, sy + row * 4, w, "防抖窗口 (debounce)",
+                    String.format(Locale.ROOT, "%.2f 秒", pol.debounceSeconds()),
+                    () -> updateCollector(curName, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), pol.intervalSeconds(), Math.max(0.0D, round2(pol.debounceSeconds() - 0.1D)))),
+                    () -> updateCollector(curName, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), pol.intervalSeconds(), Math.min(10.0D, round2(pol.debounceSeconds() + 0.1D)))));
+        }
+
+        this.addRenderableWidget(Button.builder(Component.literal("§a保存 telemetry.yml"), b -> {
+            ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
+                    AngelNetwork.SaveConfigPayload.KIND_TELEMETRY, focusPlayerId, AngelNetwork.GSON.toJson(telemetryDraft)));
+            statusBanner = "§e正在保存 telemetry.yml...";
+        }).bounds(left, this.height - 26, 144, 20).build());
+    }
+
+    private void updateCollector(String name, CollectorPolicy next) {
+        Map<String, CollectorPolicy> copy = new LinkedHashMap<>(telemetryDraft.collectors());
+        copy.put(name, next);
+        telemetryDraft = withTelemetry(null, null, null, null, null, copy);
+    }
+
+    // ==================== Tab 3：models.yml（假人管理） ====================
 
     private void initModelsTab(int left, int y, int w) {
-        int listW = 112;
+        int listW = 114;
         int formX = left + listW + 10;
         int formW = w - listW - 10;
 
-        // 左侧：[+ 新增假人] + 已有假人按钮列表
         this.addRenderableWidget(Button.builder(Component.literal("§a+ 新增假人"), b -> {
             selectedModelIdx = -1;
             int nextNum = modelsList.size() + 1;
             String newId = String.format(Locale.ROOT, "angel_avatar_%03d", nextNum);
             fillModelBoxes(new ModelEntry("天使" + nextNum + "号机", newId, "default", "", "", "", ""));
-            statusBanner = "§e已新建草稿，填写后点击下方【保存并上线】";
+            statusBanner = "§e已新建草稿，填写后点击【保存并上线】";
         }).bounds(left, y, listW, 18).build());
 
-        int maxVisible = Math.min(modelsList.size(), 6);
+        int maxVisible = Math.min(modelsList.size(), 7);
         for (int i = 0; i < maxVisible; i++) {
             final int idx = i;
             ModelEntry m = modelsList.get(i);
@@ -255,10 +473,13 @@ public final class AngelConfigScreen extends Screen {
             }).bounds(left, y + 22 + i * 20, listW, 18).build());
         }
 
-        // 右侧：7 个表单输入框
-        int labelW = 66;
+        int labelW = 64;
         int boxX = formX + labelW;
         int boxW = formW - labelW;
+        String[] labels = {"显示名", "PlayerID", "3D模型名", "2D皮肤名", "WS地址", "BotID", "Token"};
+        for (int i = 0; i < labels.length; i++) {
+            rowTexts.add(new RowText(formX, y + i * 20 + 4, labels[i], 0xFFE0E0E0));
+        }
         boxDisplayName = addLabeledBox(boxX, y, boxW, "显示名");
         boxPlayerId = addLabeledBox(boxX, y + 20, boxW, "PlayerID");
         boxYsmModel = addLabeledBox(boxX, y + 40, boxW, "3D模型名");
@@ -273,7 +494,6 @@ public final class AngelConfigScreen extends Screen {
             fillModelBoxes(new ModelEntry("新假人", "angel_avatar_new", "default", "", "", "", ""));
         }
 
-        // 底部动作按钮
         this.addRenderableWidget(Button.builder(Component.literal("§a保存并上线"), b -> {
             String pid = boxPlayerId.getValue().trim();
             if (pid.isEmpty()) {
@@ -282,25 +502,21 @@ public final class AngelConfigScreen extends Screen {
             }
             ModelEntry entry = new ModelEntry(
                     boxDisplayName.getValue().trim().isEmpty() ? pid : boxDisplayName.getValue().trim(),
-                    pid,
-                    boxYsmModel.getValue().trim(),
-                    boxSkin2d.getValue().trim(),
-                    boxAstrbotUrl.getValue().trim(),
-                    boxAstrbotId.getValue().trim(),
-                    boxAstrbotToken.getValue().trim()
+                    pid, boxYsmModel.getValue().trim(), boxSkin2d.getValue().trim(),
+                    boxAstrbotUrl.getValue().trim(), boxAstrbotId.getValue().trim(), boxAstrbotToken.getValue().trim()
             );
             focusPlayerId = pid;
             ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
                     AngelNetwork.SaveConfigPayload.KIND_MODEL_UPSERT, pid, AngelNetwork.GSON.toJson(entry)));
             statusBanner = "§e正在保存并上线 " + entry.displayName() + "...";
-        }).bounds(left, this.height - 28, 86, 20).build());
+        }).bounds(left, this.height - 26, 84, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("配置此假人"), b -> {
             if (selectedModelIdx >= 0 && selectedModelIdx < modelsList.size()) {
                 focusPlayerId = modelsList.get(selectedModelIdx).playerId();
-                ClientPacketDistributor.sendToServer(new AngelNetwork.RequestConfigPayload(2, focusPlayerId));
+                ClientPacketDistributor.sendToServer(new AngelNetwork.RequestConfigPayload(4, focusPlayerId));
             }
-        }).bounds(left + 92, this.height - 28, 78, 20).build());
+        }).bounds(left + 90, this.height - 26, 76, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("§c删除假人"), b -> {
             String pid = boxPlayerId.getValue().trim();
@@ -309,7 +525,138 @@ public final class AngelConfigScreen extends Screen {
                         AngelNetwork.SaveConfigPayload.KIND_MODEL_DELETE, pid, ""));
                 statusBanner = "§e正在移除假人 " + pid + "...";
             }
-        }).bounds(left + 176, this.height - 28, 70, 20).build());
+        }).bounds(left + 172, this.height - 26, 68, 20).build());
+    }
+
+    // ==================== Tab 4：单实例稀疏覆盖（2 个子 Tab） ====================
+
+    private void initOverrideTab(int left, int y, int w) {
+        if (focusPlayerId.isEmpty()) {
+            rowTexts.add(new RowText(left, y + 10, "§c请先在【假人】页选择假人，或点击假人背包右上角齿轮图标进入。", 0xFFFFFFFF));
+            return;
+        }
+        rowTexts.add(new RowText(left, y + 2, "§b当前假人: " + focusPlayerId + " §7（灰色=继承全局，金色=单实例覆写）", 0xFFFFFFFF));
+        addSubTabs(left, y + 16, w, new String[]{"生存与交互", "IDLE 待机"}, overrideSubTab,
+                idx -> { overrideSubTab = idx; rebuildWidgets(); });
+
+        int sy = y + 40;
+        int half = (w - 8) / 2;
+        int row = 22;
+
+        if (overrideSubTab == 0) {
+            addTriStateBtn(left, sy, half, "低血保命", overrideDraft.survivalReflexEnabled, globalDraft.survivalReflexEnabled(),
+                    v -> overrideDraft.survivalReflexEnabled = v);
+            addTriStateBtn(left + half + 8, sy, half, "修改地形", overrideDraft.allowWorldModify, globalDraft.allowWorldModify(),
+                    v -> overrideDraft.allowWorldModify = v);
+
+            addTriStateBtn(left, sy + row, half, "悬崖潜行", overrideDraft.edgeAutoSneak, globalDraft.edgeAutoSneak(),
+                    v -> overrideDraft.edgeAutoSneak = v);
+            addTriStateBtn(left + half + 8, sy + row, half, "睡觉豁免", overrideDraft.exemptFromSleepRatio, globalDraft.exemptFromSleepRatio(),
+                    v -> overrideDraft.exemptFromSleepRatio = v);
+
+            addCycleBtn(left, sy + row * 2, w,
+                    "背包权限: " + (overrideDraft.playerInventoryAccess == null
+                            ? "§7继承(" + accessLabel(globalDraft.playerInventoryAccess()) + ")"
+                            : "§e覆写:" + accessLabel(overrideDraft.playerInventoryAccess)),
+                    () -> {
+                        if (overrideDraft.playerInventoryAccess == null) overrideDraft.playerInventoryAccess = BehaviorConfig.INV_READ_WRITE;
+                        else if (BehaviorConfig.INV_READ_WRITE.equals(overrideDraft.playerInventoryAccess)) overrideDraft.playerInventoryAccess = BehaviorConfig.INV_READ_ONLY;
+                        else if (BehaviorConfig.INV_READ_ONLY.equals(overrideDraft.playerInventoryAccess)) overrideDraft.playerInventoryAccess = BehaviorConfig.INV_OP_ONLY;
+                        else overrideDraft.playerInventoryAccess = null;
+                    });
+
+            double curLowHp = overrideDraft.lowHealthRatio != null ? overrideDraft.lowHealthRatio : globalDraft.lowHealthRatio();
+            addNumericRow(left, sy + row * 3, w, "保命血量阈值",
+                    (overrideDraft.lowHealthRatio == null ? "§7继承 " : "§e覆写 ") + String.format(Locale.ROOT, "%.0f%%", curLowHp * 100),
+                    () -> overrideDraft.lowHealthRatio = clamp(curLowHp - 0.05D, 0.05D, 0.90D),
+                    () -> overrideDraft.lowHealthRatio = clamp(curLowHp + 0.05D, 0.05D, 0.90D));
+        } else {
+            addTriStateBtn(left, sy, half, "待机总控", overrideDraft.idleFidgetEnabled, globalDraft.idleFidgetEnabled(),
+                    v -> overrideDraft.idleFidgetEnabled = v);
+            addTriStateBtn(left + half + 8, sy, half, "低头翻包", overrideDraft.idleFidgetBag, globalDraft.idleFidgetBag(),
+                    v -> overrideDraft.idleFidgetBag = v);
+
+            addTriStateBtn(left, sy + row, half, "四处张望", overrideDraft.idleLookAround, globalDraft.idleLookAround(),
+                    v -> overrideDraft.idleLookAround = v);
+            addTriStateBtn(left + half + 8, sy + row, half, "蹲起小跳", overrideDraft.idleCrouchJump, globalDraft.idleCrouchJump(),
+                    v -> overrideDraft.idleCrouchJump = v);
+
+            addTriStateBtn(left, sy + row * 2, half, "无害空挥", overrideDraft.idleAirSwing, globalDraft.idleAirSwing(),
+                    v -> overrideDraft.idleAirSwing = v);
+            addTriStateBtn(left + half + 8, sy + row * 2, half, "翻箱倒柜", overrideDraft.idlePeekContainer, globalDraft.idlePeekContainer(),
+                    v -> overrideDraft.idlePeekContainer = v);
+
+            double curChance = overrideDraft.idleFidgetChance != null ? overrideDraft.idleFidgetChance : globalDraft.idleFidgetChance();
+            addNumericRow(left, sy + row * 3, w, "待机触发概率",
+                    (overrideDraft.idleFidgetChance == null ? "§7继承 " : "§e覆写 ") + String.format(Locale.ROOT, "%.0f%%", curChance * 100),
+                    () -> overrideDraft.idleFidgetChance = clamp(curChance - 0.05D, 0.0D, 1.0D),
+                    () -> overrideDraft.idleFidgetChance = clamp(curChance + 0.05D, 0.0D, 1.0D));
+        }
+
+        this.addRenderableWidget(Button.builder(Component.literal("§a保存单实例覆盖"), b -> {
+            ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
+                    AngelNetwork.SaveConfigPayload.KIND_OVERRIDE, focusPlayerId, AngelNetwork.GSON.toJson(overrideDraft)));
+            statusBanner = "§e正在保存 " + focusPlayerId + " 的单实例覆盖...";
+        }).bounds(left, this.height - 26, 118, 20).build());
+
+        this.addRenderableWidget(Button.builder(Component.literal("§e全部恢复继承全局"), b -> {
+            overrideDraft = new AvatarBehaviorOverride();
+            ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
+                    AngelNetwork.SaveConfigPayload.KIND_OVERRIDE, focusPlayerId, AngelNetwork.GSON.toJson(overrideDraft)));
+            statusBanner = "§e已清空覆盖，恢复继承全局配置...";
+        }).bounds(left + 124, this.height - 26, 126, 20).build());
+    }
+
+    // ==================== 通用组件构造 ====================
+
+    private void addSubTabs(int left, int y, int w, String[] names, int active, Consumer<Integer> onPick) {
+        int gap = 4;
+        int sw = (w - gap * (names.length - 1)) / names.length;
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            String label = (active == i ? "§b▸ " + names[i] : "§7" + names[i]);
+            this.addRenderableWidget(Button.builder(Component.literal(label), b -> onPick.accept(idx))
+                    .bounds(left + i * (sw + gap), y, sw, 18).build());
+        }
+    }
+
+    private void addNumericRow(int left, int y, int w, String label, String valText, Runnable onMinus, Runnable onPlus) {
+        rowTexts.add(new RowText(left + 2, y + 5, label, 0xFFE8E8E8));
+        int plusX = left + w - 22;
+        int minusX = plusX - 24;
+        rowTexts.add(new RowText(minusX - 108, y + 5, valText, 0xFFFFFF88));
+        this.addRenderableWidget(Button.builder(Component.literal("-"), b -> { onMinus.run(); rebuildWidgets(); })
+                .bounds(minusX, y, 22, 18).build());
+        this.addRenderableWidget(Button.builder(Component.literal("+"), b -> { onPlus.run(); rebuildWidgets(); })
+                .bounds(plusX, y, 22, 18).build());
+    }
+
+    private void addToggleBtn(int x, int y, int w, String label, boolean cur, Consumer<Boolean> setter) {
+        this.addRenderableWidget(Button.builder(
+                Component.literal(label + ": " + (cur ? "§a开" : "§c关")),
+                b -> { setter.accept(!cur); rebuildWidgets(); }
+        ).bounds(x, y, w, 18).build());
+    }
+
+    private void addTriStateBtn(int x, int y, int w, String label, Boolean ov, boolean globalVal, Consumer<Boolean> setter) {
+        String stateText = (ov == null)
+                ? "§7继承(" + (globalVal ? "开" : "关") + ")"
+                : (ov ? "§e覆写:§a开" : "§e覆写:§c关");
+        this.addRenderableWidget(Button.builder(
+                Component.literal(label + ": " + stateText),
+                b -> {
+                    Boolean next = (ov == null) ? Boolean.TRUE : (ov ? Boolean.FALSE : null);
+                    setter.accept(next);
+                    rebuildWidgets();
+                }
+        ).bounds(x, y, w, 18).build());
+    }
+
+    private void addCycleBtn(int x, int y, int w, String text, Runnable action) {
+        this.addRenderableWidget(Button.builder(Component.literal(text), b -> {
+            action.run();
+            rebuildWidgets();
+        }).bounds(x, y, w, 18).build());
     }
 
     private EditBox addLabeledBox(int x, int y, int w, String hint) {
@@ -330,109 +677,24 @@ public final class AngelConfigScreen extends Screen {
         boxAstrbotToken.setValue(m.astrbotToken());
     }
 
-    // ==================== Tab 2：单实例稀疏覆盖（Override-Only） ====================
-
-    private void initOverrideTab(int left, int y, int w) {
-        if (focusPlayerId.isEmpty()) {
-            return;
-        }
-        int colW = (w - 8) / 2;
-        int col2 = left + colW + 8;
-        int rowH = 22;
-
-        addTriStateBtn(left, y, colW, "低血保命", overrideDraft.survivalReflexEnabled, globalDraft.survivalReflexEnabled(),
-                v -> overrideDraft.survivalReflexEnabled = v);
-        addTriStateBtn(left, y + rowH, colW, "修改地形", overrideDraft.allowWorldModify, globalDraft.allowWorldModify(),
-                v -> overrideDraft.allowWorldModify = v);
-        addTriStateBtn(left, y + rowH * 2, colW, "悬崖潜行", overrideDraft.edgeAutoSneak, globalDraft.edgeAutoSneak(),
-                v -> overrideDraft.edgeAutoSneak = v);
-        addTriStateBtn(left, y + rowH * 3, colW, "睡觉豁免", overrideDraft.exemptFromSleepRatio, globalDraft.exemptFromSleepRatio(),
-                v -> overrideDraft.exemptFromSleepRatio = v);
-        addCycleBtn(left, y + rowH * 4, colW,
-                "背包权限: " + (overrideDraft.playerInventoryAccess == null
-                        ? "§7继承(" + accessLabel(globalDraft.playerInventoryAccess()) + ")"
-                        : "§e" + accessLabel(overrideDraft.playerInventoryAccess)),
-                () -> {
-                    if (overrideDraft.playerInventoryAccess == null) {
-                        overrideDraft.playerInventoryAccess = BehaviorConfig.INV_READ_WRITE;
-                    } else if (BehaviorConfig.INV_READ_WRITE.equals(overrideDraft.playerInventoryAccess)) {
-                        overrideDraft.playerInventoryAccess = BehaviorConfig.INV_READ_ONLY;
-                    } else if (BehaviorConfig.INV_READ_ONLY.equals(overrideDraft.playerInventoryAccess)) {
-                        overrideDraft.playerInventoryAccess = BehaviorConfig.INV_OP_ONLY;
-                    } else {
-                        overrideDraft.playerInventoryAccess = null;
-                    }
-                });
-
-        addTriStateBtn(col2, y, colW, "待机总控", overrideDraft.idleFidgetEnabled, globalDraft.idleFidgetEnabled(),
-                v -> overrideDraft.idleFidgetEnabled = v);
-        addTriStateBtn(col2, y + rowH, colW, "待机·翻包", overrideDraft.idleFidgetBag, globalDraft.idleFidgetBag(),
-                v -> overrideDraft.idleFidgetBag = v);
-        addTriStateBtn(col2, y + rowH * 2, colW, "待机·张望", overrideDraft.idleLookAround, globalDraft.idleLookAround(),
-                v -> overrideDraft.idleLookAround = v);
-        addTriStateBtn(col2, y + rowH * 3, colW, "待机·蹲跳", overrideDraft.idleCrouchJump, globalDraft.idleCrouchJump(),
-                v -> overrideDraft.idleCrouchJump = v);
-        int halfW = (colW - 4) / 2;
-        addTriStateBtn(col2, y + rowH * 4, halfW, "空挥", overrideDraft.idleAirSwing, globalDraft.idleAirSwing(),
-                v -> overrideDraft.idleAirSwing = v);
-        addTriStateBtn(col2 + halfW + 4, y + rowH * 4, halfW, "翻箱", overrideDraft.idlePeekContainer, globalDraft.idlePeekContainer(),
-                v -> overrideDraft.idlePeekContainer = v);
-
-        this.addRenderableWidget(Button.builder(Component.literal("§a保存单实例覆盖"), b -> {
-            ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
-                    AngelNetwork.SaveConfigPayload.KIND_OVERRIDE, focusPlayerId, AngelNetwork.GSON.toJson(overrideDraft)));
-            statusBanner = "§e正在保存 " + focusPlayerId + " 的单实例覆盖...";
-        }).bounds(left, this.height - 28, 116, 20).build());
-
-        this.addRenderableWidget(Button.builder(Component.literal("§e全部恢复继承全局"), b -> {
-            overrideDraft = new AvatarBehaviorOverride();
-            ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
-                    AngelNetwork.SaveConfigPayload.KIND_OVERRIDE, focusPlayerId, AngelNetwork.GSON.toJson(overrideDraft)));
-            statusBanner = "§e已清空覆盖，恢复继承全局配置...";
-        }).bounds(left + 122, this.height - 28, 126, 20).build());
-    }
-
-    private void addToggleBtn(int x, int y, int w, String label, boolean cur, java.util.function.Consumer<Boolean> setter) {
-        this.addRenderableWidget(Button.builder(
-                Component.literal(label + ": " + (cur ? "§a开" : "§c关")),
-                b -> { setter.accept(!cur); rebuildWidgets(); }
-        ).bounds(x, y, w, 18).build());
-    }
-
-    private void addTriStateBtn(int x, int y, int w, String label, Boolean ov, boolean globalVal,
-                                java.util.function.Consumer<Boolean> setter) {
-        String stateText;
-        if (ov == null) {
-            stateText = "§7继承(" + (globalVal ? "开" : "关") + ")";
-        } else {
-            stateText = ov ? "§e覆写:§a开" : "§e覆写:§c关";
-        }
-        this.addRenderableWidget(Button.builder(
-                Component.literal(label + ": " + stateText),
-                b -> {
-                    Boolean next = (ov == null) ? Boolean.TRUE : (ov ? Boolean.FALSE : null);
-                    setter.accept(next);
-                    rebuildWidgets();
-                }
-        ).bounds(x, y, w, 18).build());
-    }
-
-    private void addCycleBtn(int x, int y, int w, String text, Runnable action) {
-        this.addRenderableWidget(Button.builder(Component.literal(text), b -> {
-            action.run();
-            rebuildWidgets();
-        }).bounds(x, y, w, 18).build());
-    }
-
     private static String accessLabel(String access) {
         if (BehaviorConfig.INV_READ_ONLY.equals(access)) return "仅查看";
         if (BehaviorConfig.INV_OP_ONLY.equals(access)) return "仅OP2";
         return "可读可写";
     }
 
+    private static double clamp(double v, double min, double max) {
+        return Math.round(Math.max(min, Math.min(max, v)) * 100.0D) / 100.0D;
+    }
+
+    private static double round2(double v) {
+        return Math.round(v * 100.0D) / 100.0D;
+    }
+
     private BehaviorConfig withGlobal(
-            Boolean reflex, Double lowHp, Boolean worldMod, Boolean edgeSneak,
-            Integer dropBonus, Double kiteBias, Boolean idleEn, Double idleChance,
+            Boolean reflex, Double lowHp, Boolean worldMod, Double reflexCd, Boolean edgeSneak,
+            Integer maxExp, Integer dropBonus, Double kiteBias,
+            Boolean idleEn, Double intMin, Double intMax, Double idleChance, Double durMin, Double durMax,
             String invAccess, Boolean sleepExempt,
             Boolean bag, Boolean look, Boolean crouch, Boolean swing, Boolean peek
     ) {
@@ -441,17 +703,17 @@ public final class AngelConfigScreen extends Screen {
                 reflex != null ? reflex : g.survivalReflexEnabled(),
                 lowHp != null ? lowHp : g.lowHealthRatio(),
                 worldMod != null ? worldMod : g.allowWorldModify(),
-                g.reflexCooldownSeconds(),
+                reflexCd != null ? reflexCd : g.reflexCooldownSeconds(),
                 edgeSneak != null ? edgeSneak : g.edgeAutoSneak(),
-                g.pathfindingMaxExpansions(),
+                maxExp != null ? maxExp : g.pathfindingMaxExpansions(),
                 dropBonus != null ? dropBonus : g.maxDropBonus(),
                 kiteBias != null ? kiteBias : g.kiteDistanceBias(),
                 idleEn != null ? idleEn : g.idleFidgetEnabled(),
-                g.idleFidgetIntervalMinSeconds(),
-                g.idleFidgetIntervalMaxSeconds(),
+                intMin != null ? intMin : g.idleFidgetIntervalMinSeconds(),
+                intMax != null ? intMax : g.idleFidgetIntervalMaxSeconds(),
                 idleChance != null ? idleChance : g.idleFidgetChance(),
-                g.idleFidgetDurationMinSeconds(),
-                g.idleFidgetDurationMaxSeconds(),
+                durMin != null ? durMin : g.idleFidgetDurationMinSeconds(),
+                durMax != null ? durMax : g.idleFidgetDurationMaxSeconds(),
                 invAccess != null ? invAccess : g.playerInventoryAccess(),
                 sleepExempt != null ? sleepExempt : g.exemptFromSleepRatio(),
                 bag != null ? bag : g.idleFidgetBag(),
@@ -462,32 +724,38 @@ public final class AngelConfigScreen extends Screen {
         );
     }
 
+    private TelemetryConfig.SnapshotDto withTelemetry(
+            Boolean debug, Double minInt, Boolean backoffEn, Double backoffMult, Double maxBackoff,
+            Map<String, CollectorPolicy> collectors
+    ) {
+        TelemetryConfig.SnapshotDto t = telemetryDraft;
+        return new TelemetryConfig.SnapshotDto(
+                debug != null ? debug : t.debug(),
+                minInt != null ? minInt : t.minReportIntervalSeconds(),
+                backoffEn != null ? backoffEn : t.backoffEnabled(),
+                backoffMult != null ? backoffMult : t.backoffMultiplier(),
+                maxBackoff != null ? maxBackoff : t.maxBackoffIntervalSeconds(),
+                collectors != null ? collectors : t.collectors()
+        );
+    }
+
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
-        int panelW = Math.min(380, this.width - 20);
+        int panelW = Math.min(410, this.width - 16);
         int left = (this.width - panelW) / 2;
 
         graphics.centeredText(this.font, this.title, this.width / 2, 6, 0xFFFFFFFF);
         if (offlinePreview) {
             graphics.centeredText(this.font, "请进入世界后使用（需 OP2 权限）", this.width / 2, this.height / 2 - 14, 0xFFFFFF55);
-            graphics.centeredText(this.font, "游戏内可通过 Mods->Config、/angela ui 或右键假人打开", this.width / 2, this.height / 2 + 2, 0xFFCCCCCC);
+            graphics.centeredText(this.font, "游戏内可通过 Mods->Config、/angela ui 或假人背包齿轮图标打开", this.width / 2, this.height / 2 + 2, 0xFFCCCCCC);
             return;
         }
-        if (activeTab == 1) {
-            int formX = left + 122;
-            String[] labels = {"显示名", "PlayerID", "3D模型名", "2D皮肤名", "WS地址", "BotID", "Token"};
-            for (int i = 0; i < labels.length; i++) {
-                graphics.text(this.font, labels[i], formX, 64 + i * 20, 0xFFE0E0E0, false);
-            }
-        } else if (activeTab == 2) {
-            String hint = focusPlayerId.isEmpty()
-                    ? "§c请先在【假人管理】选择一个假人，或右键游戏内假人进入"
-                    : "§b当前编辑假人: " + focusPlayerId + " §7（未覆写项自动继承全局默认）";
-            graphics.text(this.font, hint, left, 48, 0xFFFFFFFF, false);
+        for (RowText rt : rowTexts) {
+            graphics.text(this.font, rt.text(), rt.x(), rt.y(), rt.color(), false);
         }
         if (!statusBanner.isEmpty()) {
-            graphics.text(this.font, statusBanner, left, this.height - 42, 0xFFFFFFFF, false);
+            graphics.text(this.font, statusBanner, left, this.height - 40, 0xFFFFFFFF, false);
         }
     }
 

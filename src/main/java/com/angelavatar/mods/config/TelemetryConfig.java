@@ -93,6 +93,71 @@ public final class TelemetryConfig {
         );
     }
 
+    /** 用于网络同步的扁平 JSON 传输对象。 */
+    public record SnapshotDto(
+            boolean debug,
+            double minReportIntervalSeconds,
+            boolean backoffEnabled,
+            double backoffMultiplier,
+            double maxBackoffIntervalSeconds,
+            Map<String, CollectorPolicy> collectors
+    ) {
+        public TelemetryConfig toConfig() {
+            Map<String, CollectorPolicy> merged = new LinkedHashMap<>(DEFAULTS.collectors);
+            if (collectors != null) {
+                merged.putAll(collectors);
+            }
+            return new TelemetryConfig(
+                    debug, minReportIntervalSeconds,
+                    backoffEnabled, backoffMultiplier, maxBackoffIntervalSeconds,
+                    merged
+            );
+        }
+    }
+
+    public SnapshotDto toSnapshotDto() {
+        return new SnapshotDto(
+                debug, minReportIntervalSeconds,
+                backoffEnabled, backoffMultiplier, maxBackoffIntervalSeconds,
+                new LinkedHashMap<>(collectors)
+        );
+    }
+
+    public void save(Path file) {
+        try {
+            if (file.getParent() != null) {
+                Files.createDirectories(file.getParent());
+            }
+            Files.writeString(file, toYamlText(), StandardCharsets.UTF_8);
+            LOGGER.info("已保存数据采集配置：{}", file);
+        } catch (IOException e) {
+            LOGGER.warn("保存数据采集配置 {} 失败：{}", file, e.toString());
+        }
+    }
+
+    public String toYamlText() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# AngelAvatar 数据采集与上报配置（支持 OP2 游戏内实时热更新）\n");
+        sb.append("global:\n");
+        sb.append("  debug: ").append(debug).append('\n');
+        sb.append(String.format(java.util.Locale.ROOT, "  min_report_interval_seconds: %.2f\n", minReportIntervalSeconds));
+        sb.append("  backoff:\n");
+        sb.append("    enabled: ").append(backoffEnabled).append('\n');
+        sb.append(String.format(java.util.Locale.ROOT, "    multiplier: %.2f\n", backoffMultiplier));
+        sb.append(String.format(java.util.Locale.ROOT, "    max_interval_seconds: %.1f\n", maxBackoffIntervalSeconds));
+        sb.append("\ncollectors:\n");
+        for (Map.Entry<String, CollectorPolicy> e : collectors.entrySet()) {
+            CollectorPolicy p = e.getValue();
+            sb.append("  ").append(e.getKey()).append(":\n");
+            sb.append("    periodic: ").append(p.periodic()).append('\n');
+            sb.append("    on_change: ").append(p.onChange()).append('\n');
+            sb.append("    queryable: ").append(p.queryable()).append('\n');
+            sb.append(String.format(java.util.Locale.ROOT, "    interval_seconds: %.1f\n", p.intervalSeconds()));
+            sb.append(String.format(java.util.Locale.ROOT, "    debounce_seconds: %.2f\n", p.debounceSeconds()));
+        }
+        return sb.toString();
+    }
+
     @SuppressWarnings("unchecked")
     public static TelemetryConfig loadOrCreate(Path file) {
         if (!Files.isRegularFile(file)) {

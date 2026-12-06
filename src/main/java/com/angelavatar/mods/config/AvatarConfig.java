@@ -43,6 +43,40 @@ public final class AvatarConfig {
         return ov != null ? ov : new AvatarBehaviorOverride();
     }
 
+    public static void saveCommon(ModSettings next) {
+        if (next == null) {
+            return;
+        }
+        settings = next;
+        if (lastConfigDir != null) {
+            Path file = lastConfigDir.resolve("angelavatar").resolve("common.yml");
+            String text = "# AngelAvatar 通用基础配置（支持 OP2 游戏内实时热更新）\n"
+                    + "health_limit: " + next.healthLimit() + "\n"
+                    + "enable_pvp: " + next.enablePvp() + "\n"
+                    + "invulnerable: " + next.invulnerable() + "\n"
+                    + "keep_inventory_on_death: " + next.keepInventoryOnDeath() + "\n"
+                    + "idle_dura_minu: " + next.idleDuraMinu() + "\n"
+                    + "astrbot_token: " + yamlQuote(next.astrbotToken()) + "\n";
+            try {
+                Files.createDirectories(file.getParent());
+                Files.writeString(file, text, java.nio.charset.StandardCharsets.UTF_8);
+                LOGGER.info("已保存通用配置至 {}", file);
+            } catch (IOException e) {
+                LOGGER.warn("保存 common.yml 失败：{}", e.toString());
+            }
+        }
+    }
+
+    public static void saveTelemetry(TelemetryConfig next) {
+        if (next == null) {
+            return;
+        }
+        telemetry = next;
+        if (lastConfigDir != null) {
+            next.save(lastConfigDir.resolve("angelavatar").resolve("telemetry.yml"));
+        }
+    }
+
     public static void saveBehavior(BehaviorConfig next) {
         if (next == null) {
             return;

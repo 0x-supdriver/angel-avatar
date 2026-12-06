@@ -57,7 +57,9 @@ public final class AngelNetwork {
             boolean isOp2,
             int focusTab,
             String focusPlayerId,
+            String commonJson,
             String globalBehaviorJson,
+            String telemetryJson,
             String overrideJson,
             String modelsJson
     ) implements CustomPacketPayload {
@@ -66,14 +68,27 @@ public final class AngelNetwork {
                 new Type<>(Identifier.fromNamespaceAndPath(AngelAvatarMod.MODID, "config_snapshot"));
 
         public static final StreamCodec<FriendlyByteBuf, ConfigSnapshotPayload> STREAM_CODEC =
-                StreamCodec.composite(
-                        ByteBufCodecs.BOOL, ConfigSnapshotPayload::isOp2,
-                        ByteBufCodecs.VAR_INT, ConfigSnapshotPayload::focusTab,
-                        ByteBufCodecs.STRING_UTF8, ConfigSnapshotPayload::focusPlayerId,
-                        ByteBufCodecs.STRING_UTF8, ConfigSnapshotPayload::globalBehaviorJson,
-                        ByteBufCodecs.STRING_UTF8, ConfigSnapshotPayload::overrideJson,
-                        ByteBufCodecs.STRING_UTF8, ConfigSnapshotPayload::modelsJson,
-                        ConfigSnapshotPayload::new
+                StreamCodec.of(
+                        (buf, p) -> {
+                            buf.writeBoolean(p.isOp2());
+                            buf.writeVarInt(p.focusTab());
+                            buf.writeUtf(p.focusPlayerId(), 128);
+                            buf.writeUtf(p.commonJson(), 65536);
+                            buf.writeUtf(p.globalBehaviorJson(), 65536);
+                            buf.writeUtf(p.telemetryJson(), 65536);
+                            buf.writeUtf(p.overrideJson(), 65536);
+                            buf.writeUtf(p.modelsJson(), 65536);
+                        },
+                        buf -> new ConfigSnapshotPayload(
+                                buf.readBoolean(),
+                                buf.readVarInt(),
+                                buf.readUtf(128),
+                                buf.readUtf(65536),
+                                buf.readUtf(65536),
+                                buf.readUtf(65536),
+                                buf.readUtf(65536),
+                                buf.readUtf(65536)
+                        )
                 );
 
         @Override
@@ -106,7 +121,9 @@ public final class AngelNetwork {
 
     public record SaveConfigPayload(String kind, String targetPlayerId, String jsonPayload) implements CustomPacketPayload {
 
+        public static final String KIND_COMMON = "common";
         public static final String KIND_GLOBAL = "global";
+        public static final String KIND_TELEMETRY = "telemetry";
         public static final String KIND_OVERRIDE = "override";
         public static final String KIND_MODEL_UPSERT = "model_upsert";
         public static final String KIND_MODEL_DELETE = "model_delete";
@@ -163,7 +180,9 @@ public final class AngelNetwork {
                 true,
                 focusTab,
                 focus,
+                GSON.toJson(AvatarConfig.settings),
                 GSON.toJson(AvatarConfig.behavior),
+                GSON.toJson(AvatarConfig.telemetry.toSnapshotDto()),
                 GSON.toJson(ov),
                 GSON.toJson(AvatarConfig.models)
         );
@@ -199,12 +218,33 @@ public final class AngelNetwork {
             MinecraftServer server = sp.level().getServer();
             try {
                 switch (payload.kind()) {
+                    case SaveConfigPayload.KIND_COMMON -> {
+                        com.angelavatar.mods.config.ModSettings next =
+                                GSON.fromJson(payload.jsonPayload(), com.angelavatar.mods.config.ModSettings.class);
+                        if (next != null) {
+                            AvatarConfig.saveCommon(next);
+                            for (var fake : com.angelavatar.mods.entity.AvatarManager.all()) {
+                                fake.setInvulnerable(next.invulnerable());
+                            }
+                            sp.sendSystemMessage(Component.literal("§a[AngelAvatar] 通用配置 (common.yml) 已保存并热生效。"));
+                            sendSnapshotTo(sp, 0, payload.targetPlayerId());
+                        }
+                    }
                     case SaveConfigPayload.KIND_GLOBAL -> {
                         BehaviorConfig next = GSON.fromJson(payload.jsonPayload(), BehaviorConfig.class);
                         if (next != null) {
                             AvatarConfig.saveBehavior(next);
-                            sp.sendSystemMessage(Component.literal("§a[AngelAvatar] 全局行为配置已保存并热生效。"));
-                            sendSnapshotTo(sp, 0, payload.targetPlayerId());
+                            sp.sendSystemMessage(Component.literal("§a[AngelAvatar] 行为配置 (behavior.yml) 已保存并热生效。"));
+                            sendSnapshotTo(sp, 1, payload.targetPlayerId());
+                        }
+                    }
+                    case SaveConfigPayload.KIND_TELEMETRY -> {
+                        com.angelavatar.mods.config.TelemetryConfig.SnapshotDto dto =
+                                GSON.fromJson(payload.jsonPayload(), com.angelavatar.mods.config.TelemetryConfig.SnapshotDto.class);
+                        if (dto != null) {
+                            AvatarConfig.saveTelemetry(dto.toConfig());
+                            sp.sendSystemMessage(Component.literal("§a[AngelAvatar] 采集配置 (telemetry.yml) 已保存并热生效。"));
+                            sendSnapshotTo(sp, 2, payload.targetPlayerId());
                         }
                     }
                     case SaveConfigPayload.KIND_OVERRIDE -> {
@@ -215,7 +255,7 @@ public final class AngelNetwork {
                         sp.sendSystemMessage(Component.literal(cleared
                                 ? "§a[AngelAvatar] 已将假人 " + pid + " 恢复为全部继承全局配置。"
                                 : "§a[AngelAvatar] 假人 " + pid + " 的单实例覆盖配置已保存并热生效。"));
-                        sendSnapshotTo(sp, 2, pid);
+                        sendSnapshotTo(sp, 4, pid);
                     }
                     case SaveConfigPayload.KIND_MODEL_UPSERT -> {
                         ModelEntry entry = GSON.fromJson(payload.jsonPayload(), ModelEntry.class);
@@ -243,7 +283,7 @@ public final class AngelNetwork {
                         }
                         sp.sendSystemMessage(Component.literal("§a[AngelAvatar] 假人 " + entry.displayName()
                                 + " (" + entry.playerId() + ") 已保存并即时生效。"));
-                        sendSnapshotTo(sp, 1, entry.playerId());
+                        sendSnapshotTo(sp, 3, entry.playerId());
                     }
                     case SaveConfigPayload.KIND_MODEL_DELETE -> {
                         String pid = payload.targetPlayerId();
@@ -257,7 +297,7 @@ public final class AngelNetwork {
                             }
                             sp.sendSystemMessage(Component.literal("§e[AngelAvatar] 假人 " + pid + " 已从配置移除并下线。"));
                         }
-                        sendSnapshotTo(sp, 1, "");
+                        sendSnapshotTo(sp, 3, "");
                     }
                     default -> sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 未知的配置保存类型：" + payload.kind()));
                 }

@@ -34,6 +34,12 @@ public final class AvatarMenu extends AbstractContainerMenu {
             EquipmentSlot.LEGS,
             EquipmentSlot.FEET
     };
+    private static final net.minecraft.resources.Identifier[] ARMOR_EMPTY_ICONS = {
+            net.minecraft.world.inventory.InventoryMenu.EMPTY_ARMOR_SLOT_HELMET,
+            net.minecraft.world.inventory.InventoryMenu.EMPTY_ARMOR_SLOT_CHESTPLATE,
+            net.minecraft.world.inventory.InventoryMenu.EMPTY_ARMOR_SLOT_LEGGINGS,
+            net.minecraft.world.inventory.InventoryMenu.EMPTY_ARMOR_SLOT_BOOTS
+    };
 
     private final Container avatarContainer;
     private final String avatarPlayerId;
@@ -64,9 +70,10 @@ public final class AvatarMenu extends AbstractContainerMenu {
         this.canEdit = canEdit;
         this.isOp2 = isOp2;
 
-        // 1. 顶部 4 个护甲槽（容器槽 0..3，x=8,26,44,62, y=18）
+        // 1. 顶部 4 个护甲槽（容器槽 0..3，x=8,26,44,62, y=18，复用原版护甲槽底图图标）
         for (int i = 0; i < 4; i++) {
             final EquipmentSlot reqSlot = ARMOR_SLOTS[i];
+            final net.minecraft.resources.Identifier emptyIcon = ARMOR_EMPTY_ICONS[i];
             addSlot(new Slot(avatarContainer, i, 8 + i * 18, 18) {
                 @Override
                 public boolean mayPlace(ItemStack stack) {
@@ -84,10 +91,15 @@ public final class AvatarMenu extends AbstractContainerMenu {
                 public int getMaxStackSize() {
                     return 1;
                 }
+
+                @Override
+                public net.minecraft.resources.Identifier getNoItemIcon() {
+                    return emptyIcon;
+                }
             });
         }
 
-        // 2. 顶部副手槽（容器槽 4，x=90, y=18）
+        // 2. 顶部副手槽（容器槽 4，x=90, y=18，复用原版副手盾牌底图图标）
         addSlot(new Slot(avatarContainer, 4, 90, 18) {
             @Override
             public boolean mayPlace(ItemStack stack) {
@@ -97,6 +109,11 @@ public final class AvatarMenu extends AbstractContainerMenu {
             @Override
             public boolean mayPickup(Player player) {
                 return canEdit;
+            }
+
+            @Override
+            public net.minecraft.resources.Identifier getNoItemIcon() {
+                return net.minecraft.world.inventory.InventoryMenu.EMPTY_ARMOR_SLOT_SHIELD;
             }
         });
 
