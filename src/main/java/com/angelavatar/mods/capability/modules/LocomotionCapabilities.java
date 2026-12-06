@@ -205,7 +205,7 @@ public final class LocomotionCapabilities {
                 return true;
             }
 
-            // 自动识别坐船状态：转向船体、播放船桨划动动画并向前推进
+            // 自动识别坐船状态：复刻原版 AbstractBoat.controlBoat() 惯性转向、加速度、水阻与左右船桨物理
             if (player.isPassenger() && player.getVehicle() != null
                     && player.getVehicle().getType().toShortString().contains("boat")) {
                 var boat = player.getVehicle();
@@ -214,21 +214,54 @@ public final class LocomotionCapabilities {
                 double bDist = Math.hypot(bdx, bdz);
                 if (bDist <= 1.5D) {
                     if (boat instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ab) {
+                        ab.setInput(false, false, false, false);
                         ab.setPaddleState(false, false);
                     }
-                    boat.setDeltaMovement(0.0D, boat.getDeltaMovement().y, 0.0D);
+                    task.putState("boat_delta_rot", 0.0F);
                     return true;
                 }
-                float yaw = (float) Math.toDegrees(Math.atan2(-bdx, bdz));
-                boat.setYRot(yaw);
-                GameInteractionHelper.smoothLookTowards(player, yaw, 0.0F, 30.0F, 20.0F);
-                if (boat instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ab) {
-                    ab.setPaddleState(true, true);
+                float targetYaw = (float) Math.toDegrees(Math.atan2(-bdx, bdz));
+                float yawDiff = net.minecraft.util.Mth.degreesDifference(boat.getYRot(), targetYaw);
+                boolean inputLeft = yawDiff < -8.0F;
+                boolean inputRight = yawDiff > 8.0F;
+                boolean inputUp = Math.abs(yawDiff) < 55.0F;
+
+                float deltaRot = Optional.ofNullable(task.getState("boat_delta_rot", Float.class)).orElse(0.0F);
+                deltaRot *= 0.9F;
+                if (inputLeft) {
+                    deltaRot -= 1.0F;
                 }
-                double speed = 0.34D;
-                Vec3 vel = new Vec3((bdx / bDist) * speed, boat.getDeltaMovement().y, (bdz / bDist) * speed);
-                boat.setDeltaMovement(vel);
-                boat.move(net.minecraft.world.entity.MoverType.SELF, vel);
+                if (inputRight) {
+                    deltaRot += 1.0F;
+                }
+                deltaRot = net.minecraft.util.Mth.clamp(deltaRot, -6.0F, 6.0F);
+                task.putState("boat_delta_rot", deltaRot);
+
+                float newYaw = boat.getYRot() + deltaRot;
+                boat.setYRot(newYaw);
+                GameInteractionHelper.smoothLookTowards(player, newYaw, 0.0F, 24.0F, 18.0F);
+
+                float accel = 0.0F;
+                if (inputRight != inputLeft && !inputUp) {
+                    accel += 0.005F;
+                }
+                if (inputUp) {
+                    accel += 0.04F;
+                }
+                float rad = newYaw * ((float) Math.PI / 180.0F);
+                double drag = boat.isInWater() ? 0.9D : 0.45D;
+                Vec3 prevVel = boat.getDeltaMovement();
+                Vec3 nextVel = new Vec3(
+                        prevVel.x * drag + net.minecraft.util.Mth.sin(-rad) * accel,
+                        prevVel.y,
+                        prevVel.z * drag + net.minecraft.util.Mth.cos(rad) * accel
+                );
+                if (boat instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ab) {
+                    ab.setInput(inputLeft, inputRight, inputUp, false);
+                    ab.setPaddleState(inputRight || inputUp, inputLeft || inputUp);
+                }
+                boat.setDeltaMovement(nextVel);
+                boat.move(net.minecraft.world.entity.MoverType.SELF, nextVel);
                 return false;
             }
 

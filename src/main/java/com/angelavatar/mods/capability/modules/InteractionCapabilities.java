@@ -41,7 +41,7 @@ public final class InteractionCapabilities {
         registry.register(new Capability(
                 ID_INTERACT_BLOCK,
                 "interact_block",
-                "交互/右键点击指定坐标的方块（如门、按钮、拉杆等）",
+                "平滑转头瞄准并右键点击指定坐标的方块（如门、按钮、拉杆、床等）",
                 CapabilityChannel.HAND,
                 true,
                 true,
@@ -51,7 +51,7 @@ public final class InteractionCapabilities {
                         ParamSchema.required("y", ParamSchema.ParamType.INT, "-64..320"),
                         ParamSchema.required("z", ParamSchema.ParamType.INT, "-30000000..30000000")
                 ),
-                InteractionCapabilities::handleInteractBlock
+                new InteractBlockHandler()
         ));
 
         registry.register(new Capability(
@@ -86,15 +86,16 @@ public final class InteractionCapabilities {
         registry.register(new Capability(
                 ID_USE_ITEM,
                 "use_item",
-                "右键使用主手或副手当前持有的物品",
+                "右键使用主手或副手物品（支持 hold_ticks 持续蓄力/按住，兼容弓/弩/盾牌/药水/三叉戟）",
                 CapabilityChannel.HAND,
                 true,
                 true,
                 10,
                 List.of(
-                        ParamSchema.optional("hand", ParamSchema.ParamType.ENUM, "main", "main|off")
+                        ParamSchema.optional("hand", ParamSchema.ParamType.ENUM, "main", "main|off"),
+                        ParamSchema.optional("hold_ticks", ParamSchema.ParamType.INT, 0, "0..200")
                 ),
-                InteractionCapabilities::handleUseItem
+                new UseItemHandler()
         ));
 
         registry.register(new Capability(
@@ -114,23 +115,53 @@ public final class InteractionCapabilities {
         ));
     }
 
-    private static CapabilityResult handleInteractBlock(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-        AngelFakePlayer player = ctx.fakePlayer();
-        if (player == null) {
-            return CapabilityResult.failed("假人未上线。");
+    /** 拟真交互方块处理器：先平滑转头对准目标方块中心，再挥手调用原版 useItemOn。 */
+    private static final class InteractBlockHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_POS = "ib_pos";
+        private static final String KEY_START = "ib_start";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            int x = ((Number) args.get("x")).intValue();
+            int y = ((Number) args.get("y")).intValue();
+            int z = ((Number) args.get("z")).intValue();
+            BlockPos pos = new BlockPos(x, y, z);
+            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 36.0D) {
+                return CapabilityResult.failed("目标方块距离过远（超过 6 格）。");
+            }
+            task.putState(KEY_POS, pos);
+            task.putState(KEY_START, ctx.gameTime());
+            return CapabilityResult.accepted(task.uuid(), "正在转头并交互方块 (" + x + ", " + y + ", " + z + ")...");
         }
-        int x = ((Number) args.get("x")).intValue();
-        int y = ((Number) args.get("y")).intValue();
-        int z = ((Number) args.get("z")).intValue();
-        BlockPos pos = new BlockPos(x, y, z);
-        if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 36.0D) {
-            return CapabilityResult.failed("目标方块距离过远（超过 6 格）。");
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            BlockPos pos = task.getState(KEY_POS, BlockPos.class);
+            if (player == null || !player.isAlive() || pos == null) {
+                return true;
+            }
+            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 36.0D) {
+                return true;
+            }
+            Vec3 center = Vec3.atCenterOf(pos);
+            float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), center);
+            boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 36.0F, 28.0F);
+            Long startTick = task.getState(KEY_START, Long.class);
+            long elapsed = startTick != null ? (ctx.gameTime() - startTick) : 6L;
+            if (!aimed && elapsed < 6L) {
+                return false;
+            }
+            Level level = player.level();
+            BlockHitResult hit = new BlockHitResult(center, Direction.UP, pos, false);
+            player.swing(InteractionHand.MAIN_HAND, true);
+            player.gameMode.useItemOn(player, level, player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+            return true;
         }
-        Level level = player.level();
-        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
-        player.swing(InteractionHand.MAIN_HAND, true);
-        player.gameMode.useItemOn(player, level, player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
-        return CapabilityResult.success("已交互方块 (" + x + ", " + y + ", " + z + ")。");
     }
 
     private static CapabilityResult handleInteractEntity(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -279,16 +310,59 @@ public final class InteractionCapabilities {
                 .orElse(null);
     }
 
-    private static CapabilityResult handleUseItem(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-        AngelFakePlayer player = ctx.fakePlayer();
-        if (player == null) {
-            return CapabilityResult.failed("假人未上线。");
+    /**
+     * 拟真使用物品处理器：
+     * - {@code hold_ticks == 0}：即时点击使用（雪球/末影珍珠/桶/打火石等）；
+     * - {@code hold_ticks > 0}：持续按住右键蓄力指定 tick（拉弓/蓄弩/举盾/喝药水/三叉戟），
+     *   若物品自动完成（如药水喝完）则提前结束，否则到期调用 {@code player.releaseUsingItem()} 释放。
+     */
+    private static final class UseItemHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_RELEASE_TICK = "use_release_tick";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            String handStr = String.valueOf(args.getOrDefault("hand", "main"));
+            InteractionHand hand = "off".equalsIgnoreCase(handStr) ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+            int holdTicks = args.get("hold_ticks") instanceof Number n ? Math.max(0, n.intValue()) : 0;
+
+            player.swing(hand, true);
+            player.gameMode.useItem(player, player.level(), player.getItemInHand(hand), hand);
+            if (holdTicks <= 0 || !player.isUsingItem()) {
+                return CapabilityResult.success("已使用 " + (hand == InteractionHand.OFF_HAND ? "副手" : "主手") + " 物品。");
+            }
+            task.putState(KEY_RELEASE_TICK, ctx.gameTime() + holdTicks);
+            return CapabilityResult.accepted(task.uuid(),
+                    "正在持续使用 " + (hand == InteractionHand.OFF_HAND ? "副手" : "主手") + " 物品（" + holdTicks + " tick）...");
         }
-        String handStr = String.valueOf(args.getOrDefault("hand", "main"));
-        InteractionHand hand = "off".equalsIgnoreCase(handStr) ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
-        player.swing(hand, true);
-        player.gameMode.useItem(player, player.level(), player.getItemInHand(hand), hand);
-        return CapabilityResult.success("已使用 " + (hand == InteractionHand.OFF_HAND ? "副手" : "主手") + " 物品。");
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            if (!player.isUsingItem()) {
+                return true;
+            }
+            Long releaseTick = task.getState(KEY_RELEASE_TICK, Long.class);
+            if (releaseTick == null || ctx.gameTime() >= releaseTick) {
+                player.releaseUsingItem();
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null && player.isUsingItem()) {
+                player.stopUsingItem();
+            }
+        }
     }
 
     private static final class KiteHandler implements com.angelavatar.mods.capability.CapabilityHandler {

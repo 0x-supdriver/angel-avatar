@@ -82,7 +82,8 @@ public final class CapabilityFrameworkTest {
         testLocalAStarPathfinderAroundWall();
         testLocalAStarBridgeOverGap();
         testLocalAStarClimbLadder();
-        System.out.println("ALL 17 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testHandItemSwitcherRollSequence();
+        System.out.println("ALL 18 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -143,6 +144,20 @@ public final class CapabilityFrameworkTest {
         assertTrue(!path.isEmpty(), "不允许搭桥时，A* 应通过梯子找到到达二层平台 (4,5,0) 的路径");
         var last = path.get(path.size() - 1);
         assertTrue(last.y() >= 4 && last.x() >= 3, "路径终点应登上二层高台，实际: " + last);
+    }
+
+    private static void testHandItemSwitcherRollSequence() {
+        var shortSeq = com.angelavatar.mods.capability.modules.HandItemSwitcher.buildRollSequence(
+                List.of(1, 3, 5), 7, 5);
+        assertEq(List.of(1, 3, 5, 7), shortSeq, "非空中间格不超过上限时应按序全部经过并落在目标格");
+
+        var sampledSeq = com.angelavatar.mods.capability.modules.HandItemSwitcher.buildRollSequence(
+                List.of(1, 2, 4, 6, 8, 10, 12, 15, 20), 25, 4);
+        assertEq(5, sampledSeq.size(), "超过上限时应均匀采样 4 个预览格 + 1 个目标格");
+        assertEq(25, sampledSeq.get(sampledSeq.size() - 1), "末位必须落位目标格 25");
+        for (int i = 1; i < sampledSeq.size(); i++) {
+            assertTrue(sampledSeq.get(i) > sampledSeq.get(i - 1), "轮询序号必须严格递增");
+        }
     }
 
     private static void testLocalAStarBridgeOverGap() {

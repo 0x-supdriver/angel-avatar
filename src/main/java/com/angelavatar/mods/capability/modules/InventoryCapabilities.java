@@ -44,15 +44,15 @@ public final class InventoryCapabilities {
         registry.register(new Capability(
                 ID_SELECT_SLOT,
                 "select_slot",
-                "切换假人快捷栏选中的槽位（0-8）",
+                "按顺序轮询将指定序号格子（0-35）的物品切换至主手第 0 格",
                 CapabilityChannel.HAND,
                 true,
                 true,
                 5,
                 List.of(
-                        ParamSchema.required("slot", ParamSchema.ParamType.INT, "0..8")
+                        ParamSchema.required("slot", ParamSchema.ParamType.INT, "0..35")
                 ),
-                InventoryCapabilities::handleSelectSlot
+                new SelectSlotHandler()
         ));
 
         registry.register(new Capability(
@@ -87,38 +87,70 @@ public final class InventoryCapabilities {
         registry.register(new Capability(
                 ID_EAT,
                 "eat",
-                "安全进食：自动从主副手或快捷栏寻找安全食物进食（跳过腐肉/毒马铃薯/河豚等有害食物）",
+                "安全进食：按顺序轮询切出安全食物并完整咀嚼吃完（跳过腐肉/毒马铃薯/河豚等有害食物）",
                 CapabilityChannel.HAND,
                 true,
                 true,
                 20,
                 List.of(),
-                InventoryCapabilities::handleEat
+                new EatHandler(false)
         ));
 
         registry.register(new Capability(
                 ID_EAT_SLOT,
                 "eat_slot",
-                "强制食用指定快捷栏槽位（0-8）的食物（不做有害食物过滤，支持金苹果/腐肉等）",
+                "强制食用指定格子（0-35）的食物并完整咀嚼吃完（不做有害食物过滤，支持金苹果/腐肉等）",
                 CapabilityChannel.HAND,
                 true,
                 true,
                 20,
                 List.of(
-                        ParamSchema.required("slot", ParamSchema.ParamType.INT, "0..8")
+                        ParamSchema.required("slot", ParamSchema.ParamType.INT, "0..35")
                 ),
-                InventoryCapabilities::handleEatSlot
+                new EatHandler(true)
         ));
     }
 
-    private static CapabilityResult handleSelectSlot(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-        AngelFakePlayer player = ctx.fakePlayer();
-        if (player == null) {
-            return CapabilityResult.failed("假人未上线。");
+    /** 统一轮询切主手处理器：按格子序号逐格翻找并把目标物品落位到主手第 0 格。 */
+    private static final class SelectSlotHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_SWITCH = "select_switch";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            int slot = ((Number) args.get("slot")).intValue();
+            HandItemSwitcher.Session session = HandItemSwitcher.beginBySlot(player, slot);
+            if (session.isNotFound()) {
+                return CapabilityResult.failed("无效的格子序号：" + slot + "。");
+            }
+            if (session.step(player, ctx.gameTime()) == HandItemSwitcher.Status.READY) {
+                return CapabilityResult.success("已将槽位 " + slot + " 物品切至主手。");
+            }
+            task.putState(KEY_SWITCH, session);
+            return CapabilityResult.accepted(task.uuid(), "正在轮询翻找槽位 " + slot + " 物品至主手...");
         }
-        int slot = ((Number) args.get("slot")).intValue();
-        player.getInventory().setSelectedSlot(slot);
-        return CapabilityResult.success("已切换快捷栏至槽位 " + slot + "。");
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            HandItemSwitcher.Session session = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+            if (player == null || !player.isAlive() || session == null) {
+                return true;
+            }
+            return session.step(player, ctx.gameTime()) != HandItemSwitcher.Status.ROLLING;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            HandItemSwitcher.Session session = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+            if (session != null) {
+                session.cancel(player);
+            }
+        }
     }
 
     /** 拟真装备处理器：副手即时切换并挥手；护甲按每 4 tick 逐件穿戴并播放原版穿甲音效。 */
@@ -223,53 +255,122 @@ public final class InventoryCapabilities {
         return CapabilityResult.success(dropAll ? "已丢弃整组主手物品。" : "已丢弃 1 个主手物品。");
     }
 
-    private static CapabilityResult handleEat(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-        AngelFakePlayer player = ctx.fakePlayer();
-        if (player == null) {
-            return CapabilityResult.failed("假人未上线。");
+    /**
+     * 拟真进食处理器：
+     * 1. 通过 {@link HandItemSwitcher} 按序号逐格轮询将目标食物切入主手 0 格（若副手已有安全食物则直接用副手）；
+     * 2. 调用原版 {@code gameMode.useItem} 开始进食；
+     * 3. 持续占用 HAND 通道直至 {@code player.isUsingItem()} 自然完成（完整约 32 tick 咀嚼粒子与音效），避免中途被打断。
+     */
+    private static final class EatHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_SWITCH = "eat_switch";
+        private static final String KEY_HAND = "eat_hand";
+        private static final String KEY_EATING = "eat_started";
+        private static final String KEY_DEADLINE = "eat_deadline";
+        private static final long MAX_EAT_TICKS = 50L;
+
+        private final boolean forceSlot;
+
+        EatHandler(boolean forceSlot) {
+            this.forceSlot = forceSlot;
         }
-        if (!player.canEat(false)) {
-            return CapabilityResult.failed("当前饱食度已满，无需进食。");
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            if (forceSlot) {
+                int slot = ((Number) args.get("slot")).intValue();
+                ItemStack stack = player.getInventory().getItem(slot);
+                if (!isFood(stack)) {
+                    return CapabilityResult.failed("槽位 " + slot + " 不是可食用食物。");
+                }
+                var food = stack.get(DataComponents.FOOD);
+                boolean alwaysEat = food != null && food.canAlwaysEat();
+                if (!player.canEat(alwaysEat)) {
+                    return CapabilityResult.failed("当前饱食度已满且该食物不可强食。");
+                }
+                HandItemSwitcher.Session session = HandItemSwitcher.beginBySlot(player, slot);
+                task.putState(KEY_SWITCH, session);
+                task.putState(KEY_HAND, InteractionHand.MAIN_HAND);
+                task.putState(KEY_EATING, false);
+                task.putState(KEY_DEADLINE, ctx.gameTime() + MAX_EAT_TICKS + 20L);
+                return CapabilityResult.accepted(task.uuid(), "正在轮询切出槽位 " + slot + " 食物并进食...");
+            }
+
+            if (!player.canEat(false)) {
+                return CapabilityResult.failed("当前饱食度已满，无需进食。");
+            }
+            if (isSafeFood(player.getOffhandItem())) {
+                task.putState(KEY_SWITCH, HandItemSwitcher.Session.ready());
+                task.putState(KEY_HAND, InteractionHand.OFF_HAND);
+                task.putState(KEY_EATING, false);
+                task.putState(KEY_DEADLINE, ctx.gameTime() + MAX_EAT_TICKS);
+                return CapabilityResult.accepted(task.uuid(), "正在食用副手安全食物...");
+            }
+            HandItemSwitcher.Session session = HandItemSwitcher.begin(player, InventoryCapabilities::isSafeFood);
+            if (session.isNotFound()) {
+                return CapabilityResult.failed("主副手及背包中未找到安全食物（已跳过有害食物）。");
+            }
+            task.putState(KEY_SWITCH, session);
+            task.putState(KEY_HAND, InteractionHand.MAIN_HAND);
+            task.putState(KEY_EATING, false);
+            task.putState(KEY_DEADLINE, ctx.gameTime() + MAX_EAT_TICKS + 20L);
+            return CapabilityResult.accepted(task.uuid(), "正在轮询切出安全食物并进食...");
         }
-        if (isSafeFood(player.getMainHandItem())) {
-            player.gameMode.useItem(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND);
-            return CapabilityResult.success("正在食用主手安全食物。");
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            Long deadline = task.getState(KEY_DEADLINE, Long.class);
+            if (deadline != null && ctx.gameTime() >= deadline) {
+                player.stopUsingItem();
+                return true;
+            }
+            boolean eating = Boolean.TRUE.equals(task.getState(KEY_EATING, Boolean.class));
+            InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
+            if (hand == null) {
+                hand = InteractionHand.MAIN_HAND;
+            }
+            if (!eating) {
+                HandItemSwitcher.Session session = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+                if (session != null) {
+                    HandItemSwitcher.Status st = session.step(player, ctx.gameTime());
+                    if (st == HandItemSwitcher.Status.ROLLING) {
+                        return false;
+                    }
+                    if (st == HandItemSwitcher.Status.NOT_FOUND) {
+                        return true;
+                    }
+                }
+                ItemStack stack = player.getItemInHand(hand);
+                if (!isFood(stack)) {
+                    return true;
+                }
+                player.gameMode.useItem(player, player.level(), stack, hand);
+                task.putState(KEY_EATING, true);
+                task.putState(KEY_DEADLINE, ctx.gameTime() + MAX_EAT_TICKS);
+                return !player.isUsingItem();
+            }
+            // 等待原版进食计数（约 32 tick）自然结束
+            return !player.isUsingItem();
         }
-        if (isSafeFood(player.getOffhandItem())) {
-            player.gameMode.useItem(player, player.level(), player.getOffhandItem(), InteractionHand.OFF_HAND);
-            return CapabilityResult.success("正在食用副手安全食物。");
-        }
-        Inventory inv = player.getInventory();
-        for (int i = 0; i < 9; i++) {
-            ItemStack stack = inv.getItem(i);
-            if (isSafeFood(stack)) {
-                inv.setSelectedSlot(i);
-                player.gameMode.useItem(player, player.level(), stack, InteractionHand.MAIN_HAND);
-                return CapabilityResult.success("已切换至槽位 " + i + " 并开始进食安全食物。");
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            HandItemSwitcher.Session session = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+            if (session != null) {
+                session.cancel(player);
+            }
+            if (player != null && player.isUsingItem()) {
+                player.stopUsingItem();
             }
         }
-        return CapabilityResult.failed("主副手及快捷栏中未找到安全食物（已跳过有害食物）。");
-    }
-
-    private static CapabilityResult handleEatSlot(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-        AngelFakePlayer player = ctx.fakePlayer();
-        if (player == null) {
-            return CapabilityResult.failed("假人未上线。");
-        }
-        int slot = ((Number) args.get("slot")).intValue();
-        Inventory inv = player.getInventory();
-        ItemStack stack = inv.getItem(slot);
-        if (!isFood(stack)) {
-            return CapabilityResult.failed("槽位 " + slot + " 不是可食用食物。");
-        }
-        var food = stack.get(DataComponents.FOOD);
-        boolean alwaysEat = food != null && food.canAlwaysEat();
-        if (!player.canEat(alwaysEat)) {
-            return CapabilityResult.failed("当前饱食度已满且该食物不可强食。");
-        }
-        inv.setSelectedSlot(slot);
-        player.gameMode.useItem(player, player.level(), stack, InteractionHand.MAIN_HAND);
-        return CapabilityResult.success("已强制食用槽位 " + slot + " 的食物。");
     }
 
     private static boolean isFood(ItemStack stack) {

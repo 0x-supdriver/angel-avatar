@@ -55,7 +55,7 @@ public final class WorldCapabilities {
         registry.register(new Capability(
                 PLACE,
                 "place",
-                "拟真在指定坐标放置方块（5 格内，需依托相邻已有实心支撑面，自动转头并右键放置）",
+                "拟真在指定坐标放置方块（5 格内，轮询切方块到主手、平滑转头瞄准相邻实心支撑面并右键放置）",
                 CapabilityChannel.HAND,
                 true,
                 true,
@@ -65,7 +65,7 @@ public final class WorldCapabilities {
                         ParamSchema.required("y", ParamSchema.ParamType.INT, "-64..320"),
                         ParamSchema.required("z", ParamSchema.ParamType.INT, "-30000000..30000000")
                 ),
-                WorldCapabilities::handlePlace
+                new PlaceHandler()
         ));
 
         registry.register(new Capability(
@@ -83,10 +83,11 @@ public final class WorldCapabilities {
         ));
     }
 
-    /** 拟真逐帧挖掘处理器：转头看向方块、自动切换快捷栏最佳工具、按原版硬度累计裂纹并挥手。 */
+    /** 拟真逐帧挖掘处理器：轮询切出最佳工具、平滑转头看向方块、按原版硬度累计裂纹并挥手。 */
     private static final class MineHandler implements com.angelavatar.mods.capability.CapabilityHandler {
         private static final String KEY_POS = "mine_pos";
         private static final String KEY_PROGRESS = "mine_progress";
+        private static final String KEY_SWITCH = "mine_switch";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -108,6 +109,7 @@ public final class WorldCapabilities {
             }
             task.putState(KEY_POS, pos);
             task.putState(KEY_PROGRESS, 0.0F);
+            task.putState(KEY_SWITCH, HandItemSwitcher.beginBestTool(player, state));
             return CapabilityResult.accepted(task.uuid(), "开始拟真挖掘方块 (" + x + ", " + y + ", " + z + ")。");
         }
 
@@ -128,8 +130,14 @@ public final class WorldCapabilities {
                 level.destroyBlockProgress(player.getId(), pos, -1);
                 return true;
             }
-            SurvivalCapabilities.lookAtPos(player, Vec3.atCenterOf(pos));
-            SurvivalCapabilities.selectBestToolInHotbar(player, state);
+            HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+            if (switcher != null && switcher.step(player, ctx.gameTime()) == HandItemSwitcher.Status.ROLLING) {
+                float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), Vec3.atCenterOf(pos));
+                GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 32.0F, 24.0F);
+                return false;
+            }
+            float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), Vec3.atCenterOf(pos));
+            GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 36.0F, 28.0F);
             if (ctx.gameTime() % 4L == 0L) {
                 player.swing(InteractionHand.MAIN_HAND, true);
             }
@@ -149,6 +157,10 @@ public final class WorldCapabilities {
         @Override
         public void onCancel(AvatarRuntimeContext ctx, Task task) {
             AngelFakePlayer player = ctx.fakePlayer();
+            HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+            if (switcher != null) {
+                switcher.cancel(player);
+            }
             BlockPos pos = task.getState(KEY_POS, BlockPos.class);
             if (player != null && pos != null) {
                 player.level().destroyBlockProgress(player.getId(), pos, -1);
@@ -157,37 +169,15 @@ public final class WorldCapabilities {
     }
 
     /**
-     * 拟真方块放置：仅允许依托相邻已有实心支撑面，自动切方块到主手、转头看向点击面并调用原版 {@code gameMode.useItemOn}。
+     * 拟真方块放置处理器：
+     * 1. 通过 {@link HandItemSwitcher} 按序号轮询切出实心方块到主手第 0 格；
+     * 2. 平滑转头瞄准相邻实心支撑面的点击点；
+     * 3. 挥手调用原版 {@code gameMode.useItemOn} 放置。
      */
-    private static CapabilityResult handlePlace(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-        AngelFakePlayer player = ctx.fakePlayer();
-        if (player == null) {
-            return CapabilityResult.failed("假人未上线。");
-        }
-        int x = ((Number) args.get("x")).intValue();
-        int y = ((Number) args.get("y")).intValue();
-        int z = ((Number) args.get("z")).intValue();
-        BlockPos pos = new BlockPos(x, y, z);
-        if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
-            return CapabilityResult.failed("目标位置距离超过 5 格。");
-        }
-        Level level = player.level();
-        if (!level.getBlockState(pos).canBeReplaced()) {
-            return CapabilityResult.failed("目标位置已有非可替换方块。");
-        }
-        if (RealisticBlockHelper.findSupportFace(level, pos).isEmpty()) {
-            return CapabilityResult.failed("目标位置无相邻实心支撑面，无法放置。");
-        }
-        boolean ok = RealisticBlockHelper.placeBlockRealistically(player, pos, RealisticBlockHelper::isSolidBlockItem);
-        return ok
-                ? CapabilityResult.success("已在 (" + x + ", " + y + ", " + z + ") 放置方块。")
-                : CapabilityResult.failed("背包中没有可放置的实心方块或放置被拦截。");
-    }
-
-    private static final class FishHandler implements com.angelavatar.mods.capability.CapabilityHandler {
-        private static final String KEY_END_TICK = "fish_end_tick";
-        private static final String KEY_CAST_TICK = "fish_cast_tick";
-        private static final String KEY_HAND = "fish_hand";
+    private static final class PlaceHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_POS = "place_pos";
+        private static final String KEY_SWITCH = "place_switch";
+        private static final String KEY_AIM_START = "place_aim_start";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -195,20 +185,112 @@ public final class WorldCapabilities {
             if (player == null) {
                 return CapabilityResult.failed("假人未上线。");
             }
-            InteractionHand hand = selectFishingRod(player);
-            if (hand == null) {
-                return CapabilityResult.failed("主副手及快捷栏中未找到钓鱼竿。");
+            int x = ((Number) args.get("x")).intValue();
+            int y = ((Number) args.get("y")).intValue();
+            int z = ((Number) args.get("z")).intValue();
+            BlockPos pos = new BlockPos(x, y, z);
+            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
+                return CapabilityResult.failed("目标位置距离超过 5 格。");
+            }
+            Level level = player.level();
+            if (!level.getBlockState(pos).canBeReplaced()) {
+                return CapabilityResult.failed("目标位置已有非可替换方块。");
+            }
+            if (RealisticBlockHelper.findSupportFace(level, pos).isEmpty()) {
+                return CapabilityResult.failed("目标位置无相邻实心支撑面，无法放置。");
+            }
+            HandItemSwitcher.Session switcher = HandItemSwitcher.begin(player, RealisticBlockHelper::isSolidBlockItem);
+            if (switcher.isNotFound()) {
+                return CapabilityResult.failed("背包中没有可放置的实心方块。");
+            }
+            task.putState(KEY_POS, pos);
+            task.putState(KEY_SWITCH, switcher);
+            return CapabilityResult.accepted(task.uuid(), "正在轮询切出方块并瞄准放置 (" + x + ", " + y + ", " + z + ")...");
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            BlockPos pos = task.getState(KEY_POS, BlockPos.class);
+            if (player == null || !player.isAlive() || pos == null) {
+                return true;
+            }
+            Level level = player.level();
+            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D || !level.getBlockState(pos).canBeReplaced()) {
+                return true;
+            }
+            var supportOpt = RealisticBlockHelper.findSupportFace(level, pos);
+            if (supportOpt.isEmpty()) {
+                return true;
+            }
+            Vec3 hitLoc = supportOpt.get().hitLocation();
+            float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), hitLoc);
+            boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 36.0F, 28.0F);
+
+            HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+            if (switcher != null) {
+                HandItemSwitcher.Status st = switcher.step(player, ctx.gameTime());
+                if (st == HandItemSwitcher.Status.ROLLING) {
+                    return false;
+                }
+                if (st == HandItemSwitcher.Status.NOT_FOUND) {
+                    return true;
+                }
+            }
+            Long aimStart = task.getState(KEY_AIM_START, Long.class);
+            if (aimStart == null) {
+                task.putState(KEY_AIM_START, ctx.gameTime());
+                aimStart = ctx.gameTime();
+            }
+            if (!aimed && ctx.gameTime() - aimStart < 6L) {
+                return false;
+            }
+            RealisticBlockHelper.placeMainHandOnSupport(player, pos);
+            return true;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+            if (switcher != null) {
+                switcher.cancel(player);
+            }
+        }
+    }
+
+    private static final class FishHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_END_TICK = "fish_end_tick";
+        private static final String KEY_CAST_TICK = "fish_cast_tick";
+        private static final String KEY_HAND = "fish_hand";
+        private static final String KEY_SWITCH = "fish_switch";
+        private static final String KEY_CASTED = "fish_casted";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
             }
             int maxDur = args.get("max_duration_ticks") instanceof Number n ? n.intValue() : 600;
-            task.putState(KEY_END_TICK, ctx.gameTime() + maxDur);
-            task.putState(KEY_CAST_TICK, ctx.gameTime());
-            task.putState(KEY_HAND, hand);
-
-            if (player.fishing == null) {
-                player.swing(hand, true);
-                player.gameMode.useItem(player, player.level(), player.getItemInHand(hand), hand);
+            if (player.getOffhandItem().getItem() instanceof net.minecraft.world.item.FishingRodItem) {
+                task.putState(KEY_HAND, InteractionHand.OFF_HAND);
+                task.putState(KEY_SWITCH, HandItemSwitcher.Session.ready());
+            } else {
+                HandItemSwitcher.Session switcher = HandItemSwitcher.begin(
+                        player, s -> s.getItem() instanceof net.minecraft.world.item.FishingRodItem);
+                if (switcher.isNotFound()) {
+                    return CapabilityResult.failed("主副手及背包中未找到钓鱼竿。");
+                }
+                task.putState(KEY_HAND, InteractionHand.MAIN_HAND);
+                task.putState(KEY_SWITCH, switcher);
             }
-            return CapabilityResult.accepted(task.uuid(), "已抛竿，等待浮标咬钩（最长 " + maxDur + " tick）。");
+            task.putState(KEY_END_TICK, ctx.gameTime() + maxDur);
+            task.putState(KEY_CASTED, player.fishing != null);
+            if (player.fishing != null) {
+                task.putState(KEY_CAST_TICK, ctx.gameTime());
+            }
+            return CapabilityResult.accepted(task.uuid(), "正在轮询切出鱼竿并抛竿等待浮标咬钩（最长 " + maxDur + " tick）。");
         }
 
         @Override
@@ -220,6 +302,26 @@ public final class WorldCapabilities {
             InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
             if (hand == null) {
                 hand = InteractionHand.MAIN_HAND;
+            }
+            boolean casted = Boolean.TRUE.equals(task.getState(KEY_CASTED, Boolean.class));
+            if (!casted) {
+                HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+                if (switcher != null) {
+                    HandItemSwitcher.Status st = switcher.step(player, ctx.gameTime());
+                    if (st == HandItemSwitcher.Status.ROLLING) {
+                        return false;
+                    }
+                    if (st == HandItemSwitcher.Status.NOT_FOUND) {
+                        return true;
+                    }
+                }
+                if (player.fishing == null) {
+                    player.swing(hand, true);
+                    player.gameMode.useItem(player, player.level(), player.getItemInHand(hand), hand);
+                }
+                task.putState(KEY_CASTED, true);
+                task.putState(KEY_CAST_TICK, ctx.gameTime());
+                return false;
             }
             Long endTick = task.getState(KEY_END_TICK, Long.class);
             Long castTick = task.getState(KEY_CAST_TICK, Long.class);
@@ -244,6 +346,10 @@ public final class WorldCapabilities {
         @Override
         public void onCancel(AvatarRuntimeContext ctx, Task task) {
             AngelFakePlayer player = ctx.fakePlayer();
+            HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+            if (switcher != null) {
+                switcher.cancel(player);
+            }
             if (player != null && player.fishing != null) {
                 InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
                 reelIn(player, hand != null ? hand : InteractionHand.MAIN_HAND);
@@ -256,23 +362,6 @@ public final class WorldCapabilities {
                 player.swing(hand, true);
                 player.gameMode.useItem(player, player.level(), rod, hand);
             }
-        }
-
-        private static InteractionHand selectFishingRod(AngelFakePlayer player) {
-            if (player.getMainHandItem().getItem() instanceof net.minecraft.world.item.FishingRodItem) {
-                return InteractionHand.MAIN_HAND;
-            }
-            if (player.getOffhandItem().getItem() instanceof net.minecraft.world.item.FishingRodItem) {
-                return InteractionHand.OFF_HAND;
-            }
-            Inventory inv = player.getInventory();
-            for (int i = 0; i < 9; i++) {
-                if (inv.getItem(i).getItem() instanceof net.minecraft.world.item.FishingRodItem) {
-                    inv.setSelectedSlot(i);
-                    return InteractionHand.MAIN_HAND;
-                }
-            }
-            return null;
         }
     }
 }

@@ -84,33 +84,20 @@ public final class RealisticBlockHelper {
     }
 
     /**
-     * 将满足条件的方块物品从背包（0–35 格）切至主手快捷栏；若在主背包（9–35），则与快捷栏空位或第 8 格交换。
+     * 将满足条件的方块物品从背包（0–35 格）切至主手第 0 格（与 {@link HandItemSwitcher} 统一主手槽位约定）。
      *
-     * @return 主手槽位（0–8），未找到返回 {@code -1}
+     * @return 主手槽位（0），未找到返回 {@code -1}
      */
     public static int bringBlockToMainHand(AngelFakePlayer player, Predicate<ItemStack> matcher) {
         Inventory inv = player.getInventory();
-        int current = inv.getSelectedSlot();
-        if (current >= 0 && current < 9 && matcher.test(inv.getItem(current))) {
-            return current;
+        inv.setSelectedSlot(HandItemSwitcher.MAIN_HAND_SLOT);
+        if (matcher.test(inv.getItem(HandItemSwitcher.MAIN_HAND_SLOT))) {
+            return HandItemSwitcher.MAIN_HAND_SLOT;
         }
-        for (int i = 0; i < 9; i++) {
+        for (int i = 1; i < 36; i++) {
             if (matcher.test(inv.getItem(i))) {
-                inv.setSelectedSlot(i);
-                return i;
-            }
-        }
-        for (int i = 9; i < 36; i++) {
-            if (matcher.test(inv.getItem(i))) {
-                int targetHotbar = findEmptyHotbarSlot(inv);
-                if (targetHotbar < 0) {
-                    targetHotbar = 8;
-                }
-                ItemStack prev = inv.getItem(targetHotbar).copy();
-                inv.setItem(targetHotbar, inv.getItem(i).copy());
-                inv.setItem(i, prev);
-                inv.setSelectedSlot(targetHotbar);
-                return targetHotbar;
+                HandItemSwitcher.swapSlots(inv, HandItemSwitcher.MAIN_HAND_SLOT, i);
+                return HandItemSwitcher.MAIN_HAND_SLOT;
             }
         }
         return -1;
@@ -124,8 +111,32 @@ public final class RealisticBlockHelper {
     }
 
     /**
+     * 在主手第 0 格已就绪目标方块的前提下，直接对真实相邻支撑面调用原版 {@code gameMode.useItemOn} 放置。
+     */
+    public static boolean placeMainHandOnSupport(AngelFakePlayer player, BlockPos targetPos) {
+        Level level = player.level();
+        if (!level.getBlockState(targetPos).canBeReplaced()) {
+            return false;
+        }
+        Optional<SupportFace> supportOpt = findSupportFace(level, targetPos);
+        if (supportOpt.isEmpty()) {
+            return false;
+        }
+        SupportFace support = supportOpt.get();
+        player.getInventory().setSelectedSlot(HandItemSwitcher.MAIN_HAND_SLOT);
+        ItemStack mainHand = player.getMainHandItem();
+        if (mainHand.isEmpty()) {
+            return false;
+        }
+        BlockHitResult hit = new BlockHitResult(support.hitLocation(), support.clickFace(), support.supportPos(), false);
+        player.swing(InteractionHand.MAIN_HAND, true);
+        InteractionResult res = player.gameMode.useItemOn(player, level, mainHand, InteractionHand.MAIN_HAND, hit);
+        return res.consumesAction() || !level.getBlockState(targetPos).canBeReplaced();
+    }
+
+    /**
      * 通过原版 {@code gameMode.useItemOn} 拟真放置方块：
-     * 切方块到主手 → 查找真实相邻支撑面 → 转头看向点击面 → 挥手右键放置。
+     * 切方块到主手第 0 格 → 查找真实相邻支撑面 → 转头看向点击面 → 挥手右键放置。
      */
     public static boolean placeBlockRealistically(
             AngelFakePlayer player,
@@ -148,11 +159,7 @@ public final class RealisticBlockHelper {
         float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), support.hitLocation());
         GameInteractionHelper.applyLook(player, angles[0], angles[1]);
 
-        ItemStack mainHand = player.getMainHandItem();
-        BlockHitResult hit = new BlockHitResult(support.hitLocation(), support.clickFace(), support.supportPos(), false);
-        player.swing(InteractionHand.MAIN_HAND, true);
-        InteractionResult res = player.gameMode.useItemOn(player, level, mainHand, InteractionHand.MAIN_HAND, hit);
-        return res.consumesAction() || !level.getBlockState(targetPos).canBeReplaced();
+        return placeMainHandOnSupport(player, targetPos);
     }
 
     private static int findEmptyHotbarSlot(Inventory inv) {

@@ -19,8 +19,12 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Upgraded the local 3D A* pathfinder with `CELL_CLIMBABLE` (`#minecraft:climbable`: ladders, vines, scaffolding) for vertical climbing and dismounting.
   - Unified movement physics (`stepTowards`) across all locomotion primitives (`move`, `sneak_move`, `follow`, `wander`, `flee`) to support automatic 1-block step-up jumping, ladder climbing/descending, and water buoyancy to prevent drowning.
   - Enhanced `wander` with optional `anchor=home|self`, `center_x`, and `center_z` parameters so avatars patrol around home and automatically return when outside the configured radius.
-- **Vanilla-Faithful Mining Realism**:
-  - Switched `mine` and `bury_shelter` block breaking from `level.destroyBlock` to `player.gameMode.destroyBlock`, enabling real tool durability consumption, harvest-tier checks, Fortune/Silk Touch enchantment drops, hunger exhaustion, and NeoForge `BlockEvent.BreakEvent` claim-protection compatibility.
+- **Vanilla-Faithful Execution Realism & Animation-vs-Minecraft Hand Switcher**:
+  - Added a unified `HandItemSwitcher` hook locking the avatar's main hand to hotbar slot `0` and sequentially rolling through indexed inventory slots (`1..35`) via lossless 2-slot swaps until the target item lands in hand (applied to `select_slot`, `eat`, `eat_slot`, `place`, `mine`, `fish`).
+  - Upgraded `eat` / `eat_slot` to hold the `HAND` channel for the full ~32-tick vanilla chewing animation/sound instead of completing on tick 1.
+  - Upgraded `use_item` with optional `hold_ticks` (`0..200`) for sustained right-click release (`releaseUsingItem`), enabling bows, crossbows, shields, tridents, and potions.
+  - Upgraded boat rowing (`move` while seated in a boat) to replicate vanilla `AbstractBoat.controlBoat()` acceleration, water drag, turning inertia, and left/right paddle animation.
+  - Upgraded `place` and `interact_block` to smoothly aim (`smoothLookTowards`) before clicking, and switched `mine` / `bury_shelter` to `player.gameMode.destroyBlock` (real tool durability, harvest tiers, Fortune/Silk Touch drops, hunger exhaustion, and NeoForge `BlockEvent.BreakEvent` claim compatibility).
 - **Documentation**:
   - Added a dedicated command manual (`docs/命令手册.md`) linked directly from `README.md`.
 
@@ -36,8 +40,12 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - 局部 3D A* 寻路新增 `CELL_CLIMBABLE`（兼容 `#minecraft:climbable`：梯子、藤蔓、脚手架），支持垂直上下攀爬。
   - 统一所有移动原语（`move` / `sneak_move` / `follow` / `wander` / `flee`）的物理步进：同时支持 1 格自动跳跃越障、自动爬梯/缓降与水中自动浮起防溺水。
   - `wander` 新增可选参数 `anchor=home|self`、`center_x`、`center_z`，支持围绕家或指定坐标定点巡回，超出半径自动返回。
-- **挖掘拟真升级**：
-  - `mine` 与 `bury_shelter` 改用原版 `player.gameMode.destroyBlock`，补齐工具耐久消耗、挖掘等级校验、时运/精准采集附魔掉落、饥饿消耗与 NeoForge 领地保护事件兼容。
+- **过程表现拟真升级 & “火柴人 vs Minecraft” 风格轮询切主手**：
+  - 新增统一主手轮询切换钩子 `HandItemSwitcher`：主手永远锁定快捷栏第 0 格，其余 1..35 格（快捷栏+背包）归一化编号，切物品时按序号逐格守恒互换翻找直到落位目标物品（已接入 `select_slot` / `eat` / `eat_slot` / `place` / `mine` / `fish`；穿装备保持原有 4-tick 逻辑）。
+  - 升级 `eat` / `eat_slot`：完整占用 `HAND` 通道等待原版 ~32 tick 咀嚼粒子与音效自然结束，避免第 1 tick 提前释放通道导致进食被打断。
+  - 升级 `use_item`：新增可选参数 `hold_ticks`（`0..200`）支持按住右键蓄力与到期 `releaseUsingItem()` 释放，正式支持拉弓、蓄弩、举盾、喝药水与三叉戟。
+  - 升级坐船划行：复刻原版 `AbstractBoat.controlBoat()` 转向惯性、加速度、水阻与左右船桨联动，不再恒速硬推船体。
+  - 升级 `place` 与 `interact_block` 为平滑转头瞄准后再挥手点击；`mine` 与 `bury_shelter` 改用原版 `player.gameMode.destroyBlock`，补齐工具耐久、挖掘等级、时运/精准采集附魔掉落、饥饿消耗与领地保护事件兼容。
 - **文档完善**：
   - 新增管理员命令手册（`docs/命令手册.md`）并在 `README.md` 显式引入。
 
