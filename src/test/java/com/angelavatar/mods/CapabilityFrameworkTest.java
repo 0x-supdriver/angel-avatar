@@ -81,7 +81,8 @@ public final class CapabilityFrameworkTest {
         testAstrbotTokenFallbackResolution();
         testLocalAStarPathfinderAroundWall();
         testLocalAStarBridgeOverGap();
-        System.out.println("ALL 16 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testLocalAStarClimbLadder();
+        System.out.println("ALL 17 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -111,6 +112,37 @@ public final class CapabilityFrameworkTest {
                 "终点应靠近目标 (4,1,0)，实际: " + last);
         boolean passedThroughWall = path.stream().anyMatch(p -> p.x() == 2 && p.z() >= -2 && p.z() <= 2);
         assertTrue(!passedThroughWall, "路径不应穿过实心墙体");
+    }
+
+    private static void testLocalAStarClimbLadder() {
+        // 构造 6x8x5 网格：y=0 为底层地面，x=3..5 在 y=1..4 为二层高台，x=2 上 y=1..4 为垂直梯子
+        int minX = 0, minY = 0, minZ = -2;
+        int sx = 6, sy = 8, sz = 5;
+        byte[] cells = new byte[sx * sy * sz];
+        java.util.function.BiConsumer<int[], Byte> setCell = (p, code) -> {
+            int idx = ((p[1] - minY) * sz + (p[2] - minZ)) * sx + (p[0] - minX);
+            cells[idx] = code;
+        };
+        for (int z = minZ; z < minZ + sz; z++) {
+            for (int x = minX; x < minX + sx; x++) {
+                setCell.accept(new int[]{x, 0, z}, com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID);
+            }
+        }
+        for (int x = 3; x <= 5; x++) {
+            for (int y = 1; y <= 4; y++) {
+                setCell.accept(new int[]{x, y, 0}, com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID);
+            }
+        }
+        for (int y = 1; y <= 4; y++) {
+            setCell.accept(new int[]{2, y, 0}, com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_CLIMBABLE);
+        }
+        var grid = new com.angelavatar.mods.capability.modules.LocalAStarPathfinder.VoxelGrid(
+                minX, minY, minZ, sx, sy, sz, cells);
+        var path = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.findGridPath(
+                grid, 0, 1, 0, 4, 5, 0, 3, false);
+        assertTrue(!path.isEmpty(), "不允许搭桥时，A* 应通过梯子找到到达二层平台 (4,5,0) 的路径");
+        var last = path.get(path.size() - 1);
+        assertTrue(last.y() >= 4 && last.x() >= 3, "路径终点应登上二层高台，实际: " + last);
     }
 
     private static void testLocalAStarBridgeOverGap() {

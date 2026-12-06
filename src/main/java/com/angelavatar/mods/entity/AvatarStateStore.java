@@ -16,11 +16,16 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.storage.LevelData;
 import net.minecraft.world.level.storage.LevelResource;
 
 /**
- * 假人原地上下线位置持久化存储（{@code <world>/angelavatar/avatars.json}）。
+ * 假人原地上下线位置与个人床/重生锚复活点持久化存储（{@code <world>/angelavatar/avatars.json}）。
  */
 public final class AvatarStateStore {
 
@@ -29,7 +34,55 @@ public final class AvatarStateStore {
     private static final Type MAP_TYPE = new TypeToken<Map<String, SavedPose>>() {
     }.getType();
 
-    public record SavedPose(String dim, double x, double y, double z, float yaw, float pitch) {
+    public record SavedPose(
+            String dim,
+            double x,
+            double y,
+            double z,
+            float yaw,
+            float pitch,
+            String respawnDim,
+            Integer respawnX,
+            Integer respawnY,
+            Integer respawnZ,
+            Float respawnYaw,
+            Float respawnPitch,
+            Boolean respawnForced
+    ) {
+        public static SavedPose fromPlayer(AngelFakePlayer player) {
+            ServerPlayer.RespawnConfig rc = player.getRespawnConfig();
+            String rDim = null;
+            Integer rx = null;
+            Integer ry = null;
+            Integer rz = null;
+            Float rYaw = null;
+            Float rPitch = null;
+            Boolean rForced = null;
+            if (rc != null && rc.respawnData() != null && rc.respawnData().globalPos() != null) {
+                GlobalPos gp = rc.respawnData().globalPos();
+                rDim = gp.dimension().identifier().toString();
+                rx = gp.pos().getX();
+                ry = gp.pos().getY();
+                rz = gp.pos().getZ();
+                rYaw = rc.respawnData().yaw();
+                rPitch = rc.respawnData().pitch();
+                rForced = rc.forced();
+            }
+            return new SavedPose(
+                    player.level().dimension().identifier().toString(),
+                    player.getX(),
+                    player.getY(),
+                    player.getZ(),
+                    player.getYRot(),
+                    player.getXRot(),
+                    rDim, rx, ry, rz, rYaw, rPitch, rForced
+            );
+        }
+
+        public boolean hasRespawnPoint() {
+            return respawnDim != null && !respawnDim.isBlank()
+                    && respawnX != null && respawnY != null && respawnZ != null;
+        }
     }
 
     private AvatarStateStore() {
@@ -46,14 +99,7 @@ public final class AvatarStateStore {
         }
         Path file = stateFile(server);
         Map<String, SavedPose> all = loadAll(file);
-        all.put(player.getPlayerId(), new SavedPose(
-                player.level().dimension().identifier().toString(),
-                player.getX(),
-                player.getY(),
-                player.getZ(),
-                player.getYRot(),
-                player.getXRot()
-        ));
+        all.put(player.getPlayerId(), SavedPose.fromPlayer(player));
         writeAll(file, all);
     }
 
@@ -64,16 +110,33 @@ public final class AvatarStateStore {
         Path file = stateFile(server);
         Map<String, SavedPose> all = loadAll(file);
         for (AngelFakePlayer player : AvatarManager.all()) {
-            all.put(player.getPlayerId(), new SavedPose(
-                    player.level().dimension().identifier().toString(),
-                    player.getX(),
-                    player.getY(),
-                    player.getZ(),
-                    player.getYRot(),
-                    player.getXRot()
-            ));
+            all.put(player.getPlayerId(), SavedPose.fromPlayer(player));
         }
         writeAll(file, all);
+    }
+
+    /** 若持久化记录中包含个人床/重生锚复活点，则恢复到假人实体上。 */
+    public static void restoreRespawnConfig(MinecraftServer server, AngelFakePlayer player, SavedPose saved) {
+        if (server == null || player == null || saved == null || !saved.hasRespawnPoint()) {
+            return;
+        }
+        ServerLevel targetLevel = null;
+        for (ServerLevel lvl : server.getAllLevels()) {
+            if (lvl.dimension().identifier().toString().equals(saved.respawnDim())) {
+                targetLevel = lvl;
+                break;
+            }
+        }
+        if (targetLevel == null) {
+            return;
+        }
+        GlobalPos gp = GlobalPos.of(targetLevel.dimension(),
+                new BlockPos(saved.respawnX(), saved.respawnY(), saved.respawnZ()));
+        float yaw = saved.respawnYaw() != null ? saved.respawnYaw() : 0.0F;
+        float pitch = saved.respawnPitch() != null ? saved.respawnPitch() : 0.0F;
+        boolean forced = Boolean.TRUE.equals(saved.respawnForced());
+        LevelData.RespawnData data = new LevelData.RespawnData(gp, yaw, pitch);
+        player.setRespawnPosition(new ServerPlayer.RespawnConfig(data, forced), false);
     }
 
     private static Path stateFile(MinecraftServer server) {

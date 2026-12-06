@@ -127,6 +127,7 @@ public final class FakeAvatarSpawner {
         AngelFakePlayer fresh = new AngelFakePlayer(server, targetLevel, profile,
                 createFullSkinClientInfo(), model.playerId(), model.displayName());
         fresh.setHome(home);
+        fresh.copyRespawnPosition(old);
 
         FakeClientConnection fakeConn = new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
         fakeConn.bindOwner(fresh);
@@ -176,14 +177,38 @@ public final class FakeAvatarSpawner {
         GameProfile profile = deadPlayer.getGameProfile();
         var modelBridge = com.angelavatar.mods.compat.model.ModelLoaderBridges.active();
         var prevSnapshot = modelBridge.captureBeforeRespawn(deadPlayer);
+
+        // 校验原版个人床/重生锚复活点（若存在且有效则优先按其维度与安全落脚点复活，否则回退 home）
+        net.minecraft.server.level.ServerPlayer.RespawnConfig prevRespawn = deadPlayer.getRespawnConfig();
+        ServerLevel respawnLevel = server.overworld();
+        Vec3 respawnPos = home;
+        float respawnYaw = 0.0F;
+        float respawnPitch = 0.0F;
+        boolean usedPersonalRespawn = false;
+        if (prevRespawn != null) {
+            var transition = deadPlayer.findRespawnPositionAndUseSpawnBlock(
+                    true, net.minecraft.world.level.portal.TeleportTransition.DO_NOTHING);
+            if (!transition.missingRespawnBlock() && transition.newLevel() != null) {
+                respawnLevel = transition.newLevel();
+                respawnPos = transition.position();
+                respawnYaw = transition.yRot();
+                respawnPitch = transition.xRot();
+                usedPersonalRespawn = true;
+            } else {
+                LOGGER.info("假人 {} 的床/重生锚已失效或被阻挡，回退至默认复活点。", playerId);
+            }
+        }
+
         AvatarManager.unregister(playerId);
         server.getPlayerList().remove(deadPlayer);
 
         int healthLimit = com.angelavatar.mods.config.AvatarConfig.settings.healthLimit();
-        ServerLevel overworld = server.overworld();
-        AngelFakePlayer fresh = new AngelFakePlayer(server, overworld, profile,
+        AngelFakePlayer fresh = new AngelFakePlayer(server, respawnLevel, profile,
                 createFullSkinClientInfo(), model.playerId(), model.displayName());
         fresh.setHome(home);
+        if (usedPersonalRespawn) {
+            fresh.setRespawnPosition(prevRespawn, false);
+        }
 
         FakeClientConnection fakeConn = new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
         fakeConn.bindOwner(fresh);
@@ -195,7 +220,12 @@ public final class FakeAvatarSpawner {
             SUPPRESS_JOIN_BROADCAST.set(Boolean.FALSE);
         }
 
-        fresh.snapTo(home.x, home.y, home.z);
+        if (fresh.level() != respawnLevel) {
+            fresh.teleportTo(respawnLevel, respawnPos.x, respawnPos.y, respawnPos.z,
+                    java.util.Set.of(), respawnYaw, respawnPitch, false);
+        } else {
+            fresh.snapTo(respawnPos.x, respawnPos.y, respawnPos.z, respawnYaw, respawnPitch);
+        }
         fresh.setGameMode(GameType.SURVIVAL);
         fresh.setInvulnerable(com.angelavatar.mods.config.AvatarConfig.settings.invulnerable());
         fresh.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
@@ -212,8 +242,9 @@ public final class FakeAvatarSpawner {
         cleanupLegacyNametagTeam(server);
         modelBridge.restoreAfterRespawn(server, fresh, model, prevSnapshot);
         AvatarManager.register(fresh);
-        LOGGER.info("假人 {}（player_id={}）已以新实体(id={})在出生点复活。",
-                model.displayName(), playerId, fresh.getId());
+        AvatarStateStore.savePose(server, fresh);
+        LOGGER.info("假人 {}（player_id={}）已以新实体(id={})在{}复活。",
+                model.displayName(), playerId, fresh.getId(), usedPersonalRespawn ? "床/重生锚复活点" : "默认复活点");
     }
 
     /** 按 Minecraft ID 拉取对应账号的皮肤属性，写入假人 GameProfile（同时打上 angelavatar_fake 标记供客户端内置皮肤兜底识别）。 */
@@ -266,6 +297,7 @@ public final class FakeAvatarSpawner {
             } else {
                 player.snapTo(saved.x(), saved.y(), saved.z(), saved.yaw(), saved.pitch());
             }
+            AvatarStateStore.restoreRespawnConfig(server, player, saved);
         } else {
             player.snapTo(home.x, home.y, home.z);
         }

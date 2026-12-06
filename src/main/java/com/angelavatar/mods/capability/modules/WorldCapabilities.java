@@ -138,7 +138,7 @@ public final class WorldCapabilities {
             float next = (prev == null ? 0.0F : prev) + step;
             if (next >= 1.0F) {
                 level.destroyBlockProgress(player.getId(), pos, -1);
-                level.destroyBlock(pos, true, player);
+                player.gameMode.destroyBlock(pos);
                 return true;
             }
             level.destroyBlockProgress(player.getId(), pos, Math.min(9, (int) (next * 10.0F)));

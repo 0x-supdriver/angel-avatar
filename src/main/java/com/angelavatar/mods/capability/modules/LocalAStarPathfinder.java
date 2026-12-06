@@ -12,6 +12,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -26,6 +27,7 @@ public final class LocalAStarPathfinder {
     public static final byte CELL_OPEN = 0;
     public static final byte CELL_SOLID = 1;
     public static final byte CELL_DANGER = 2;
+    public static final byte CELL_CLIMBABLE = 3;
 
     private static final int MAX_HORIZONTAL_SPAN = 56;
     private static final int MAX_VERTICAL_SPAN = 24;
@@ -82,10 +84,20 @@ public final class LocalAStarPathfinder {
             return cells[idx];
         }
 
+        public boolean isPassable(int x, int y, int z) {
+            byte c = get(x, y, z);
+            return c == CELL_OPEN || c == CELL_CLIMBABLE;
+        }
+
         public boolean isStandable(int x, int y, int z) {
-            return get(x, y - 1, z) == CELL_SOLID
-                    && get(x, y, z) == CELL_OPEN
-                    && get(x, y + 1, z) == CELL_OPEN;
+            byte feet = get(x, y, z);
+            if (!isPassable(x, y + 1, z)) {
+                return false;
+            }
+            if (feet == CELL_CLIMBABLE) {
+                return true;
+            }
+            return feet == CELL_OPEN && get(x, y - 1, z) == CELL_SOLID;
         }
     }
 
@@ -154,6 +166,9 @@ public final class LocalAStarPathfinder {
                 || state.getFluidState().is(Fluids.LAVA) || state.getFluidState().is(Fluids.FLOWING_LAVA)) {
             return CELL_DANGER;
         }
+        if (state.is(BlockTags.CLIMBABLE)) {
+            return CELL_CLIMBABLE;
+        }
         if (state.getCollisionShape(level, pos).isEmpty()) {
             return CELL_OPEN;
         }
@@ -221,8 +236,19 @@ public final class LocalAStarPathfinder {
                 tryStep(grid, cur, curKey, nx, nz, 1.0D, maxSafeDrop, allowBridge, gx, gy, gz, open, gScore, cameFrom);
             }
 
+            // 1.2 梯子/藤蔓/脚手架垂直攀爬（上下各 1 格）
+            if (grid.get(cur.x, cur.y, cur.z) == CELL_CLIMBABLE) {
+                if (grid.isPassable(cur.x, cur.y + 1, cur.z) && grid.isPassable(cur.x, cur.y + 2, cur.z)) {
+                    relax(curKey, cur.g + 1.15D, cur.x, cur.y + 1, cur.z, gx, gy, gz, open, gScore, cameFrom);
+                }
+                if (grid.isStandable(cur.x, cur.y - 1, cur.z)) {
+                    relax(curKey, cur.g + 1.15D, cur.x, cur.y - 1, cur.z, gx, gy, gz, open, gScore, cameFrom);
+                }
+            }
+
             // 1.5 允许垫脚时：可原地垂直垫高 1 格（高代价，仅在无法绕行/上台阶时使用）
-            if (allowBridge && grid.get(cur.x, cur.y + 1, cur.z) == CELL_OPEN
+            if (allowBridge && grid.get(cur.x, cur.y, cur.z) != CELL_CLIMBABLE
+                    && grid.get(cur.x, cur.y + 1, cur.z) == CELL_OPEN
                     && grid.get(cur.x, cur.y + 2, cur.z) == CELL_OPEN) {
                 relax(curKey, cur.g + 4.5D, cur.x, cur.y + 1, cur.z, gx, gy, gz, open, gScore, cameFrom);
             }
@@ -231,10 +257,10 @@ public final class LocalAStarPathfinder {
             for (int[] d : DIAGONALS) {
                 int nx = cur.x + d[0];
                 int nz = cur.z + d[1];
-                if (grid.get(cur.x + d[0], cur.y, cur.z) == CELL_OPEN
-                        && grid.get(cur.x + d[0], cur.y + 1, cur.z) == CELL_OPEN
-                        && grid.get(cur.x, cur.y, cur.z + d[1]) == CELL_OPEN
-                        && grid.get(cur.x, cur.y + 1, cur.z + d[1]) == CELL_OPEN
+                if (grid.isPassable(cur.x + d[0], cur.y, cur.z)
+                        && grid.isPassable(cur.x + d[0], cur.y + 1, cur.z)
+                        && grid.isPassable(cur.x, cur.y, cur.z + d[1])
+                        && grid.isPassable(cur.x, cur.y + 1, cur.z + d[1])
                         && grid.isStandable(nx, cur.y, nz)) {
                     relax(curKey, cur.g + 1.414D, nx, cur.y, nz, gx, gy, gz, open, gScore, cameFrom);
                 }
@@ -258,12 +284,12 @@ public final class LocalAStarPathfinder {
             return;
         }
         // 上跳 1 格
-        if (grid.get(cur.x, cur.y + 2, cur.z) == CELL_OPEN && grid.isStandable(nx, cur.y + 1, nz)) {
+        if (grid.isPassable(cur.x, cur.y + 2, cur.z) && grid.isStandable(nx, cur.y + 1, nz)) {
             relax(curKey, cur.g + baseCost + 0.35D, nx, cur.y + 1, nz, gx, gy, gz, open, gScore, cameFrom);
             return;
         }
         // 安全下落 1..maxSafeDrop 格
-        if (grid.get(nx, cur.y, nz) == CELL_OPEN && grid.get(nx, cur.y + 1, nz) == CELL_OPEN) {
+        if (grid.isPassable(nx, cur.y, nz) && grid.isPassable(nx, cur.y + 1, nz)) {
             boolean foundDrop = false;
             for (int drop = 1; drop <= maxSafeDrop; drop++) {
                 int ny = cur.y - drop;

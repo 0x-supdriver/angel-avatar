@@ -184,7 +184,7 @@ public final class SurvivalCapabilities {
                 float next = (prev == null ? 0.0F : prev) + step;
                 if (next >= 1.0F) {
                     level.destroyBlockProgress(player.getId(), digPos, -1);
-                    level.destroyBlock(digPos, true, player);
+                    player.gameMode.destroyBlock(digPos);
                     task.putState(KEY_STAGE, stage + 1);
                     task.putState(KEY_PROGRESS, 0.0F);
                     task.putState(KEY_WAIT_TICKS, 0);

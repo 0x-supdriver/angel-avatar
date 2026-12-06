@@ -93,13 +93,16 @@ public final class LocomotionCapabilities {
         registry.register(new Capability(
                 WANDER,
                 "wander",
-                "在当前位置周围随机漫步一小段距离",
+                "在当前位置或指定锚点（如 home）周围巡回漫步；超出半径时自动返回",
                 CapabilityChannel.LOCOMOTION,
                 true,
                 true,
                 20,
                 List.of(
-                        ParamSchema.optional("radius", ParamSchema.ParamType.FLOAT, 6.0D, "2..16")
+                        ParamSchema.optional("radius", ParamSchema.ParamType.FLOAT, 6.0D, "2..32"),
+                        ParamSchema.optional("anchor", ParamSchema.ParamType.ENUM, "self", "self|home"),
+                        ParamSchema.optional("center_x", ParamSchema.ParamType.FLOAT, null, "可选巡回中心 X"),
+                        ParamSchema.optional("center_z", ParamSchema.ParamType.FLOAT, null, "可选巡回中心 Z")
                 ),
                 new WanderHandler()
         ));
@@ -174,6 +177,9 @@ public final class LocomotionCapabilities {
 
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
+                if (player.isSleeping()) {
+                    player.stopSleepInBed(true, true);
+                }
                 if (forceSneak) {
                     player.setShiftKeyDown(true);
                 }
@@ -261,7 +267,7 @@ public final class LocomotionCapabilities {
             }
 
             var behavior = com.angelavatar.mods.config.AvatarConfig.behavior;
-            if (behavior.allowWorldModify() && waypoints != null && !waypoints.isEmpty()) {
+            if (behavior.allowWorldModify() && waypoints != null && !waypoints.isEmpty() && !player.onClimbable()) {
                 // 处理正在进行的真实起跳垫脚动作（等脚底完全离开方块碰撞箱 >= +1.02D 再右键放置）
                 var pendingStepUp = task.getState(KEY_STEP_UP_POS, net.minecraft.core.BlockPos.class);
                 if (pendingStepUp != null) {
@@ -517,12 +523,41 @@ public final class LocomotionCapabilities {
             if (player == null) {
                 return CapabilityResult.failed("假人未上线。");
             }
-            double radius = args.get("radius") instanceof Number n ? n.doubleValue() : 6.0D;
-            double angle = player.getRandom().nextDouble() * Math.PI * 2.0D;
-            double dist = 2.0D + player.getRandom().nextDouble() * Math.max(1.0D, radius - 2.0D);
-            double tx = player.getX() + Math.cos(angle) * dist;
-            double tz = player.getZ() + Math.sin(angle) * dist;
-            Map<String, Object> moveArgs = Map.of("x", tx, "y", player.getY(), "z", tz, "mode", "walk");
+            double radius = args.get("radius") instanceof Number n ? Math.max(2.0D, n.doubleValue()) : 6.0D;
+            String anchor = args.get("anchor") instanceof String s ? s.trim().toLowerCase() : "self";
+            boolean hasCustomCenter = args.get("center_x") instanceof Number && args.get("center_z") instanceof Number;
+
+            double centerX = player.getX();
+            double centerY = player.getY();
+            double centerZ = player.getZ();
+            boolean useAnchorBounds = false;
+
+            if (hasCustomCenter) {
+                centerX = ((Number) args.get("center_x")).doubleValue();
+                centerZ = ((Number) args.get("center_z")).doubleValue();
+                useAnchorBounds = true;
+            } else if ("home".equals(anchor) && player.getHome() != null) {
+                centerX = player.getHome().x;
+                centerY = player.getHome().y;
+                centerZ = player.getHome().z;
+                useAnchorBounds = true;
+            }
+
+            double tx;
+            double ty = player.getY();
+            double tz;
+            if (useAnchorBounds && Math.hypot(player.getX() - centerX, player.getZ() - centerZ) > radius) {
+                // 超出巡回半径：直接朝锚点中心返回
+                tx = centerX;
+                ty = centerY;
+                tz = centerZ;
+            } else {
+                double angle = player.getRandom().nextDouble() * Math.PI * 2.0D;
+                double dist = 2.0D + player.getRandom().nextDouble() * Math.max(1.0D, radius - 2.0D);
+                tx = centerX + Math.cos(angle) * dist;
+                tz = centerZ + Math.sin(angle) * dist;
+            }
+            Map<String, Object> moveArgs = Map.of("x", tx, "y", ty, "z", tz, "mode", "walk");
             return delegate.start(ctx, task, moveArgs);
         }
 

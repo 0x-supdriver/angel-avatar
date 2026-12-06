@@ -147,7 +147,21 @@ public final class GameInteractionHelper {
 
         player.setSprinting(sprint && !player.isShiftKeyDown());
         double vy = player.getDeltaMovement().y;
-        if (footBlocked && headClear && player.onGround()) {
+        if (player.onClimbable()) {
+            // 自动爬梯子/藤蔓/脚手架：按目标高度平滑上升、缓降或悬停越过顶沿
+            if (target.y > pos.y + 0.35D) {
+                vy = 0.2D;
+            } else if (target.y < pos.y - 0.35D) {
+                vy = -0.15D;
+            } else {
+                vy = Math.max(vy, 0.0D);
+            }
+        } else if (player.isInWater()) {
+            // 水中游泳浮起与防溺水（氧气不足或目标在上方/同高时自动向上划水）
+            if (target.y >= pos.y - 0.2D || player.getAirSupply() < 120) {
+                vy = Math.max(vy, 0.08D);
+            }
+        } else if (footBlocked && headClear && player.onGround()) {
             vy = 0.42D; // 原版跳跃初速度
             player.setOnGround(false);
         }
