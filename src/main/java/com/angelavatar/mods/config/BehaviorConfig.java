@@ -23,18 +23,41 @@ public record BehaviorConfig(
         boolean edgeAutoSneak,
         int pathfindingMaxExpansions,
         int maxDropBonus,
-        double kiteDistanceBias
+        double kiteDistanceBias,
+        boolean idleFidgetEnabled,
+        double idleFidgetIntervalMinSeconds,
+        double idleFidgetIntervalMaxSeconds,
+        double idleFidgetChance,
+        double idleFidgetDurationMinSeconds,
+        double idleFidgetDurationMaxSeconds
 ) {
     private static final Logger LOGGER = AngelAvatarMod.LOGGER;
 
     public static final BehaviorConfig DEFAULTS = new BehaviorConfig(
             true, 0.35D, true, 5.0D,
             true, 2500, 0,
-            0.0D
+            0.0D,
+            true, 8.0D, 18.0D, 0.65D, 0.5D, 2.0D
     );
 
     public long reflexCooldownTicks() {
         return Math.max(20L, Math.round(reflexCooldownSeconds * 20.0D));
+    }
+
+    public int idleFidgetIntervalMinTicks() {
+        return (int) Math.max(20L, Math.round(idleFidgetIntervalMinSeconds * 20.0D));
+    }
+
+    public int idleFidgetIntervalMaxTicks() {
+        return Math.max(idleFidgetIntervalMinTicks(), (int) Math.round(idleFidgetIntervalMaxSeconds * 20.0D));
+    }
+
+    public int idleFidgetDurationMinTicks() {
+        return (int) Math.max(4L, Math.round(idleFidgetDurationMinSeconds * 20.0D));
+    }
+
+    public int idleFidgetDurationMaxTicks() {
+        return Math.max(idleFidgetDurationMinTicks(), (int) Math.round(idleFidgetDurationMaxSeconds * 20.0D));
     }
 
     @SuppressWarnings("unchecked")
@@ -87,9 +110,26 @@ public record BehaviorConfig(
             kiteBias = clamp(asDouble(cb.get("kite_distance_bias"), kiteBias), -1.0D, 1.5D);
         }
 
+        boolean fidgetEnabled = DEFAULTS.idleFidgetEnabled;
+        double fidgetIntMin = DEFAULTS.idleFidgetIntervalMinSeconds;
+        double fidgetIntMax = DEFAULTS.idleFidgetIntervalMaxSeconds;
+        double fidgetChance = DEFAULTS.idleFidgetChance;
+        double fidgetDurMin = DEFAULTS.idleFidgetDurationMinSeconds;
+        double fidgetDurMax = DEFAULTS.idleFidgetDurationMaxSeconds;
+        if (root.get("idle_fidget") instanceof Map<?, ?> ifRaw) {
+            Map<String, Object> idf = (Map<String, Object>) ifRaw;
+            fidgetEnabled = asBoolean(idf.get("enabled"), fidgetEnabled);
+            fidgetIntMin = Math.max(1.0D, asDouble(idf.get("interval_min_seconds"), fidgetIntMin));
+            fidgetIntMax = Math.max(fidgetIntMin, asDouble(idf.get("interval_max_seconds"), fidgetIntMax));
+            fidgetChance = clamp(asDouble(idf.get("chance"), fidgetChance), 0.0D, 1.0D);
+            fidgetDurMin = clamp(asDouble(idf.get("duration_min_seconds"), fidgetDurMin), 0.2D, 10.0D);
+            fidgetDurMax = Math.max(fidgetDurMin, clamp(asDouble(idf.get("duration_max_seconds"), fidgetDurMax), 0.2D, 10.0D));
+        }
+
         return new BehaviorConfig(
                 reflexEnabled, lowHpRatio, allowModify, reflexCd,
-                edgeSneak, maxExpansions, dropBonus, kiteBias
+                edgeSneak, maxExpansions, dropBonus, kiteBias,
+                fidgetEnabled, fidgetIntMin, fidgetIntMax, fidgetChance, fidgetDurMin, fidgetDurMax
         );
     }
 
@@ -136,6 +176,18 @@ public record BehaviorConfig(
                 combat:
                   # 放风筝（kite）安全拉扯距离偏移（保守 +0.5 更早后退，激进 -0.3 贴脸抢输出）
                   kite_distance_bias: 0.0
+
+                idle_fidget:
+                  # 是否开启空闲随机翻找物品待机小动作（IDLE 最低优先级通道，可被任意任务瞬间打断）
+                  enabled: true
+                  # 空闲触发检查间隔窗口（秒）：每隔 min~max 秒做一次概率判定
+                  interval_min_seconds: 8.0
+                  interval_max_seconds: 18.0
+                  # 每次检查触发待机翻找的概率（0.0 ~ 1.0）
+                  chance: 0.65
+                  # 翻找持续时长窗口（秒，固定 2 tick 翻一格，时长越长翻过格子越多）
+                  duration_min_seconds: 0.5
+                  duration_max_seconds: 2.0
                 """;
     }
 

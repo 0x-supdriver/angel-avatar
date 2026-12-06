@@ -277,14 +277,21 @@ public final class SocialCapabilities {
     /**
      * 待机随机翻找物品小动作（IDLE 通道，最低优先级、随时可打断、结束后无损还原主手 0 号格）。
      *
-     * <p>保持 2 tick 切换一格的固定火柴人速率，从随机起点按槽位顺序往后翻找，随机时长越长翻过格子越多。
+     * <p>保持 2 tick 切换一格的固定火柴人速率，从随机起点按槽位顺序往后翻找，时长越长翻过格子越多；
+     * 翻找期间平滑低头看手，结束后平滑抬回原来的视角方向。
      */
     private static final class IdleFidgetHandler implements CapabilityHandler {
         private static final String KEY_END_TICK = "idle_fidget_end";
         private static final String KEY_NEXT_STEP = "idle_fidget_next";
         private static final String KEY_SWAPPED_SLOT = "idle_fidget_swapped";
         private static final String KEY_CURSOR_IDX = "idle_fidget_cursor";
+        private static final String KEY_ORIG_YAW = "idle_fidget_orig_yaw";
+        private static final String KEY_ORIG_PITCH = "idle_fidget_orig_pitch";
+        private static final String KEY_LOOK_YAW = "idle_fidget_look_yaw";
+        private static final String KEY_LOOK_PITCH = "idle_fidget_look_pitch";
+        private static final String KEY_RESTORE_LOOK_END = "idle_fidget_restore_look_end";
         private static final long STEP_INTERVAL_TICKS = 2L;
+        private static final long RESTORE_LOOK_MAX_TICKS = 10L;
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -297,16 +304,31 @@ public final class SocialCapabilities {
             if (candidates.isEmpty()) {
                 return CapabilityResult.failed("背包无其他可预览物品。");
             }
+            var beh = com.angelavatar.mods.config.AvatarConfig.behavior;
+            int minDur = beh.idleFidgetDurationMinTicks();
+            int maxDur = beh.idleFidgetDurationMaxTicks();
             int reqDur = args.get("duration_ticks") instanceof Number n ? n.intValue() : 0;
-            int duration = (reqDur >= 10 && reqDur <= 40) ? reqDur : (10 + player.getRandom().nextInt(31));
+            int duration = reqDur > 0
+                    ? Math.max(4, Math.min(200, reqDur))
+                    : (minDur + player.getRandom().nextInt(Math.max(1, maxDur - minDur + 1)));
             int startCursor = player.getRandom().nextInt(candidates.size());
+
+            float origYaw = player.getYRot();
+            float origPitch = player.getXRot();
+            float lookYaw = origYaw + 10.0F;
+            float lookPitch = Math.max(origPitch, 42.0F);
 
             inv.setSelectedSlot(0);
             task.putState(KEY_END_TICK, ctx.gameTime() + duration);
             task.putState(KEY_NEXT_STEP, ctx.gameTime());
             task.putState(KEY_SWAPPED_SLOT, -1);
             task.putState(KEY_CURSOR_IDX, startCursor);
-            return CapabilityResult.accepted(task.uuid(), "开始待机顺序翻找物品（" + duration + " tick，2t/格）");
+            task.putState(KEY_ORIG_YAW, origYaw);
+            task.putState(KEY_ORIG_PITCH, origPitch);
+            task.putState(KEY_LOOK_YAW, lookYaw);
+            task.putState(KEY_LOOK_PITCH, lookPitch);
+            task.putState(KEY_RESTORE_LOOK_END, 0L);
+            return CapabilityResult.accepted(task.uuid(), "开始待机低头翻找物品（" + duration + " tick，2t/格）");
         }
 
         @Override
@@ -316,11 +338,32 @@ public final class SocialCapabilities {
                 restore(player, task);
                 return true;
             }
+            // 收尾阶段：翻完后平滑抬回原本的视角方向
+            Long restoreLookEnd = task.getState(KEY_RESTORE_LOOK_END, Long.class);
+            if (restoreLookEnd != null && restoreLookEnd > 0L) {
+                Float origYaw = task.getState(KEY_ORIG_YAW, Float.class);
+                Float origPitch = task.getState(KEY_ORIG_PITCH, Float.class);
+                if (origYaw == null || origPitch == null) {
+                    return true;
+                }
+                boolean restored = GameInteractionHelper.smoothLookTowards(player, origYaw, origPitch, 22.0F, 18.0F);
+                return restored || ctx.gameTime() >= restoreLookEnd;
+            }
+
             Long endTick = task.getState(KEY_END_TICK, Long.class);
             if (endTick == null || ctx.gameTime() >= endTick) {
                 restore(player, task);
-                return true;
+                task.putState(KEY_RESTORE_LOOK_END, ctx.gameTime() + RESTORE_LOOK_MAX_TICKS);
+                return false;
             }
+
+            // 翻找期间平滑低头看手
+            Float lookYaw = task.getState(KEY_LOOK_YAW, Float.class);
+            Float lookPitch = task.getState(KEY_LOOK_PITCH, Float.class);
+            if (lookYaw != null && lookPitch != null) {
+                GameInteractionHelper.smoothLookTowards(player, lookYaw, lookPitch, 18.0F, 16.0F);
+            }
+
             Long nextStep = task.getState(KEY_NEXT_STEP, Long.class);
             if (nextStep != null && ctx.gameTime() < nextStep) {
                 return false;
@@ -330,7 +373,8 @@ public final class SocialCapabilities {
             var inv = player.getInventory();
             List<Integer> candidates = collectNonEmptyOtherSlots(inv);
             if (candidates.isEmpty()) {
-                return true;
+                task.putState(KEY_RESTORE_LOOK_END, ctx.gameTime() + RESTORE_LOOK_MAX_TICKS);
+                return false;
             }
             Integer cursor = task.getState(KEY_CURSOR_IDX, Integer.class);
             int idx = (cursor == null ? 0 : cursor) % candidates.size();

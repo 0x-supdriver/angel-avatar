@@ -112,25 +112,31 @@ public class AngelFakePlayer extends ServerPlayer {
             long gameTime = this.level().getGameTime();
             AvatarRuntimeContext rtCtx = createRuntimeContext();
             this.capabilitySet.tick(gameTime, rtCtx);
-            // 完全空闲时定期触发 0.5~2 秒随机翻找物品待机小动作（IDLE 最低优先级通道，随时可被打断）
-            if (this.isAlive() && !this.isUsingItem() && !this.isPassenger() && !this.isSleeping()
+            // 完全空闲时按 behavior.yml 的 idle_fidget 间隔、概率与窗口触发待机翻找小动作（IDLE 最低优先级通道）
+            var beh = com.angelavatar.mods.config.AvatarConfig.behavior;
+            if (beh.idleFidgetEnabled() && this.isAlive() && !this.isUsingItem() && !this.isPassenger() && !this.isSleeping()
                     && this.capabilitySet.runtime().currentTasks().isEmpty()
                     && this.capabilitySet.runtime().taskQueue().isEmpty()) {
+                int minGap = beh.idleFidgetIntervalMinTicks();
+                int span = Math.max(1, beh.idleFidgetIntervalMaxTicks() - minGap + 1);
                 if (this.nextIdleFidgetTick <= 0L) {
-                    this.nextIdleFidgetTick = gameTime + 160L + this.getRandom().nextInt(220);
+                    this.nextIdleFidgetTick = gameTime + minGap + this.getRandom().nextInt(span);
                 } else if (gameTime >= this.nextIdleFidgetTick) {
-                    this.nextIdleFidgetTick = gameTime + 160L + this.getRandom().nextInt(220);
-                    this.capabilitySet.execute(
-                            com.angelavatar.mods.capability.modules.SocialCapabilities.IDLE_FIDGET,
-                            java.util.Map.of(),
-                            rtCtx,
-                            0L,
-                            0L
-                    );
+                    this.nextIdleFidgetTick = gameTime + minGap + this.getRandom().nextInt(span);
+                    if (this.getRandom().nextDouble() < beh.idleFidgetChance()) {
+                        this.capabilitySet.execute(
+                                com.angelavatar.mods.capability.modules.SocialCapabilities.IDLE_FIDGET,
+                                java.util.Map.of(),
+                                rtCtx,
+                                0L,
+                                0L
+                        );
+                    }
                 }
             } else if (!this.capabilitySet.runtime().currentTasks().isEmpty()) {
-                // 执行真实任务后重置下一次待机触发冷却，避免刚停下就立刻触发
-                this.nextIdleFidgetTick = gameTime + 120L + this.getRandom().nextInt(200);
+                int minGap = beh.idleFidgetIntervalMinTicks();
+                int span = Math.max(1, beh.idleFidgetIntervalMaxTicks() - minGap + 1);
+                this.nextIdleFidgetTick = gameTime + minGap + this.getRandom().nextInt(span);
             }
         } catch (RuntimeException e) {
             LOGGER.warn("假人 {} 能力调度 tick 异常：{}", this.playerId, e.toString());
