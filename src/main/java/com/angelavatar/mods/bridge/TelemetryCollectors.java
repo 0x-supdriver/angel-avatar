@@ -120,6 +120,7 @@ public final class TelemetryCollectors {
         Map<String, Object> hands = new LinkedHashMap<>();
         hands.put("main_hand", describeStack(fake.getMainHandItem()));
         hands.put("off_hand", describeStack(fake.getOffhandItem()));
+        appendReturningLoyaltyTridents(fake, hands);
         return hands;
     }
 
@@ -137,6 +138,7 @@ public final class TelemetryCollectors {
             }
         }
         hotbar.put("slots", slots);
+        appendReturningLoyaltyTridents(fake, hotbar);
         return hotbar;
     }
 
@@ -315,6 +317,50 @@ public final class TelemetryCollectors {
                     .orElseGet(() -> entry.getKey().getRegisteredName());
             out.put(key, entry.getIntValue());
         }
+    }
+
+    private static void appendReturningLoyaltyTridents(AngelFakePlayer fake, Map<String, Object> target) {
+        int count = countReturningLoyaltyTridents(fake);
+        if (count > 0) {
+            target.put("returning_loyalty_tridents", count);
+            target.put("hint", "有 " + count + " 把忠诚附魔三叉戟正在飞行/返回途中，并未丢失，稍候会自动回到背包。");
+        }
+    }
+
+    private static int countReturningLoyaltyTridents(AngelFakePlayer fake) {
+        if (fake == null) {
+            return 0;
+        }
+        var pos = fake.position();
+        var box = new AABB(pos, pos).inflate(64.0D);
+        var tridents = fake.level().getEntitiesOfClass(
+                net.minecraft.world.entity.projectile.arrow.ThrownTrident.class,
+                box,
+                t -> t.isAlive() && t.getOwner() == fake && hasLoyaltyEnchant(t.getPickupItemStackOrigin())
+        );
+        return tridents.size();
+    }
+
+    private static boolean hasLoyaltyEnchant(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return false;
+        }
+        ItemEnchantments enchants = stack.get(DataComponents.ENCHANTMENTS);
+        if (enchants == null || enchants.isEmpty()) {
+            return false;
+        }
+        for (var entry : enchants.entrySet()) {
+            if (entry.getIntValue() <= 0) {
+                continue;
+            }
+            String key = entry.getKey().unwrapKey()
+                    .map(k -> k.identifier().getPath())
+                    .orElseGet(() -> entry.getKey().getRegisteredName());
+            if ("loyalty".equals(key)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static double round1(double val) {
