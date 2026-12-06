@@ -11,5 +11,7 @@ public enum CapabilityChannel {
     HAND,
     SPEECH,
     ANIMATION,
+    /** 最低优先级待机通道：任意其他通道任务提交时立即被打断，且不阻塞任何真实任务。 */
+    IDLE,
     NONE
 }

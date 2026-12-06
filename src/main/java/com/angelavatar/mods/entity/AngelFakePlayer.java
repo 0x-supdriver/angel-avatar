@@ -28,6 +28,7 @@ public class AngelFakePlayer extends ServerPlayer {
     private final CapabilitySet capabilitySet;
     private Vec3 home = Vec3.ZERO;
     private Vec3 pendingExternalMotion;
+    private long nextIdleFidgetTick = 0L;
 
     public AngelFakePlayer(MinecraftServer server, ServerLevel level, GameProfile profile,
                            ClientInformation clientInformation, String playerId, String displayName) {
@@ -108,7 +109,29 @@ public class AngelFakePlayer extends ServerPlayer {
             this.level().getChunkSource().move(this);
         }
         try {
-            this.capabilitySet.tick(this.level().getGameTime(), createRuntimeContext());
+            long gameTime = this.level().getGameTime();
+            AvatarRuntimeContext rtCtx = createRuntimeContext();
+            this.capabilitySet.tick(gameTime, rtCtx);
+            // 完全空闲时定期触发 0.5~2 秒随机翻找物品待机小动作（IDLE 最低优先级通道，随时可被打断）
+            if (this.isAlive() && !this.isUsingItem() && !this.isPassenger() && !this.isSleeping()
+                    && this.capabilitySet.runtime().currentTasks().isEmpty()
+                    && this.capabilitySet.runtime().taskQueue().isEmpty()) {
+                if (this.nextIdleFidgetTick <= 0L) {
+                    this.nextIdleFidgetTick = gameTime + 160L + this.getRandom().nextInt(220);
+                } else if (gameTime >= this.nextIdleFidgetTick) {
+                    this.nextIdleFidgetTick = gameTime + 160L + this.getRandom().nextInt(220);
+                    this.capabilitySet.execute(
+                            com.angelavatar.mods.capability.modules.SocialCapabilities.IDLE_FIDGET,
+                            java.util.Map.of(),
+                            rtCtx,
+                            0L,
+                            0L
+                    );
+                }
+            } else if (!this.capabilitySet.runtime().currentTasks().isEmpty()) {
+                // 执行真实任务后重置下一次待机触发冷却，避免刚停下就立刻触发
+                this.nextIdleFidgetTick = gameTime + 120L + this.getRandom().nextInt(200);
+            }
         } catch (RuntimeException e) {
             LOGGER.warn("假人 {} 能力调度 tick 异常：{}", this.playerId, e.toString());
         }

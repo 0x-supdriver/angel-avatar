@@ -189,6 +189,9 @@ public final class CapabilitySet {
         snapshot.put("queued_tasks", runtime.taskQueue().size());
         Map<String, Object> caps = new LinkedHashMap<>();
         for (Capability cap : registry.all()) {
+            if (cap.channel() == CapabilityChannel.IDLE) {
+                continue; // 待机小动作仅由本地空闲驱动，不占用 LLM 能力清单 token
+            }
             CapabilityEntry entry = entries.get(cap.id());
             if (entry != null) {
                 caps.put(cap.name(), entry.toSnapshot(currentTick));
@@ -206,6 +209,9 @@ public final class CapabilitySet {
     public Map<String, Object> exportEnabledJsonSchema() {
         List<Map<String, Object>> enabledCaps = new ArrayList<>();
         for (Capability cap : registry.all()) {
+            if (cap.channel() == CapabilityChannel.IDLE) {
+                continue; // 待机小动作仅由本地空闲驱动，不占用 LLM 能力清单 token
+            }
             CapabilityEntry entry = entries.get(cap.id());
             if (entry == null || !entry.enabled() || !commandSet.contains(cap.name())) {
                 continue;
@@ -243,6 +249,9 @@ public final class CapabilitySet {
 
         Map<String, Long> cooldowns = new LinkedHashMap<>();
         for (Capability cap : registry.all()) {
+            if (cap.channel() == CapabilityChannel.IDLE) {
+                continue; // 待机小动作仅由本地空闲驱动，不占用 LLM 能力清单 token
+            }
             CapabilityEntry entry = entries.get(cap.id());
             if (entry == null || !entry.enabled()) {
                 continue;

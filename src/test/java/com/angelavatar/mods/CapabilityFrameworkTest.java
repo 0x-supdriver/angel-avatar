@@ -83,7 +83,9 @@ public final class CapabilityFrameworkTest {
         testLocalAStarBridgeOverGap();
         testLocalAStarClimbLadder();
         testHandItemSwitcherRollSequence();
-        System.out.println("ALL 18 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testIdleChannelPreemptedByNormalTask();
+        testLocalAStarPreferLadderDescentOver4BlockDrop();
+        System.out.println("ALL 20 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -212,7 +214,8 @@ public final class CapabilityFrameworkTest {
     private static void testBuiltinCapabilitiesRegistration() {
         CapabilityRegistry registry = new CapabilityRegistry();
         BuiltinCapabilities.registerAll(registry);
-        assertEq(33, registry.size(), "v0.4 应注册 33 项内置能力");
+        assertEq(34, registry.size(), "v1.1 应注册 34 项内置能力（含 IDLE 通道 idle_fidget）");
+        assertTrue(registry.findByName("idle_fidget").isPresent(), "应包含 idle_fidget");
         assertTrue(registry.findByName("bury_shelter").isPresent(), "应包含 bury_shelter");
         assertTrue(registry.findByName("pillar_up").isPresent(), "应包含 pillar_up");
         assertTrue(registry.findByName("seal_entrance").isPresent(), "应包含 seal_entrance");
@@ -594,6 +597,100 @@ public final class CapabilityFrameworkTest {
         } finally {
             com.angelavatar.mods.config.AvatarConfig.settings = prev;
         }
+    }
+
+    private static void testIdleChannelPreemptedByNormalTask() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        final boolean[] idleCancelled = {false};
+        int idleId = CapabilityId.encode(CapabilityId.MODULE_DEBUG, 0x0A);
+        int moveId = CapabilityId.encode(CapabilityId.MODULE_DEBUG, 0x0B);
+
+        registry.register(new Capability(
+                idleId, "test_idle", "测试待机动作", CapabilityChannel.IDLE, true, true, 0, List.of(),
+                new CapabilityHandler() {
+                    @Override
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        return CapabilityResult.accepted(task.uuid(), "idle running");
+                    }
+
+                    @Override
+                    public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                        return false;
+                    }
+
+                    @Override
+                    public void onCancel(AvatarRuntimeContext ctx, Task task) {
+                        idleCancelled[0] = true;
+                    }
+                }
+        ));
+        registry.register(new Capability(
+                moveId, "test_move", "测试普通动作", CapabilityChannel.LOCOMOTION, true, true, 0, List.of(),
+                new CapabilityHandler() {
+                    @Override
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        return CapabilityResult.accepted(task.uuid(), "move running");
+                    }
+
+                    @Override
+                    public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                        return false;
+                    }
+                }
+        ));
+
+        CapabilitySet set = new CapabilitySet("idle_bot", registry);
+        FakeContext ctx = new FakeContext("idle_bot", set, 10L);
+
+        CapabilityResult r1 = set.execute(idleId, Map.of(), ctx, 0L, 0L);
+        assertEq(CapabilityResult.Status.ACCEPTED, r1.status(), "空闲时 IDLE 任务应启动");
+        assertEq(1, set.runtime().currentTasks().size(), "应有 1 个运行中的 IDLE 任务");
+
+        CapabilityResult r2 = set.execute(moveId, Map.of(), ctx, 0L, 0L);
+        assertEq(CapabilityResult.Status.ACCEPTED, r2.status(), "普通任务应正常启动");
+        assertTrue(idleCancelled[0], "IDLE 任务应被高优先级任务打断");
+        assertEq(1, set.runtime().currentTasks().size(), "仅剩普通任务运行");
+        assertTrue(set.runtime().completedTasks().isEmpty(), "IDLE 被打断不应污染 done_task_q");
+
+        CapabilityResult r3 = set.execute(idleId, Map.of(), ctx, 0L, 0L);
+        assertEq(CapabilityResult.Status.REJECTED, r3.status(), "忙碌时 IDLE 任务应被拒绝");
+    }
+
+    private static void testLocalAStarPreferLadderDescentOver4BlockDrop() {
+        int minX = 0, minY = 0, minZ = 0;
+        int sizeX = 4, sizeY = 7, sizeZ = 6;
+        byte[] cells = new byte[sizeX * sizeY * sizeZ];
+        java.util.Arrays.fill(cells, com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_OPEN);
+
+        java.util.function.BiConsumer<int[], Byte> setCell = (p, v) -> {
+            int idx = ((p[1] - minY) * sizeZ + (p[2] - minZ)) * sizeX + (p[0] - minX);
+            cells[idx] = v;
+        };
+        for (int x = 0; x < sizeX; x++) {
+            for (int z = 0; z < sizeZ; z++) {
+                setCell.accept(new int[]{x, 0, z}, com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID);
+            }
+        }
+        for (int x = 0; x <= 2; x++) {
+            for (int y = 1; y <= 4; y++) {
+                for (int z = 2; z <= 4; z++) {
+                    setCell.accept(new int[]{x, y, z}, com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID);
+                }
+            }
+        }
+        for (int y = 1; y <= 4; y++) {
+            setCell.accept(new int[]{1, y, 1}, com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_CLIMBABLE);
+        }
+
+        var grid = new com.angelavatar.mods.capability.modules.LocalAStarPathfinder.VoxelGrid(
+                minX, minY, minZ, sizeX, sizeY, sizeZ, cells);
+        var path = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.findGridPath(
+                grid, 1, 5, 3, 1, 1, 0, 5, false);
+        assertTrue(!path.isEmpty(), "下梯子寻路应返回有效路径");
+        long ladderSteps = path.stream()
+                .filter(p -> p.x() == 1 && p.z() == 1 && p.y() >= 1 && p.y() <= 4)
+                .count();
+        assertTrue(ladderSteps >= 3, "下 4 格高台应沿梯子逐格下降而非直接跳崖，实际梯子格数=" + ladderSteps);
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {

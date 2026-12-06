@@ -26,6 +26,7 @@ public final class SocialCapabilities {
 
     public static final int SAY = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x00);
     public static final int EMOTE = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x01);
+    public static final int IDLE_FIDGET = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x02);
 
     /** 单条聊天消息推荐最大字符数（超出后自动按段落/句末标点切块分条发送，避免刷屏）。 */
     public static final int DEFAULT_MAX_CHUNK_CHARS = 60;
@@ -62,6 +63,20 @@ public final class SocialCapabilities {
                         ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 0, "0..72000")
                 ),
                 new EmoteHandler()
+        ));
+
+        registry.register(new Capability(
+                IDLE_FIDGET,
+                "idle_fidget",
+                "待机小动作（IDLE 最低优先级通道）：0.5~2秒随机翻找预览背包物品，结束后还原且可被任意任务瞬间打断",
+                CapabilityChannel.IDLE,
+                true,
+                true,
+                20,
+                List.of(
+                        ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 0, "0..40")
+                ),
+                new IdleFidgetHandler()
         ));
     }
 
@@ -256,6 +271,103 @@ public final class SocialCapabilities {
         @Override
         public void onCancel(AvatarRuntimeContext ctx, Task task) {
             GameInteractionHelper.stopFoxEmote(ctx.fakePlayer());
+        }
+    }
+
+    /**
+     * 待机随机翻找物品小动作（IDLE 通道，最低优先级、随时可打断、结束后无损还原主手 0 号格）。
+     */
+    private static final class IdleFidgetHandler implements CapabilityHandler {
+        private static final String KEY_END_TICK = "idle_fidget_end";
+        private static final String KEY_NEXT_STEP = "idle_fidget_next";
+        private static final String KEY_SWAPPED_SLOT = "idle_fidget_swapped";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive() || player.isUsingItem() || player.isPassenger()) {
+                return CapabilityResult.failed("当前不适合执行待机翻找动作。");
+            }
+            var inv = player.getInventory();
+            List<Integer> candidates = collectNonEmptyOtherSlots(inv);
+            if (candidates.isEmpty()) {
+                return CapabilityResult.failed("背包无其他可预览物品。");
+            }
+            int reqDur = args.get("duration_ticks") instanceof Number n ? n.intValue() : 0;
+            int duration = (reqDur >= 10 && reqDur <= 40) ? reqDur : (10 + player.getRandom().nextInt(31));
+
+            inv.setSelectedSlot(0);
+            task.putState(KEY_END_TICK, ctx.gameTime() + duration);
+            task.putState(KEY_NEXT_STEP, ctx.gameTime());
+            task.putState(KEY_SWAPPED_SLOT, -1);
+            return CapabilityResult.accepted(task.uuid(), "开始待机随机翻找物品（" + duration + " tick）");
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive() || player.isUsingItem() || player.isPassenger()) {
+                restore(player, task);
+                return true;
+            }
+            Long endTick = task.getState(KEY_END_TICK, Long.class);
+            if (endTick == null || ctx.gameTime() >= endTick) {
+                restore(player, task);
+                return true;
+            }
+            Long nextStep = task.getState(KEY_NEXT_STEP, Long.class);
+            if (nextStep != null && ctx.gameTime() < nextStep) {
+                return false;
+            }
+            // 先还原上一次临时换入 0 号格的物品，再随机抽一个非空格子预览 3~5 tick
+            restore(player, task);
+            var inv = player.getInventory();
+            List<Integer> candidates = collectNonEmptyOtherSlots(inv);
+            if (candidates.isEmpty()) {
+                return true;
+            }
+            int picked = candidates.get(player.getRandom().nextInt(candidates.size()));
+            swapSlots(inv, 0, picked);
+            inv.setSelectedSlot(0);
+            inv.setChanged();
+            task.putState(KEY_SWAPPED_SLOT, picked);
+            task.putState(KEY_NEXT_STEP, ctx.gameTime() + 3L + player.getRandom().nextInt(3));
+            return false;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            restore(ctx.fakePlayer(), task);
+        }
+
+        private static void restore(AngelFakePlayer player, Task task) {
+            if (player == null) {
+                return;
+            }
+            Integer swapped = task.getState(KEY_SWAPPED_SLOT, Integer.class);
+            if (swapped != null && swapped >= 1 && swapped < 36) {
+                var inv = player.getInventory();
+                swapSlots(inv, 0, swapped);
+                inv.setSelectedSlot(0);
+                inv.setChanged();
+                task.putState(KEY_SWAPPED_SLOT, -1);
+            }
+        }
+
+        private static List<Integer> collectNonEmptyOtherSlots(net.minecraft.world.entity.player.Inventory inv) {
+            List<Integer> slots = new ArrayList<>();
+            for (int i = 1; i < 36; i++) {
+                if (!inv.getItem(i).isEmpty()) {
+                    slots.add(i);
+                }
+            }
+            return slots;
+        }
+
+        private static void swapSlots(net.minecraft.world.entity.player.Inventory inv, int a, int b) {
+            var tmp = inv.getItem(a);
+            inv.setItem(a, inv.getItem(b));
+            inv.setItem(b, tmp);
         }
     }
 }

@@ -86,6 +86,15 @@ public final class RuntimeContext {
             return CapabilityResult.rejected("任务已超过 start_time，跳过执行。");
         }
 
+        // IDLE 通道为最低优先级待机通道：忙碌时直接跳过；任意非 IDLE 任务提交时立刻打断正在运行的 IDLE 任务
+        if (capability.channel() == CapabilityChannel.IDLE) {
+            if (!curTaskQ.isEmpty() || !taskQ.isEmpty()) {
+                return CapabilityResult.rejected("假人当前忙碌，跳过待机动作。");
+            }
+        } else {
+            cancelIdleTasks(set, ctx);
+        }
+
         Task conflict = findChannelConflict(capability.channel(), set.registry());
         if (conflict != null) {
             if (!capability.interruptible()) {
@@ -116,7 +125,9 @@ public final class RuntimeContext {
                 task.setState(Task.State.IDLE);
                 runningIt.remove();
                 finishEntry(set, cap, gameTime, false, null);
-                recordDone(cap.name(), CompletedTask.Outcome.TIMEOUT, gameTime, "");
+                if (cap.channel() != CapabilityChannel.IDLE) {
+                    recordDone(cap.name(), CompletedTask.Outcome.TIMEOUT, gameTime, "");
+                }
                 continue;
             }
             // 正常 tick 推进
@@ -126,7 +137,9 @@ public final class RuntimeContext {
                     task.setState(Task.State.IDLE);
                     runningIt.remove();
                     finishEntry(set, cap, gameTime, false, null);
-                    recordDone(cap.name(), CompletedTask.Outcome.COMPLETED, gameTime, "");
+                    if (cap.channel() != CapabilityChannel.IDLE) {
+                        recordDone(cap.name(), CompletedTask.Outcome.COMPLETED, gameTime, "");
+                    }
                 }
             } catch (RuntimeException e) {
                 LOGGER.warn("假人 {} 能力 {} tick 执行异常：{}", set.ownerPlayerId(), cap.name(), e.toString());
@@ -268,6 +281,19 @@ public final class RuntimeContext {
         }
     }
 
+    private void cancelIdleTasks(CapabilitySet set, AvatarRuntimeContext ctx) {
+        List<Task> idleTasks = new ArrayList<>();
+        for (Task running : curTaskQ) {
+            Optional<Capability> cap = set.registry().findById(running.capabilityId());
+            if (cap.isPresent() && cap.get().channel() == CapabilityChannel.IDLE) {
+                idleTasks.add(running);
+            }
+        }
+        for (Task idle : idleTasks) {
+            cancelRunningTask(idle, set, ctx, "被高优先级任务打断");
+        }
+    }
+
     private Task findChannelConflict(CapabilityChannel channel, CapabilityRegistry registry) {
         if (channel == CapabilityChannel.NONE) {
             return null;
@@ -289,8 +315,10 @@ public final class RuntimeContext {
             finishEntry(set, cap, ctx.gameTime(), false, null);
         }
         task.setState(Task.State.IDLE);
-        recordDone(resolveActionName(task.capabilityId(), set.registry()),
-                CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "");
+        if (cap == null || cap.channel() != CapabilityChannel.IDLE) {
+            recordDone(resolveActionName(task.capabilityId(), set.registry()),
+                    CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "");
+        }
         LOGGER.debug("假人 {} 任务 {} 已取消：{}", set.ownerPlayerId(), task.uuid(), reason);
     }
 

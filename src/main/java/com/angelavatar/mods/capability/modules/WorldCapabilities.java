@@ -225,7 +225,7 @@ public final class WorldCapabilities {
             }
             Vec3 hitLoc = supportOpt.get().hitLocation();
             float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), hitLoc);
-            boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 36.0F, 28.0F);
+            boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 18.0F, 14.0F);
 
             HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
             if (switcher != null) {
@@ -242,7 +242,14 @@ public final class WorldCapabilities {
                 task.putState(KEY_AIM_START, ctx.gameTime());
                 aimStart = ctx.gameTime();
             }
-            if (!aimed && ctx.gameTime() - aimStart < 6L) {
+            if (!aimed && ctx.gameTime() - aimStart < 16L) {
+                return false;
+            }
+            // 对准后再短暂停顿 3 tick 模拟真人确认落点，避免刚扭完头就瞬间放下
+            Integer holdTicks = task.getState("place_aim_hold", Integer.class);
+            int nextHold = (holdTicks == null ? 0 : holdTicks) + 1;
+            if (nextHold < 3) {
+                task.putState("place_aim_hold", nextHold);
                 return false;
             }
             RealisticBlockHelper.placeMainHandOnSupport(player, pos);

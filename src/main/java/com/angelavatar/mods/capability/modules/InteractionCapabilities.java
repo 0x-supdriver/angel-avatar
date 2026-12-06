@@ -150,10 +150,16 @@ public final class InteractionCapabilities {
             }
             Vec3 center = Vec3.atCenterOf(pos);
             float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), center);
-            boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 36.0F, 28.0F);
+            boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 18.0F, 14.0F);
             Long startTick = task.getState(KEY_START, Long.class);
-            long elapsed = startTick != null ? (ctx.gameTime() - startTick) : 6L;
-            if (!aimed && elapsed < 6L) {
+            long elapsed = startTick != null ? (ctx.gameTime() - startTick) : 16L;
+            if (!aimed && elapsed < 16L) {
+                return false;
+            }
+            Integer holdTicks = task.getState("ib_aim_hold", Integer.class);
+            int nextHold = (holdTicks == null ? 0 : holdTicks) + 1;
+            if (nextHold < 3) {
+                task.putState("ib_aim_hold", nextHold);
                 return false;
             }
             Level level = player.level();
@@ -180,6 +186,18 @@ public final class InteractionCapabilities {
         }
         player.swing(InteractionHand.MAIN_HAND, true);
         player.interactOn(chosen, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        // 载具类交互状态兜底：船/矿车等交互后校验 isPassenger，未坐上时尝试 startRiding 兜底并如实反馈
+        boolean isVehicleTarget = chosen instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat
+                || chosen instanceof net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
+        if (isVehicleTarget) {
+            if (!player.isPassenger()) {
+                player.startRiding(chosen);
+            }
+            if (!player.isPassenger() || player.getVehicle() != chosen) {
+                return CapabilityResult.failed("已交互载具 " + chosen.getName().getString() + "，但未能成功乘坐。");
+            }
+            return CapabilityResult.success("已坐上载具 " + chosen.getName().getString() + "。");
+        }
         return CapabilityResult.success("已交互实体 " + chosen.getName().getString() + "。");
     }
 
@@ -198,9 +216,11 @@ public final class InteractionCapabilities {
             String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
             boolean jumpCrit = Boolean.TRUE.equals(args.get("jump_crit"));
 
-            LivingEntity chosen = findTarget(player, 4.5D, targetName);
+            double reach = player.entityInteractionRange();
+            LivingEntity chosen = findTarget(player, reach, targetName);
             if (chosen == null) {
-                return CapabilityResult.failed("4.5 格内未找到可攻击的目标" + (targetName.isEmpty() ? "" : "：" + targetName) + "。");
+                return CapabilityResult.failed(String.format("%.1f 格内未找到可攻击的目标%s。",
+                        reach, targetName.isEmpty() ? "" : "：" + targetName));
             }
             if (!com.angelavatar.mods.config.AvatarConfig.settings.enablePvp()
                     && chosen instanceof net.minecraft.world.entity.player.Player
@@ -241,7 +261,7 @@ public final class InteractionCapabilities {
                 return true;
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
-            LivingEntity chosen = findTarget(player, 4.5D, targetName);
+            LivingEntity chosen = findTarget(player, player.entityInteractionRange(), targetName);
             if (chosen == null) {
                 return true;
             }
@@ -296,17 +316,27 @@ public final class InteractionCapabilities {
         return typeId.equals(q) || typeId.endsWith(":" + q) || typeId.contains(q);
     }
 
-    private static LivingEntity findTarget(AngelFakePlayer player, double radius, String targetName) {
-        AABB box = player.getBoundingBox().inflate(radius);
+    /** 计算眼睛位置到目标碰撞箱 AABB 最近点的欧氏距离（与原版玩家触及判定一致，避免垂直攻击距离超标）。 */
+    private static double eyeDistanceToBox(Vec3 eye, AABB box) {
+        double cx = Math.max(box.minX, Math.min(eye.x, box.maxX));
+        double cy = Math.max(box.minY, Math.min(eye.y, box.maxY));
+        double cz = Math.max(box.minZ, Math.min(eye.z, box.maxZ));
+        return eye.distanceTo(new Vec3(cx, cy, cz));
+    }
+
+    private static LivingEntity findTarget(AngelFakePlayer player, double reach, String targetName) {
+        Vec3 eye = player.getEyePosition();
+        AABB searchBox = new AABB(eye, eye).inflate(reach + 1.5D);
         boolean allowPvp = com.angelavatar.mods.config.AvatarConfig.settings.enablePvp();
         return player.level().getEntitiesOfClass(
                         LivingEntity.class,
-                        box,
+                        searchBox,
                         e -> e != player && e.isAlive()
+                                && eyeDistanceToBox(eye, e.getBoundingBox()) <= reach
                                 && (allowPvp || !(e instanceof net.minecraft.world.entity.player.Player) || (e instanceof AngelFakePlayer))
                 ).stream()
                 .filter(e -> matchesEntityTarget(e, targetName))
-                .min(Comparator.comparingDouble(e -> e.distanceToSqr(player)))
+                .min(Comparator.comparingDouble(e -> eyeDistanceToBox(eye, e.getBoundingBox())))
                 .orElse(null);
     }
 
@@ -318,6 +348,8 @@ public final class InteractionCapabilities {
      */
     private static final class UseItemHandler implements com.angelavatar.mods.capability.CapabilityHandler {
         private static final String KEY_RELEASE_TICK = "use_release_tick";
+        private static final String KEY_HAND = "use_hand";
+        private static final String KEY_RETRY_HOLD = "use_retry_hold";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -329,12 +361,17 @@ public final class InteractionCapabilities {
             InteractionHand hand = "off".equalsIgnoreCase(handStr) ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
             int holdTicks = args.get("hold_ticks") instanceof Number n ? Math.max(0, n.intValue()) : 0;
 
+            var stack = player.getItemInHand(hand);
+            boolean retryOnInterrupt = stack.is(net.minecraft.world.item.Items.SHIELD);
+
             player.swing(hand, true);
-            player.gameMode.useItem(player, player.level(), player.getItemInHand(hand), hand);
-            if (holdTicks <= 0 || !player.isUsingItem()) {
+            player.gameMode.useItem(player, player.level(), stack, hand);
+            if (holdTicks <= 0 || (!player.isUsingItem() && !retryOnInterrupt)) {
                 return CapabilityResult.success("已使用 " + (hand == InteractionHand.OFF_HAND ? "副手" : "主手") + " 物品。");
             }
             task.putState(KEY_RELEASE_TICK, ctx.gameTime() + holdTicks);
+            task.putState(KEY_HAND, hand);
+            task.putState(KEY_RETRY_HOLD, retryOnInterrupt);
             return CapabilityResult.accepted(task.uuid(),
                     "正在持续使用 " + (hand == InteractionHand.OFF_HAND ? "副手" : "主手") + " 物品（" + holdTicks + " tick）...");
         }
@@ -345,12 +382,29 @@ public final class InteractionCapabilities {
             if (player == null || !player.isAlive()) {
                 return true;
             }
-            if (!player.isUsingItem()) {
-                return true;
-            }
             Long releaseTick = task.getState(KEY_RELEASE_TICK, Long.class);
             if (releaseTick == null || ctx.gameTime() >= releaseTick) {
-                player.releaseUsingItem();
+                if (player.isUsingItem()) {
+                    player.releaseUsingItem();
+                }
+                return true;
+            }
+            if (!player.isUsingItem()) {
+                // 举盾被打断（如斧头破盾或受击中断）：在剩余 hold_ticks 窗口内待冷却结束自动重试举盾
+                if (Boolean.TRUE.equals(task.getState(KEY_RETRY_HOLD, Boolean.class))) {
+                    InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
+                    if (hand == null) {
+                        hand = InteractionHand.MAIN_HAND;
+                    }
+                    var stack = player.getItemInHand(hand);
+                    if (stack.isEmpty() || !stack.is(net.minecraft.world.item.Items.SHIELD)) {
+                        return true;
+                    }
+                    if (!player.getCooldowns().isOnCooldown(stack)) {
+                        player.gameMode.useItem(player, player.level(), stack, hand);
+                    }
+                    return false;
+                }
                 return true;
             }
             return false;

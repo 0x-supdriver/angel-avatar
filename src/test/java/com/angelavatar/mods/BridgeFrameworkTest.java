@@ -258,11 +258,14 @@ public final class BridgeFrameworkTest {
                 out.write(resp.getBytes(StandardCharsets.US_ASCII));
                 out.flush();
 
+                ByteArrayOutputStream fragBuf = new ByteArrayOutputStream();
+                boolean inFrag = false;
                 while (!clientSocket.isClosed()) {
                     int first = in.read();
                     if (first == -1) {
                         break;
                     }
+                    boolean fin = (first & 0x80) != 0;
                     int opcode = first & 0x0F;
                     int second = in.read();
                     if (second == -1) {
@@ -272,6 +275,12 @@ public final class BridgeFrameworkTest {
                     int len = second & 0x7F;
                     if (len == 126) {
                         len = ((in.read() & 0xFF) << 8) | (in.read() & 0xFF);
+                    } else if (len == 127) {
+                        long l = 0;
+                        for (int i = 0; i < 8; i++) {
+                            l = (l << 8) | (in.read() & 0xFF);
+                        }
+                        len = (int) l;
                     }
                     byte[] mask = new byte[4];
                     if (masked) {
@@ -287,7 +296,20 @@ public final class BridgeFrameworkTest {
                         break;
                     }
                     if (opcode == 0x1) {
-                        incoming.offer(new String(payload, StandardCharsets.UTF_8));
+                        if (fin) {
+                            incoming.offer(new String(payload, StandardCharsets.UTF_8));
+                        } else {
+                            fragBuf.reset();
+                            fragBuf.write(payload);
+                            inFrag = true;
+                        }
+                    } else if (opcode == 0x0 && inFrag) {
+                        fragBuf.write(payload);
+                        if (fin) {
+                            incoming.offer(fragBuf.toString(StandardCharsets.UTF_8));
+                            fragBuf.reset();
+                            inFrag = false;
+                        }
                     }
                 }
             } catch (Exception ignored) {

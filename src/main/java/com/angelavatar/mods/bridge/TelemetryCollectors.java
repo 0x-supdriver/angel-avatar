@@ -203,6 +203,12 @@ public final class TelemetryCollectors {
                 if (!otherPlayer.getOffhandItem().isEmpty()) {
                     info.put("off_hand", BuiltInRegistries.ITEM.getKey(otherPlayer.getOffhandItem().getItem()).toString());
                 }
+                if (otherPlayer instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    var gm = sp.gameMode.getGameModeForPlayer();
+                    if (gm != net.minecraft.world.level.GameType.SURVIVAL) {
+                        info.put("game_mode", gm.getName());
+                    }
+                }
             }
             list.add(info);
         }

@@ -236,13 +236,13 @@ public final class LocalAStarPathfinder {
                 tryStep(grid, cur, curKey, nx, nz, 1.0D, maxSafeDrop, allowBridge, gx, gy, gz, open, gScore, cameFrom);
             }
 
-            // 1.2 梯子/藤蔓/脚手架垂直攀爬（上下各 1 格）
+            // 1.2 梯子/藤蔓/脚手架垂直攀爬（上下各 1 格；下梯子代价低于跳落，优先沿梯子安全下台）
             if (grid.get(cur.x, cur.y, cur.z) == CELL_CLIMBABLE) {
                 if (grid.isPassable(cur.x, cur.y + 1, cur.z) && grid.isPassable(cur.x, cur.y + 2, cur.z)) {
-                    relax(curKey, cur.g + 1.15D, cur.x, cur.y + 1, cur.z, gx, gy, gz, open, gScore, cameFrom);
+                    relax(curKey, cur.g + 1.1D, cur.x, cur.y + 1, cur.z, gx, gy, gz, open, gScore, cameFrom);
                 }
                 if (grid.isStandable(cur.x, cur.y - 1, cur.z)) {
-                    relax(curKey, cur.g + 1.15D, cur.x, cur.y - 1, cur.z, gx, gy, gz, open, gScore, cameFrom);
+                    relax(curKey, cur.g + 0.9D, cur.x, cur.y - 1, cur.z, gx, gy, gz, open, gScore, cameFrom);
                 }
             }
 
@@ -298,7 +298,23 @@ public final class LocalAStarPathfinder {
                     break;
                 }
                 if (grid.isStandable(nx, ny, nz)) {
-                    relax(curKey, cur.g + baseCost + 0.2D * drop, nx, ny, nz, gx, gy, gz, open, gScore, cameFrom);
+                    // 若当前已处于梯子/藤蔓上且脚下仍有梯子，禁止松手向侧方跳落 >=2 格，强制沿梯子爬到底
+                    if (drop >= 2 && grid.get(cur.x, cur.y, cur.z) == CELL_CLIMBABLE
+                            && grid.get(cur.x, cur.y - 1, cur.z) == CELL_CLIMBABLE) {
+                        break;
+                    }
+                    double dropPenalty;
+                    if (cell == CELL_CLIMBABLE) {
+                        // 踏上梯子/藤蔓格（如从平台边缘下梯子）：低代价，优先引导走梯子下台
+                        dropPenalty = 0.25D * drop;
+                    } else if (drop <= 3) {
+                        // 1~3 格无伤下落：代价高于沿梯子逐格下降，有梯子时优先乖乖下梯子
+                        dropPenalty = 1.15D * drop;
+                    } else {
+                        // >=4 格会触发原版摔落伤害：施加重惩罚，避免直接跳下高台
+                        dropPenalty = 1.15D * 3.0D + 5.0D * (drop - 3);
+                    }
+                    relax(curKey, cur.g + baseCost + dropPenalty, nx, ny, nz, gx, gy, gz, open, gScore, cameFrom);
                     foundDrop = true;
                     break;
                 }

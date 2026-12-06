@@ -67,8 +67,8 @@ public final class LocomotionCapabilities {
                 0,
                 List.of(
                         ParamSchema.required("target", ParamSchema.ParamType.STRING),
-                        ParamSchema.optional("min_dist", ParamSchema.ParamType.FLOAT, 2.0D, "0.5..32"),
-                        ParamSchema.optional("max_dist", ParamSchema.ParamType.FLOAT, 4.0D, "1..64"),
+                        ParamSchema.optional("min_dist", ParamSchema.ParamType.FLOAT, 2.5D, "0.5..32"),
+                        ParamSchema.optional("max_dist", ParamSchema.ParamType.FLOAT, 5.5D, "1..64"),
                         ParamSchema.optional("mode", ParamSchema.ParamType.ENUM, "walk", "walk|sprint"),
                         ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 0, "0..72000")
                 ),
@@ -102,7 +102,8 @@ public final class LocomotionCapabilities {
                         ParamSchema.optional("radius", ParamSchema.ParamType.FLOAT, 6.0D, "2..32"),
                         ParamSchema.optional("anchor", ParamSchema.ParamType.ENUM, "self", "self|home"),
                         ParamSchema.optional("center_x", ParamSchema.ParamType.FLOAT, null, "可选巡回中心 X"),
-                        ParamSchema.optional("center_z", ParamSchema.ParamType.FLOAT, null, "可选巡回中心 Z")
+                        ParamSchema.optional("center_z", ParamSchema.ParamType.FLOAT, null, "可选巡回中心 Z"),
+                        ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, -1, "-1..72000")
                 ),
                 new WanderHandler()
         ));
@@ -206,17 +207,19 @@ public final class LocomotionCapabilities {
             }
 
             // 自动识别坐船状态：复刻原版 AbstractBoat.controlBoat() 惯性转向、加速度、水阻与左右船桨物理
-            if (player.isPassenger() && player.getVehicle() != null
-                    && player.getVehicle().getType().toShortString().contains("boat")) {
-                var boat = player.getVehicle();
+            // 状态兜底：校验船只存活且假人确实处于船的乘客/驾驶位
+            if (player.isPassenger() && player.getVehicle() instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat boat) {
+                if (!boat.isAlive() || !boat.hasPassenger(player)) {
+                    player.stopRiding();
+                    task.putState("boat_delta_rot", 0.0F);
+                    return false;
+                }
                 double bdx = target.x - boat.getX();
                 double bdz = target.z - boat.getZ();
                 double bDist = Math.hypot(bdx, bdz);
                 if (bDist <= 1.5D) {
-                    if (boat instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ab) {
-                        ab.setInput(false, false, false, false);
-                        ab.setPaddleState(false, false);
-                    }
+                    boat.setInput(false, false, false, false);
+                    boat.setPaddleState(false, false);
                     task.putState("boat_delta_rot", 0.0F);
                     return true;
                 }
@@ -256,10 +259,8 @@ public final class LocomotionCapabilities {
                         prevVel.y,
                         prevVel.z * drag + net.minecraft.util.Mth.cos(rad) * accel
                 );
-                if (boat instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ab) {
-                    ab.setInput(inputLeft, inputRight, inputUp, false);
-                    ab.setPaddleState(inputRight || inputUp, inputLeft || inputUp);
-                }
+                boat.setInput(inputLeft, inputRight, inputUp, false);
+                boat.setPaddleState(inputRight || inputUp, inputLeft || inputUp);
                 boat.setDeltaMovement(nextVel);
                 boat.move(net.minecraft.world.entity.MoverType.SELF, nextVel);
                 return false;
@@ -425,12 +426,15 @@ public final class LocomotionCapabilities {
         private static final String KEY_MAX_DIST = "follow_max_dist";
         private static final String KEY_SPRINT = "follow_sprint";
         private static final String KEY_END_TICK = "follow_end_tick";
+        private static final String KEY_CHASING = "follow_chasing";
+        private static final String KEY_NEXT_CHECK = "follow_next_check";
+        private static final long CHECK_INTERVAL_TICKS = 6L;
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
             String target = args.get("target").toString();
             double minDist = ((Number) args.get("min_dist")).doubleValue();
-            double maxDist = Math.max(minDist + 0.5D, ((Number) args.get("max_dist")).doubleValue());
+            double maxDist = Math.max(minDist + 1.5D, ((Number) args.get("max_dist")).doubleValue());
             boolean sprint = "sprint".equals(args.get("mode"));
             int duration = ((Number) args.get("duration_ticks")).intValue();
 
@@ -439,8 +443,10 @@ public final class LocomotionCapabilities {
             task.putState(KEY_MAX_DIST, maxDist);
             task.putState(KEY_SPRINT, sprint);
             task.putState(KEY_END_TICK, duration > 0 ? ctx.gameTime() + duration : 0L);
+            task.putState(KEY_CHASING, Boolean.FALSE);
+            task.putState(KEY_NEXT_CHECK, ctx.gameTime());
             return CapabilityResult.accepted(task.uuid(),
-                    String.format("开始跟随 %s（间距 %.1f~%.1f 格）。", target, minDist, maxDist));
+                    String.format("开始跟随 %s（迟滞区间 %.1f~%.1f 格）。", target, minDist, maxDist));
         }
 
         @Override
@@ -454,22 +460,38 @@ public final class LocomotionCapabilities {
             if (player == null) {
                 return false;
             }
+            // 受击击退或浮空期间暂缓跟随牵引，尊重原版抛物线与击退物理，避免空中“无形拉回”
+            if (player.hurtTime > 0 || (!player.onGround() && !player.isInWater() && !player.onClimbable())) {
+                player.setSprinting(false);
+                return false;
+            }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
             Optional<Entity> targetOpt = GameInteractionHelper.findEntity(player, targetName);
             if (targetOpt.isEmpty()) {
                 player.setSprinting(false);
+                task.putState(KEY_CHASING, Boolean.FALSE);
                 return false;
             }
             Entity target = targetOpt.get();
             double dist = player.position().distanceTo(target.position());
-            double maxDist = Optional.ofNullable(task.getState(KEY_MAX_DIST, Double.class)).orElse(4.0D);
-            double minDist = Optional.ofNullable(task.getState(KEY_MIN_DIST, Double.class)).orElse(2.0D);
+            double maxDist = Optional.ofNullable(task.getState(KEY_MAX_DIST, Double.class)).orElse(5.5D);
+            double minDist = Optional.ofNullable(task.getState(KEY_MIN_DIST, Double.class)).orElse(2.5D);
             boolean sprint = Boolean.TRUE.equals(task.getState(KEY_SPRINT, Boolean.class));
 
-            if (dist > maxDist) {
+            boolean chasing = Boolean.TRUE.equals(task.getState(KEY_CHASING, Boolean.class));
+            long nextCheck = Optional.ofNullable(task.getState(KEY_NEXT_CHECK, Long.class)).orElse(0L);
+            if (ctx.gameTime() >= nextCheck) {
+                if (!chasing && dist > maxDist) {
+                    chasing = true;
+                } else if (chasing && dist <= minDist) {
+                    chasing = false;
+                }
+                task.putState(KEY_CHASING, chasing);
+                task.putState(KEY_NEXT_CHECK, ctx.gameTime() + CHECK_INTERVAL_TICKS);
+            }
+
+            if (chasing) {
                 GameInteractionHelper.stepTowards(player, target.position(), sprint || dist > maxDist + 4.0D);
-            } else if (dist > minDist) {
-                GameInteractionHelper.stepTowards(player, target.position(), false);
             } else {
                 player.setSprinting(false);
             }
@@ -548,6 +570,13 @@ public final class LocomotionCapabilities {
     }
 
     private static final class WanderHandler implements CapabilityHandler {
+        private static final String KEY_RADIUS = "wander_radius";
+        private static final String KEY_CENTER = "wander_center";
+        private static final String KEY_USE_ANCHOR = "wander_use_anchor";
+        private static final String KEY_END_TICK = "wander_end_tick";
+        private static final String KEY_PAUSE_UNTIL = "wander_pause_until";
+        private static final String KEY_RETURNING = "wander_returning";
+        private static final String KEY_NEXT_BOUND_CHECK = "wander_next_bound_check";
         private final MoveHandler delegate = new MoveHandler();
 
         @Override
@@ -559,6 +588,7 @@ public final class LocomotionCapabilities {
             double radius = args.get("radius") instanceof Number n ? Math.max(2.0D, n.doubleValue()) : 6.0D;
             String anchor = args.get("anchor") instanceof String s ? s.trim().toLowerCase() : "self";
             boolean hasCustomCenter = args.get("center_x") instanceof Number && args.get("center_z") instanceof Number;
+            int rawDuration = args.get("duration_ticks") instanceof Number n ? n.intValue() : -1;
 
             double centerX = player.getX();
             double centerY = player.getY();
@@ -576,27 +606,102 @@ public final class LocomotionCapabilities {
                 useAnchorBounds = true;
             }
 
+            // 锚点巡回默认持续 1200 tick（60秒，支持被打飞出界后多次自动归巢）；纯原地单次漫步默认 200 tick
+            long endTick;
+            if (rawDuration == 0) {
+                endTick = 0L; // 无限持续巡回直到被打断
+            } else if (rawDuration > 0) {
+                endTick = ctx.gameTime() + rawDuration;
+            } else {
+                endTick = useAnchorBounds ? (ctx.gameTime() + 1200L) : (ctx.gameTime() + 200L);
+            }
+
+            Vec3 center = new Vec3(centerX, centerY, centerZ);
+            task.putState(KEY_RADIUS, radius);
+            task.putState(KEY_CENTER, center);
+            task.putState(KEY_USE_ANCHOR, useAnchorBounds);
+            task.putState(KEY_END_TICK, endTick);
+            task.putState(KEY_PAUSE_UNTIL, 0L);
+            task.putState(KEY_NEXT_BOUND_CHECK, ctx.gameTime() + 10L);
+
+            return pickNextLeg(ctx, task, player, center, radius, useAnchorBounds);
+        }
+
+        private CapabilityResult pickNextLeg(AvatarRuntimeContext ctx, Task task, AngelFakePlayer player,
+                                             Vec3 center, double radius, boolean useAnchorBounds) {
             double tx;
             double ty = player.getY();
             double tz;
-            if (useAnchorBounds && Math.hypot(player.getX() - centerX, player.getZ() - centerZ) > radius) {
-                // 超出巡回半径：直接朝锚点中心返回
-                tx = centerX;
-                ty = centerY;
-                tz = centerZ;
+            boolean returning = useAnchorBounds && Math.hypot(player.getX() - center.x, player.getZ() - center.z) > radius;
+            if (returning) {
+                tx = center.x;
+                ty = center.y;
+                tz = center.z;
             } else {
                 double angle = player.getRandom().nextDouble() * Math.PI * 2.0D;
                 double dist = 2.0D + player.getRandom().nextDouble() * Math.max(1.0D, radius - 2.0D);
-                tx = centerX + Math.cos(angle) * dist;
-                tz = centerZ + Math.sin(angle) * dist;
+                tx = center.x + Math.cos(angle) * dist;
+                tz = center.z + Math.sin(angle) * dist;
             }
+            task.putState(KEY_RETURNING, returning);
             Map<String, Object> moveArgs = Map.of("x", tx, "y", ty, "z", tz, "mode", "walk");
             return delegate.start(ctx, task, moveArgs);
         }
 
         @Override
         public boolean tick(AvatarRuntimeContext ctx, Task task) {
-            return delegate.tick(ctx, task);
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            Long endTick = task.getState(KEY_END_TICK, Long.class);
+            if (endTick != null && endTick > 0L && ctx.gameTime() >= endTick) {
+                delegate.onCancel(ctx, task);
+                return true;
+            }
+
+            Vec3 center = task.getState(KEY_CENTER, Vec3.class);
+            double radius = Optional.ofNullable(task.getState(KEY_RADIUS, Double.class)).orElse(6.0D);
+            boolean useAnchor = Boolean.TRUE.equals(task.getState(KEY_USE_ANCHOR, Boolean.class));
+
+            // 锚点巡回期间每 10 tick 复检一次是否被打飞/漂移出半径：若出界且当前未在归巢，立即重新归巢
+            long nextBoundCheck = Optional.ofNullable(task.getState(KEY_NEXT_BOUND_CHECK, Long.class)).orElse(0L);
+            if (useAnchor && center != null && ctx.gameTime() >= nextBoundCheck) {
+                task.putState(KEY_NEXT_BOUND_CHECK, ctx.gameTime() + 10L);
+                boolean outside = Math.hypot(player.getX() - center.x, player.getZ() - center.z) > radius + 0.5D;
+                boolean returning = Boolean.TRUE.equals(task.getState(KEY_RETURNING, Boolean.class));
+                if (outside && !returning && player.hurtTime <= 0 && player.onGround()) {
+                    task.putState(KEY_PAUSE_UNTIL, 0L);
+                    pickNextLeg(ctx, task, player, center, radius, true);
+                    return false;
+                }
+            }
+
+            // 段间短暂停留（模拟真人巡回观望）
+            long pauseUntil = Optional.ofNullable(task.getState(KEY_PAUSE_UNTIL, Long.class)).orElse(0L);
+            if (pauseUntil > 0L) {
+                if (ctx.gameTime() < pauseUntil) {
+                    return false;
+                }
+                task.putState(KEY_PAUSE_UNTIL, 0L);
+                if (center != null) {
+                    pickNextLeg(ctx, task, player, center, radius, useAnchor);
+                }
+                return false;
+            }
+
+            boolean legDone = delegate.tick(ctx, task);
+            if (!legDone) {
+                return false;
+            }
+            // 单段到达：若未启用持续锚点（且未配置 duration=0），或已到时限，则结束；否则短暂停留后选下一段
+            if (!useAnchor && (endTick == null || endTick > 0L)) {
+                return true;
+            }
+            task.putState(KEY_RETURNING, Boolean.FALSE);
+            long pauseTicks = 20L + player.getRandom().nextInt(25);
+            task.putState(KEY_PAUSE_UNTIL, ctx.gameTime() + pauseTicks);
+            return false;
         }
 
         @Override

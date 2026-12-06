@@ -98,6 +98,25 @@ public final class GameEventForwarder {
     }
 
     @SubscribeEvent
+    public void onPlayerChangeGameMode(PlayerEvent.PlayerChangeGameModeEvent event) {
+        if (event.getEntity() instanceof AngelFakePlayer) {
+            return;
+        }
+        String playerName = event.getEntity().getName().getString();
+        String oldMode = event.getCurrentGameMode() != null ? event.getCurrentGameMode().getName() : "unknown";
+        String newMode = event.getNewGameMode() != null ? event.getNewGameMode().getName() : "unknown";
+        if (oldMode.equals(newMode)) {
+            return;
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("player_name", playerName);
+        data.put("old_mode", oldMode);
+        data.put("new_mode", newMode);
+        data.put("text", "玩家 " + playerName + " 将游戏模式从 " + oldMode + " 切换为 " + newMode);
+        BridgeManager.broadcastGameEvent("game_mode_change", data);
+    }
+
+    @SubscribeEvent
     public void onServerTickPost(ServerTickEvent.Post event) {
         tickCounter++;
         int idleMin = AvatarConfig.settings.idleDuraMinu();
