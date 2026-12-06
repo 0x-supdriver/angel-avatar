@@ -543,6 +543,11 @@ public final class InteractionCapabilities {
 
             player.swing(hand, true);
             var useRes = player.gameMode.useItem(player, player.level(), stack, hand);
+            if (useRes == net.minecraft.world.InteractionResult.PASS && !player.isUsingItem()) {
+                return CapabilityResult.failed((hand == InteractionHand.OFF_HAND ? "副手" : "主手")
+                        + "当前拿的是 " + stack.getHoverName().getString()
+                        + "，无法右键使用（如需使用三叉戟/弓/弩请先传 slot 参数切槽或用 select_slot）。");
+            }
             if (useRes == net.minecraft.world.InteractionResult.FAIL
                     || (isChargeableWeapon && !player.isUsingItem())) {
                 return CapabilityResult.failed("使用 " + stack.getHoverName().getString()
