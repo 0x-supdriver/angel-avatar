@@ -119,7 +119,22 @@ public final class GameEventForwarder {
 
     @SubscribeEvent
     public void onPlayerInteractAvatar(PlayerInteractEvent.EntityInteract event) {
+        // 客户端侧拦截对假人的右键交互，防止右键开背包时穿透触发主/副手三叉戟、弓、盾牌或食物蓄力
+        if (event.getLevel().isClientSide()) {
+            if (event.getTarget() instanceof net.minecraft.world.entity.player.Player targetPlayer
+                    && targetPlayer.isAlive()
+                    && targetPlayer.getGameProfile().properties().containsKey("angelavatar_fake")) {
+                event.getEntity().stopUsingItem();
+                event.setCanceled(true);
+                event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+            }
+            return;
+        }
         if (event.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND) {
+            if (event.getTarget() instanceof AngelFakePlayer) {
+                event.setCanceled(true);
+                event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+            }
             return;
         }
         if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer viewer)
@@ -166,6 +181,7 @@ public final class GameEventForwarder {
                 return 4;
             }
         };
+        viewer.stopUsingItem();
         viewer.openMenu(
                 new net.minecraft.world.SimpleMenuProvider(
                         (syncId, playerInv, p) -> new com.angelavatar.mods.menu.AvatarMenu(
