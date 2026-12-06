@@ -441,6 +441,8 @@ public final class InteractionCapabilities {
         private static final String KEY_CROSSBOW_FIRE_NEXT = "use_crossbow_fire_next";
         private static final String KEY_SHOTS_LEFT = "use_shots_left";
         private static final String KEY_NEXT_SHOT_TICK = "use_next_shot_tick";
+        private static final String KEY_WAS_TRIDENT = "use_was_trident";
+        private static final String KEY_WAIT_TRIDENT_UNTIL = "use_wait_trident_until";
 
         private static final double RANGED_SEARCH_RANGE = 24.0D;
 
@@ -562,6 +564,7 @@ public final class InteractionCapabilities {
             task.putState(KEY_HAND, hand);
             task.putState(KEY_RETRY_HOLD, retryOnInterrupt);
             task.putState(KEY_CROSSBOW_FIRE_NEXT, isUnchargedCrossbow);
+            task.putState(KEY_WAS_TRIDENT, stack.is(net.minecraft.world.item.Items.TRIDENT));
             return CapabilityResult.accepted(task.uuid(),
                     isUnchargedCrossbow
                             ? ("正在装填弩并准备自动发射（" + holdTicks + " tick）...")
@@ -586,6 +589,39 @@ public final class InteractionCapabilities {
                         aimAtRangedTarget(player, rangedTarget);
                     }
                     return false;
+                }
+                // 忠诚三叉戟连投：等待飞出的三叉戟返回背包（最长 100 tick = 5 秒），若回到其它格子则自动拉回主手第 0 格
+                Long waitTridentUntil = task.getState(KEY_WAIT_TRIDENT_UNTIL, Long.class);
+                if (waitTridentUntil != null) {
+                    InteractionHand handCheck = task.getState(KEY_HAND, InteractionHand.class);
+                    if (handCheck == null) {
+                        handCheck = InteractionHand.MAIN_HAND;
+                    }
+                    boolean hasTridentInHand = player.getItemInHand(handCheck).is(net.minecraft.world.item.Items.TRIDENT);
+                    if (!hasTridentInHand && handCheck == InteractionHand.MAIN_HAND) {
+                        var inv = player.getInventory();
+                        for (int i = 1; i < 36; i++) {
+                            if (inv.getItem(i).is(net.minecraft.world.item.Items.TRIDENT)) {
+                                var tmp = inv.getItem(0).copy();
+                                inv.setItem(0, inv.getItem(i).copy());
+                                inv.setItem(i, tmp);
+                                inv.setSelectedSlot(0);
+                                inv.setChanged();
+                                hasTridentInHand = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (hasTridentInHand) {
+                        task.putState(KEY_WAIT_TRIDENT_UNTIL, null);
+                    } else if (ctx.gameTime() < waitTridentUntil) {
+                        if (rangedTarget != null) {
+                            aimAtRangedTarget(player, rangedTarget);
+                        }
+                        return false;
+                    } else {
+                        return true;
+                    }
                 }
                 HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
                 if (switcher != null && switcher.step(player, ctx.gameTime()) == HandItemSwitcher.Status.ROLLING) {
@@ -655,6 +691,9 @@ public final class InteractionCapabilities {
                     task.putState(KEY_STARTED, Boolean.FALSE);
                     task.putState(KEY_NEXT_SHOT_TICK, ctx.gameTime() + 4L);
                     task.putState(KEY_LOS_DEADLINE, ctx.gameTime() + 80L);
+                    if (Boolean.TRUE.equals(task.getState(KEY_WAS_TRIDENT, Boolean.class))) {
+                        task.putState(KEY_WAIT_TRIDENT_UNTIL, ctx.gameTime() + 100L);
+                    }
                     return false;
                 }
                 return true;
