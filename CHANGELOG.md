@@ -29,7 +29,7 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - `hands` / `hotbar` / `inventory` / `armor` now include compact item `enchantments` (including enchanted books' `STORED_ENCHANTMENTS`) and detect in-flight `returning_loyalty_tridents` owned by the avatar with an explicit anti-false-alarm hint.
   - `runtime` telemetry dynamically attaches `active_targets` (`name`, `pos`, `dist`, `dy`, `los`) whenever running primitives target a player or mob.
   - `sight_player` (optional `player_hands` map) and `surroundings` now report non-empty `main_hand` / `off_hand` item IDs, non-survival `game_mode`, `blocked: true` when line-of-sight is obstructed, and nearby active `furnaces` status/progress (all omitted when empty/normal to stay token-thrifty).
-  - Added `game_mode_change` event forwarding when players switch game modes.
+  - Added `game_mode_change` and aggregated `player_crouch_spam` events (detects >=3 rapid Shift presses within 2s with a 5s cooldown and sends one summarized event with `distance` & `facing_you` to nearby avatars within 16 blocks, avoiding raw Shift event storms).
 - **Lively `IDLE` Channel, Combat/Survival Primitives & Strict FIFO Queueing (39 Built-in Capabilities)**:
   - Added lowest-priority `CapabilityChannel.IDLE` (instantly preempted by any real task, excluded from LLM tool schema and `done_task_q`) driving 3 natural idle micro-behaviors (`behavior.yml` `idle_fidget`): look-down 2-tick bag fidget with gaze restoration, look around at nearby entities, and container peeking (real chest/barrel open/close visuals & sounds without moving items or reporting contents).
   - Added `frenzy_attack` (indiscriminate melee clearing that shouts the skill name in chat and seamlessly chains to the nearest alive target) and `shield_creeper` (instant shield equip + creeper-facing guard, also wired into `SurvivalReflex` for automatic close-range creeper defense).
@@ -73,7 +73,7 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - `hands` / `hotbar` / `inventory` / `armor` 现按需上报物品 `enchantments`（含附魔书 `STORED_ENCHANTMENTS`），并在忠诚三叉戟飞行返回途中上报 `returning_loyalty_tridents` 与防误判提示。
   - `runtime` 高频上报在动作原语带有 `target`（玩家或生物）时自动附带 `active_targets`（实时 `name`/`pos`/`dist`/`dy`/`los`）。
   - `sight_player`（可选 `player_hands`）与 `surroundings` 现按需上报附近玩家主/副手物品、非生存 `game_mode`、视线遮挡标记 `blocked: true` 及附近非空/燃烧中的 `furnaces` 熔炉状态与进度（默认省略空值，保持极低 Token）。
-  - 新增 `game_mode_change` 事件转发，玩家切换游戏模式时及时通知 AI。
+  - 新增 `game_mode_change` 与汇总型 `player_crouch_spam` 事件（检测真实玩家 2 秒内连按 Shift >= 3 次后按 5 秒冷却汇总为单条事件通知 16 格内假人，附带距离与是否面对自己，避免裸 Shift 事件风暴）。
 - **活人感 `IDLE` 待机、战斗/保命原语与严格 FIFO 任务队列（内置能力扩展至 39 项）**：
   - 新增最低优先级 `CapabilityChannel.IDLE`（不占 LLM 能力清单 Token、不污染 `done_task_q`、任意真实任务瞬间打断），在 `behavior.yml` 的 `idle_fidget` 策略下随机触发 3 种自然待机动作：低头看手 2t 顺序翻包并抬头复原、四处张望、随机翻箱倒柜（真实箱子/木桶开关动画与音效，不拿不放不上报）。
   - 新增 `frenzy_attack`（疯狗攻击：公屏大喊技能名，近战无差别连斩并无缝切下一个最近目标）与 `shield_creeper`（苦力怕贴脸切盾面向举盾，同步接入 `SurvivalReflex` 自动本地防爆反射）。

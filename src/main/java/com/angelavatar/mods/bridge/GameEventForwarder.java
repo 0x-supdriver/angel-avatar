@@ -25,9 +25,21 @@ import com.angelavatar.mods.entity.AvatarManager;
 public final class GameEventForwarder {
 
     private final TelemetryScheduler scheduler = new TelemetryScheduler();
+    private final Map<java.util.UUID, ShiftBurstTracker> shiftTrackers = new java.util.concurrent.ConcurrentHashMap<>();
     private long tickCounter = 0L;
     private long noRealPlayerTicks = 0L;
     private boolean idleDespawned = false;
+
+    private static final long CROUCH_WINDOW_TICKS = 40L;   // 2 秒滑窗
+    private static final int CROUCH_MIN_PRESSES = 3;       // 2 秒内至少连按 3 次 Shift
+    private static final long CROUCH_COOLDOWN_TICKS = 100L; // 每次汇总上报后 5 秒防抖冷却
+    private static final double CROUCH_NOTIFY_RADIUS = 16.0D;
+
+    private static final class ShiftBurstTracker {
+        boolean lastSneaking = false;
+        long lastReportedTick = -CROUCH_COOLDOWN_TICKS;
+        final java.util.ArrayDeque<Long> pressTicks = new java.util.ArrayDeque<>();
+    }
 
     @SubscribeEvent
     public void onServerChat(ServerChatEvent event) {
@@ -95,6 +107,7 @@ public final class GameEventForwarder {
         if (event.getEntity() instanceof AngelFakePlayer) {
             return;
         }
+        shiftTrackers.remove(event.getEntity().getUUID());
         BridgeManager.broadcastGameEvent("leave", Map.of("player_name", event.getEntity().getName().getString()));
     }
 
@@ -220,6 +233,7 @@ public final class GameEventForwarder {
                 noRealPlayerTicks = 0L;
             }
         }
+        detectPlayerCrouchSpam(event.getServer());
         TelemetryConfig config = AvatarConfig.telemetry;
         for (AngelFakePlayer fake : AvatarManager.all()) {
             String playerId = fake.getPlayerId();
@@ -253,6 +267,64 @@ public final class GameEventForwarder {
                 if (sightReason != null) {
                     BridgeManager.sendGameEvent(playerId, "sight_player", sightData);
                 }
+            }
+        }
+    }
+
+    /**
+     * 检测真实玩家在短时间内连续按 Shift 蹲起（2 秒内 >= 3 次），汇总为单条 {@code player_crouch_spam} 事件
+     * 通知 16 格内的在线假人（每玩家 5 秒冷却），避免裸 Shift 事件风暴拖垮 LLM。
+     */
+    private void detectPlayerCrouchSpam(net.minecraft.server.MinecraftServer server) {
+        if (server == null || AvatarManager.all().isEmpty()) {
+            return;
+        }
+        for (var sp : server.getPlayerList().getPlayers()) {
+            if (sp instanceof AngelFakePlayer || !sp.isAlive()) {
+                continue;
+            }
+            ShiftBurstTracker tracker = shiftTrackers.computeIfAbsent(sp.getUUID(), k -> new ShiftBurstTracker());
+            boolean sneaking = sp.isShiftKeyDown();
+            if (sneaking && !tracker.lastSneaking) {
+                tracker.pressTicks.addLast(tickCounter);
+            }
+            tracker.lastSneaking = sneaking;
+
+            while (!tracker.pressTicks.isEmpty() && (tickCounter - tracker.pressTicks.peekFirst()) > CROUCH_WINDOW_TICKS) {
+                tracker.pressTicks.removeFirst();
+            }
+            if (tracker.pressTicks.size() < CROUCH_MIN_PRESSES) {
+                continue;
+            }
+            if ((tickCounter - tracker.lastReportedTick) < CROUCH_COOLDOWN_TICKS) {
+                continue;
+            }
+            int count = tracker.pressTicks.size();
+            tracker.pressTicks.clear();
+            tracker.lastReportedTick = tickCounter;
+
+            String playerName = sp.getName().getString();
+            var lookVec = sp.getLookAngle().normalize();
+            for (AngelFakePlayer fake : AvatarManager.all()) {
+                if (!fake.isAlive() || fake.level() != sp.level()) {
+                    continue;
+                }
+                double dist = sp.distanceTo(fake);
+                if (dist > CROUCH_NOTIFY_RADIUS) {
+                    continue;
+                }
+                var toFake = fake.getEyePosition().subtract(sp.getEyePosition());
+                boolean facing = toFake.lengthSqr() > 1.0e-4 && lookVec.dot(toFake.normalize()) > 0.55D;
+                double distRounded = Math.round(dist * 10.0D) / 10.0D;
+
+                Map<String, Object> data = new LinkedHashMap<>();
+                data.put("player", playerName);
+                data.put("count", count);
+                data.put("distance", distRounded);
+                data.put("facing_you", facing);
+                data.put("text", "玩家 " + playerName + " 在你附近（" + distRounded + " 格"
+                        + (facing ? "，正面对着你" : "") + "）短时间内连续蹲起了 " + count + " 次（可能是打招呼或挑衅嘲讽）。");
+                BridgeManager.sendGameEvent(fake.getPlayerId(), "player_crouch_spam", data);
             }
         }
     }
