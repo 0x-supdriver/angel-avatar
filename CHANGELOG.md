@@ -9,6 +9,8 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
 
 ### English
 
+> Second public beta release (following `1.0.0-beta`).
+
 #### Highlights
 - **Zero Forced Model-Loader Dependency & Upstream YSM Support**:
   - 3D model loaders are now **truly optional** (`type="optional"` in `neoforge.mods.toml`). AngelAvatar launches cleanly with zero extra mod dependencies and automatically falls back to 2D Minecraft skins (`2d_skin_id`) or the built-in fallback skin.
@@ -52,6 +54,8 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Added a dedicated command manual (`docs/命令手册.md`) linked directly from `README.md`, and organized layered living docs in `docs/`.
 
 ### 中文
+
+> 第二个公测版本（承接首个公测版本 `1.0.0-beta`）。
 
 #### 更新亮点
 - **移除强制模型加载器前置，主推正统 YSM（`yes_steve_model`）**：
