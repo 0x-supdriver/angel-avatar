@@ -350,7 +350,7 @@ public final class InventoryCapabilities {
         }
     }
 
-    /** 主动拾取指定地面掉落物处理器（平时禁用自动吸取，仅此能力在靠近目标时开放拾取窗口）。 */
+    /** 主动捡掉落物处理器：仅根据目标掉落物坐标寻路走过去，真正吸取完全交由 Minecraft 原版玩家拾取机制完成。 */
     private static final class PickupItemHandler implements com.angelavatar.mods.capability.CapabilityHandler {
         private static final String KEY_ITEM_QUERY = "pickup_item_query";
         private static final String KEY_RADIUS = "pickup_radius";
@@ -372,7 +372,7 @@ public final class InventoryCapabilities {
             task.putState(KEY_RADIUS, radius);
             task.putState(KEY_DEADLINE, ctx.gameTime() + 120L);
             return CapabilityResult.accepted(task.uuid(),
-                    "正在走向并拾取 " + target.getItem().getHoverName().getString() + "...");
+                    "正在走近 " + target.getItem().getHoverName().getString() + " 以原版机制拾取...");
         }
 
         @Override
@@ -390,18 +390,11 @@ public final class InventoryCapabilities {
             double radius = radiusObj != null ? radiusObj : 8.0D;
             var target = findDroppedItem(player, radius, query != null ? query : "");
             if (target == null) {
-                return true;
+                return true; // 已被原版自然吸取或消失
             }
-            double dist = player.position().distanceTo(target.position());
-            if (dist <= 2.0D) {
-                ItemStack stack = target.getItem();
-                int count = stack.getCount();
-                if (player.getInventory().add(stack.copy())) {
-                    player.take(target, count);
-                    target.discard();
-                    player.getInventory().setChanged();
-                }
-                return true;
+            if (player.position().distanceTo(target.position()) <= 0.8D) {
+                // 已贴近掉落物中心，交由原版玩家拾取算法自然吸取，不强行写入背包
+                return false;
             }
             GameInteractionHelper.stepTowards(player, target.position(), false);
             return false;

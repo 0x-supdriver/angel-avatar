@@ -105,7 +105,7 @@ public final class WorldCapabilities {
         registry.register(new Capability(
                 USE_FURNACE,
                 "use_furnace",
-                "交互熔炉/高炉/烟熏炉（put_input 放原料不做可烧校验可自由尝试 / put_fuel 放燃料 / take_output 取成品 / inspect 看燃烧进度）。"
+                "交互熔炉/高炉/烟熏炉（put_input 放原料不做可烧校验 / take_input 取回原料 / put_fuel 放燃料 / take_output 取成品 / inspect 看燃烧进度）。"
                         + "常见燃料热值(可烧物品数)：地毯 0.33、木质工具 1、木板 1.5、煤炭/木炭 8、煤炭块 80、岩浆桶 100；交互前建议先询问玩家。",
                 CapabilityChannel.HAND,
                 true,
@@ -115,7 +115,7 @@ public final class WorldCapabilities {
                         ParamSchema.required("x", ParamSchema.ParamType.INT, "-30000000..30000000"),
                         ParamSchema.required("y", ParamSchema.ParamType.INT, "-64..320"),
                         ParamSchema.required("z", ParamSchema.ParamType.INT, "-30000000..30000000"),
-                        ParamSchema.required("action", ParamSchema.ParamType.ENUM, "put_input|put_fuel|take_output|inspect"),
+                        ParamSchema.required("action", ParamSchema.ParamType.ENUM, "put_input|take_input|put_fuel|take_output|inspect"),
                         ParamSchema.optional("item", ParamSchema.ParamType.STRING, ""),
                         ParamSchema.optional("count", ParamSchema.ParamType.INT, 0, "0..64")
                 ),
@@ -595,6 +595,21 @@ public final class WorldCapabilities {
                     return CapabilityResult.failed("熔炉燃料槽已满或存在其他燃料，无法放入 " + name + "。");
                 }
                 actionSummary = "已往熔炉燃料槽放入 " + name + " x" + moved;
+            }
+            case "take_input" -> {
+                ItemStack in = furnace.getItem(0);
+                if (in.isEmpty()) {
+                    return CapabilityResult.failed("熔炉原料槽为空。");
+                }
+                String name = in.getHoverName().getString();
+                int count = in.getCount();
+                if (!inv.add(in.copy())) {
+                    return CapabilityResult.failed("假人背包已满，无法取回 " + name + "。");
+                }
+                furnace.setItem(0, ItemStack.EMPTY);
+                furnace.setChanged();
+                inv.setChanged();
+                actionSummary = "已从熔炉原料槽取回 " + name + " x" + count;
             }
             case "take_output" -> {
                 ItemStack out = furnace.getItem(2);

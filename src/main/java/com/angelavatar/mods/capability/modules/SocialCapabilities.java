@@ -543,6 +543,14 @@ public final class SocialCapabilities {
                 return false;
             }
             net.minecraft.core.BlockPos pos = list.get(idx);
+            // 每次推进前实时校验容器仍在原地，若已被破坏变为空气则直接跳过，绝不对空气挥手或播音效
+            if (!isPeekableContainer(player.level(), pos)) {
+                closeOpenedContainer(player, task);
+                task.putState(KEY_CURSOR_IDX, idx + 1);
+                task.putState(KEY_PHASE, "aim");
+                task.putState(KEY_NEXT_STEP, ctx.gameTime() + 2L);
+                return false;
+            }
             float[] angles = GameInteractionHelper.computeLookAngles(
                     player.getEyePosition(), net.minecraft.world.phys.Vec3.atCenterOf(pos));
             boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 24.0F, 18.0F);
@@ -603,8 +611,24 @@ public final class SocialCapabilities {
             }
         }
 
+        private static boolean isPeekableContainer(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) {
+            var state = level.getBlockState(pos);
+            if (state.isAir()) {
+                return false;
+            }
+            var block = state.getBlock();
+            return block instanceof net.minecraft.world.level.block.ChestBlock
+                    || block instanceof net.minecraft.world.level.block.EnderChestBlock
+                    || block instanceof net.minecraft.world.level.block.BarrelBlock
+                    || block instanceof net.minecraft.world.level.block.ShulkerBoxBlock
+                    || block instanceof net.minecraft.world.level.block.AbstractFurnaceBlock;
+        }
+
         private static void openContainerVisual(AngelFakePlayer player, net.minecraft.core.BlockPos pos) {
             var level = player.level();
+            if (!isPeekableContainer(level, pos)) {
+                return;
+            }
             var state = level.getBlockState(pos);
             var block = state.getBlock();
             if (block instanceof net.minecraft.world.level.block.BarrelBlock) {
@@ -613,11 +637,14 @@ public final class SocialCapabilities {
                 }
                 level.playSound(null, pos, net.minecraft.sounds.SoundEvents.BARREL_OPEN,
                         net.minecraft.sounds.SoundSource.BLOCKS, 0.5F, level.getRandom().nextFloat() * 0.1F + 0.9F);
-            } else {
+            } else if (block instanceof net.minecraft.world.level.block.ChestBlock
+                    || block instanceof net.minecraft.world.level.block.EnderChestBlock
+                    || block instanceof net.minecraft.world.level.block.ShulkerBoxBlock) {
                 level.blockEvent(pos, block, 1, 1);
                 level.playSound(null, pos, net.minecraft.sounds.SoundEvents.CHEST_OPEN,
                         net.minecraft.sounds.SoundSource.BLOCKS, 0.5F, level.getRandom().nextFloat() * 0.1F + 0.9F);
             }
+            // 熔炉等无盖容器仅做转头+挥手查看，不播箱子开关音效
         }
 
         private static void closeOpenedContainer(AngelFakePlayer player, Task task) {
@@ -627,18 +654,22 @@ public final class SocialCapabilities {
             var openPos = task.getState(KEY_OPEN_POS, net.minecraft.core.BlockPos.class);
             if (openPos != null) {
                 var level = player.level();
-                var state = level.getBlockState(openPos);
-                var block = state.getBlock();
-                if (block instanceof net.minecraft.world.level.block.BarrelBlock) {
-                    if (state.hasProperty(net.minecraft.world.level.block.BarrelBlock.OPEN)) {
-                        level.setBlock(openPos, state.setValue(net.minecraft.world.level.block.BarrelBlock.OPEN, false), 3);
+                if (isPeekableContainer(level, openPos)) {
+                    var state = level.getBlockState(openPos);
+                    var block = state.getBlock();
+                    if (block instanceof net.minecraft.world.level.block.BarrelBlock) {
+                        if (state.hasProperty(net.minecraft.world.level.block.BarrelBlock.OPEN)) {
+                            level.setBlock(openPos, state.setValue(net.minecraft.world.level.block.BarrelBlock.OPEN, false), 3);
+                        }
+                        level.playSound(null, openPos, net.minecraft.sounds.SoundEvents.BARREL_CLOSE,
+                                net.minecraft.sounds.SoundSource.BLOCKS, 0.5F, level.getRandom().nextFloat() * 0.1F + 0.9F);
+                    } else if (block instanceof net.minecraft.world.level.block.ChestBlock
+                            || block instanceof net.minecraft.world.level.block.EnderChestBlock
+                            || block instanceof net.minecraft.world.level.block.ShulkerBoxBlock) {
+                        level.blockEvent(openPos, block, 1, 0);
+                        level.playSound(null, openPos, net.minecraft.sounds.SoundEvents.CHEST_CLOSE,
+                                net.minecraft.sounds.SoundSource.BLOCKS, 0.5F, level.getRandom().nextFloat() * 0.1F + 0.9F);
                     }
-                    level.playSound(null, openPos, net.minecraft.sounds.SoundEvents.BARREL_CLOSE,
-                            net.minecraft.sounds.SoundSource.BLOCKS, 0.5F, level.getRandom().nextFloat() * 0.1F + 0.9F);
-                } else {
-                    level.blockEvent(openPos, block, 1, 0);
-                    level.playSound(null, openPos, net.minecraft.sounds.SoundEvents.CHEST_CLOSE,
-                            net.minecraft.sounds.SoundSource.BLOCKS, 0.5F, level.getRandom().nextFloat() * 0.1F + 0.9F);
                 }
                 task.putState(KEY_OPEN_POS, null);
             }
@@ -652,9 +683,7 @@ public final class SocialCapabilities {
                 for (int dy = -1; dy <= 2; dy++) {
                     for (int dz = -radius; dz <= radius; dz++) {
                         var pos = origin.offset(dx, dy, dz);
-                        var be = level.getBlockEntity(pos);
-                        if (be instanceof net.minecraft.world.Container
-                                || be instanceof net.minecraft.world.level.block.entity.EnderChestBlockEntity) {
+                        if (isPeekableContainer(level, pos)) {
                             found.add(pos);
                         }
                     }
