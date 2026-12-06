@@ -5,12 +5,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 
@@ -289,7 +291,30 @@ public final class TelemetryCollectors {
         }
         map.put("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
         map.put("count", stack.getCount());
+        Map<String, Integer> enchants = collectEnchantments(stack);
+        if (!enchants.isEmpty()) {
+            map.put("enchantments", enchants);
+        }
         return map;
+    }
+
+    private static Map<String, Integer> collectEnchantments(ItemStack stack) {
+        Map<String, Integer> out = new LinkedHashMap<>();
+        appendEnchantments(stack.get(DataComponents.ENCHANTMENTS), out);
+        appendEnchantments(stack.get(DataComponents.STORED_ENCHANTMENTS), out);
+        return out;
+    }
+
+    private static void appendEnchantments(ItemEnchantments enchants, Map<String, Integer> out) {
+        if (enchants == null || enchants.isEmpty()) {
+            return;
+        }
+        for (var entry : enchants.entrySet()) {
+            String key = entry.getKey().unwrapKey()
+                    .map(k -> k.identifier().getPath())
+                    .orElseGet(() -> entry.getKey().getRegisteredName());
+            out.put(key, entry.getIntValue());
+        }
     }
 
     private static double round1(double val) {

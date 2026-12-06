@@ -283,7 +283,7 @@ public final class AngelConfigScreen extends Screen {
         y += row + 4;
 
         y = addSectionHeader(left, y, w, "── 寻路与战斗 ──");
-        addScrollTriToggle(left, y, half, "悬崖自动潜行", overrideDraft.edgeAutoSneak, globalDraft.edgeAutoSneak(),
+        addScrollTriToggle(left, y, w, "悬崖自动潜行", overrideDraft.edgeAutoSneak, globalDraft.edgeAutoSneak(),
                 v -> overrideDraft.edgeAutoSneak = v);
         y += row;
 
@@ -312,9 +312,10 @@ public final class AngelConfigScreen extends Screen {
         y += row + 4;
 
         y = addSectionHeader(left, y, w, "── 交互与权限 ──");
-        addScrollTriToggle(left, y, half, "睡觉人数豁免", overrideDraft.exemptFromSleepRatio, globalDraft.exemptFromSleepRatio(),
+        addScrollTriToggle(left, y, w, "睡觉人数豁免", overrideDraft.exemptFromSleepRatio, globalDraft.exemptFromSleepRatio(),
                 v -> overrideDraft.exemptFromSleepRatio = v);
-        addScrollTriToggle(left + half + 8, y, half, "死亡不掉落", overrideDraft.keepInventoryOnDeath, commonDraft.keepInventoryOnDeath(),
+        y += row;
+        addScrollTriToggle(left, y, w, "死亡不掉落", overrideDraft.keepInventoryOnDeath, commonDraft.keepInventoryOnDeath(),
                 v -> overrideDraft.keepInventoryOnDeath = v);
         y += row;
         addScrollCycleBtn(left, y, w,
@@ -401,7 +402,7 @@ public final class AngelConfigScreen extends Screen {
                         commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath()));
         y += row;
 
-        addScrollToggle(left, y, half, "死亡不掉落", commonDraft.keepInventoryOnDeath(),
+        addScrollToggle(left, y, w, "死亡不掉落", commonDraft.keepInventoryOnDeath(),
                 v -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
                         commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), v));
         y += row;
@@ -471,7 +472,7 @@ public final class AngelConfigScreen extends Screen {
         y += row + 4;
 
         y = addSectionHeader(left, y, w, "── 寻路与战斗 ──");
-        addScrollToggle(left, y, half, "悬崖自动潜行", globalDraft.edgeAutoSneak(),
+        addScrollToggle(left, y, w, "悬崖自动潜行", globalDraft.edgeAutoSneak(),
                 v -> globalDraft = withGlobal(null, null, null, null, v, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
         y += row;
 
@@ -494,7 +495,7 @@ public final class AngelConfigScreen extends Screen {
         y += row + 4;
 
         y = addSectionHeader(left, y, w, "── 交互与权限 ──");
-        addScrollToggle(left, y, half, "睡觉人数豁免", globalDraft.exemptFromSleepRatio(),
+        addScrollToggle(left, y, w, "睡觉人数豁免", globalDraft.exemptFromSleepRatio(),
                 v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, v, null, null, null));
         y += row;
         addScrollCycleBtn(left, y, w,

@@ -88,14 +88,15 @@ public final class InteractionCapabilities {
         registry.register(new Capability(
                 ID_USE_ITEM,
                 "use_item",
-                "右键使用主手或副手物品（支持 hold_ticks 持续蓄力/按住，兼容弓/弩/盾牌/药水/三叉戟）",
+                "右键使用主手或副手物品（支持 slot 直接切槽后使用，或配合 select_slot+queue=true；支持 hold_ticks 蓄力，兼容弓/弩/盾牌/药水/三叉戟）",
                 CapabilityChannel.HAND,
                 true,
                 true,
                 10,
                 List.of(
                         ParamSchema.optional("hand", ParamSchema.ParamType.ENUM, "main", "main|off"),
-                        ParamSchema.optional("hold_ticks", ParamSchema.ParamType.INT, 0, "0..200")
+                        ParamSchema.optional("hold_ticks", ParamSchema.ParamType.INT, 0, "0..200"),
+                        ParamSchema.optional("slot", ParamSchema.ParamType.INT, -1, "-1..35")
                 ),
                 new UseItemHandler()
         ));
@@ -421,6 +422,9 @@ public final class InteractionCapabilities {
         private static final String KEY_RELEASE_TICK = "use_release_tick";
         private static final String KEY_HAND = "use_hand";
         private static final String KEY_RETRY_HOLD = "use_retry_hold";
+        private static final String KEY_SWITCH = "use_switch";
+        private static final String KEY_REQ_HOLD = "use_req_hold";
+        private static final String KEY_STARTED = "use_started";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -430,9 +434,42 @@ public final class InteractionCapabilities {
             }
             String handStr = String.valueOf(args.getOrDefault("hand", "main"));
             InteractionHand hand = "off".equalsIgnoreCase(handStr) ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
-            int holdTicks = args.get("hold_ticks") instanceof Number n ? Math.max(0, n.intValue()) : 0;
+            int reqHoldTicks = args.get("hold_ticks") instanceof Number n ? Math.max(0, n.intValue()) : 0;
+            int reqSlot = args.get("slot") instanceof Number n ? n.intValue() : -1;
 
+            // 若指定了主手目标槽位（0-35），先通过 HandItemSwitcher 切到主手第 0 格再蓄力/使用，避免与 select_slot 同通道互相抢占
+            if (hand == InteractionHand.MAIN_HAND && reqSlot >= 0) {
+                if (player.getInventory().getItem(reqSlot).isEmpty()) {
+                    return CapabilityResult.failed("指定槽位 " + reqSlot + " 为空，无法使用。");
+                }
+                HandItemSwitcher.Session switcher = HandItemSwitcher.beginBySlot(player, reqSlot);
+                if (switcher.isNotFound()) {
+                    return CapabilityResult.failed("无效的格子序号：" + reqSlot + "。");
+                }
+                if (switcher.step(player, ctx.gameTime()) == HandItemSwitcher.Status.ROLLING) {
+                    task.putState(KEY_SWITCH, switcher);
+                    task.putState(KEY_HAND, hand);
+                    task.putState(KEY_REQ_HOLD, reqHoldTicks);
+                    task.putState(KEY_STARTED, Boolean.FALSE);
+                    return CapabilityResult.accepted(task.uuid(),
+                            "正在切出槽位 " + reqSlot + " 物品并准备使用...");
+                }
+            }
+
+            return beginUseNow(ctx, task, player, hand, reqHoldTicks);
+        }
+
+        private static CapabilityResult beginUseNow(AvatarRuntimeContext ctx, Task task,
+                                                    AngelFakePlayer player, InteractionHand hand, int reqHoldTicks) {
             var stack = player.getItemInHand(hand);
+            if (stack.isEmpty()) {
+                return CapabilityResult.failed((hand == InteractionHand.OFF_HAND ? "副手" : "主手") + "为空，无法使用物品。");
+            }
+            int holdTicks = reqHoldTicks;
+            boolean isChargeableWeapon = stack.is(net.minecraft.world.item.Items.BOW)
+                    || stack.is(net.minecraft.world.item.Items.TRIDENT)
+                    || (stack.is(net.minecraft.world.item.Items.CROSSBOW)
+                        && !net.minecraft.world.item.CrossbowItem.isCharged(stack));
             // 弓/三叉戟/弩在未显式传 hold_ticks 时自动赋予合理默认蓄力时长，避免 0 tick 空拉射不出去
             if (holdTicks <= 0) {
                 if (stack.is(net.minecraft.world.item.Items.BOW)) {
@@ -447,10 +484,16 @@ public final class InteractionCapabilities {
             boolean retryOnInterrupt = stack.is(net.minecraft.world.item.Items.SHIELD);
 
             player.swing(hand, true);
-            player.gameMode.useItem(player, player.level(), stack, hand);
+            var useRes = player.gameMode.useItem(player, player.level(), stack, hand);
+            if (useRes == net.minecraft.world.InteractionResult.FAIL
+                    || (isChargeableWeapon && !player.isUsingItem())) {
+                return CapabilityResult.failed("使用 " + stack.getHoverName().getString()
+                        + " 失败（如激流三叉戟需在水中/雨中，弓/弩需箭矢，或当前条件不满足）。");
+            }
             if (holdTicks <= 0 || (!player.isUsingItem() && !retryOnInterrupt)) {
                 return CapabilityResult.success("已使用 " + (hand == InteractionHand.OFF_HAND ? "副手" : "主手") + " 物品。");
             }
+            task.putState(KEY_STARTED, Boolean.TRUE);
             task.putState(KEY_RELEASE_TICK, ctx.gameTime() + holdTicks);
             task.putState(KEY_HAND, hand);
             task.putState(KEY_RETRY_HOLD, retryOnInterrupt);
@@ -463,6 +506,19 @@ public final class InteractionCapabilities {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player == null || !player.isAlive()) {
                 return true;
+            }
+            if (Boolean.FALSE.equals(task.getState(KEY_STARTED, Boolean.class))) {
+                HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+                if (switcher != null && switcher.step(player, ctx.gameTime()) == HandItemSwitcher.Status.ROLLING) {
+                    return false;
+                }
+                InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
+                Integer reqHold = task.getState(KEY_REQ_HOLD, Integer.class);
+                CapabilityResult res = beginUseNow(ctx, task, player,
+                        hand != null ? hand : InteractionHand.MAIN_HAND,
+                        reqHold != null ? reqHold : 0);
+                // 瞬时完成或失败则结束任务；若进入蓄力 ACCEPTED 则继续 tick 等待释放
+                return res.status() != CapabilityResult.Status.ACCEPTED;
             }
             Long releaseTick = task.getState(KEY_RELEASE_TICK, Long.class);
             if (releaseTick == null || ctx.gameTime() >= releaseTick) {
