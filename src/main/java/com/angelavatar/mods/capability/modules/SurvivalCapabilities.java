@@ -39,6 +39,7 @@ public final class SurvivalCapabilities {
     public static final int BURY_SHELTER = CapabilityId.encode(CapabilityId.MODULE_SURVIVAL, 0x00);
     public static final int PILLAR_UP = CapabilityId.encode(CapabilityId.MODULE_SURVIVAL, 0x01);
     public static final int SEAL_ENTRANCE = CapabilityId.encode(CapabilityId.MODULE_SURVIVAL, 0x02);
+    public static final int SHIELD_CREEPER = CapabilityId.encode(CapabilityId.MODULE_SURVIVAL, 0x03);
 
     private static final Direction[] HORIZONTAL_DIRS = {
             Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
@@ -86,6 +87,21 @@ public final class SurvivalCapabilities {
                         ParamSchema.optional("max_range", ParamSchema.ParamType.INT, 4, "1..6")
                 ),
                 new SealEntranceHandler()
+        ));
+
+        registry.register(new Capability(
+                SHIELD_CREEPER,
+                "shield_creeper",
+                "应急保命防爆举盾：立刻切出盾牌（优先副手/主手，背包有盾自动切至副手）并持续朝向最近的苦力怕一直举盾格挡，直至苦力怕爆炸/死亡或远离安全距离",
+                CapabilityChannel.HAND,
+                false,
+                true,
+                20,
+                List.of(
+                        ParamSchema.optional("max_ticks", ParamSchema.ParamType.INT, 100, "20..200"),
+                        ParamSchema.optional("radius", ParamSchema.ParamType.FLOAT, 8.0, "3..12")
+                ),
+                new ShieldCreeperHandler()
         ));
     }
 
@@ -527,5 +543,159 @@ public final class SurvivalCapabilities {
 
     private static boolean placeSolidBlockFromInventory(AngelFakePlayer player, BlockPos pos) {
         return RealisticBlockHelper.placeBlockRealistically(player, pos, RealisticBlockHelper::isSolidBlockItem);
+    }
+
+    /** 检查假人副手、主手或背包（0-35）是否持有盾牌。 */
+    public static boolean hasShieldInInventory(AngelFakePlayer player) {
+        if (player == null) {
+            return false;
+        }
+        if (player.getOffhandItem().is(net.minecraft.world.item.Items.SHIELD)
+                || player.getMainHandItem().is(net.minecraft.world.item.Items.SHIELD)) {
+            return true;
+        }
+        Inventory inv = player.getInventory();
+        for (int i = 0; i < 36; i++) {
+            if (inv.getItem(i).is(net.minecraft.world.item.Items.SHIELD)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 查找范围内最近的存活苦力怕。 */
+    public static Optional<net.minecraft.world.entity.monster.Creeper> findNearestCreeper(
+            AngelFakePlayer player, double radius) {
+        if (player == null) {
+            return Optional.empty();
+        }
+        Vec3 pos = player.position();
+        var box = new net.minecraft.world.phys.AABB(pos, pos).inflate(radius);
+        return player.level().getEntitiesOfClass(
+                        net.minecraft.world.entity.monster.Creeper.class,
+                        box,
+                        c -> c.isAlive() && c.distanceToSqr(player) <= radius * radius)
+                .stream()
+                .min(java.util.Comparator.comparingDouble(c -> c.distanceToSqr(player)));
+    }
+
+    /** 将盾牌切到可用手位（优先保留副手盾；其次主手盾；否则直接将背包中的盾牌换入副手）。 */
+    private static InteractionHand ensureShieldReady(AngelFakePlayer player) {
+        if (player.getOffhandItem().is(net.minecraft.world.item.Items.SHIELD)) {
+            return InteractionHand.OFF_HAND;
+        }
+        if (player.getMainHandItem().is(net.minecraft.world.item.Items.SHIELD)) {
+            return InteractionHand.MAIN_HAND;
+        }
+        Inventory inv = player.getInventory();
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (stack.is(net.minecraft.world.item.Items.SHIELD)) {
+                ItemStack prevOff = player.getOffhandItem().copy();
+                player.setItemInHand(InteractionHand.OFF_HAND, stack.copy());
+                inv.setItem(i, prevOff);
+                inv.setChanged();
+                return InteractionHand.OFF_HAND;
+            }
+        }
+        return null;
+    }
+
+    /** 苦力怕贴脸防爆举盾状态机：瞬间切盾并持续锁头面向最近苦力怕举盾格挡。 */
+    private static final class ShieldCreeperHandler implements CapabilityHandler {
+        private static final String KEY_HAND = "sc_hand";
+        private static final String KEY_END_TICK = "sc_end_tick";
+        private static final String KEY_RADIUS = "sc_radius";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            double radius = args.get("radius") instanceof Number n ? Math.max(3.0D, Math.min(12.0D, n.doubleValue())) : 8.0D;
+            int maxTicks = args.get("max_ticks") instanceof Number n ? Math.max(20, Math.min(200, n.intValue())) : 100;
+
+            InteractionHand hand = ensureShieldReady(player);
+            if (hand == null) {
+                return CapabilityResult.failed("身上没有盾牌，无法发动苦力怕防爆举盾。");
+            }
+            var creeperOpt = findNearestCreeper(player, radius);
+            if (creeperOpt.isEmpty()) {
+                return CapabilityResult.failed("附近没有苦力怕威胁，无需举盾。");
+            }
+
+            var creeper = creeperOpt.get();
+            float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), creeper.getEyePosition());
+            GameInteractionHelper.applyLook(player, angles[0], angles[1]);
+            raiseShield(player, hand);
+
+            task.putState(KEY_HAND, hand);
+            task.putState(KEY_RADIUS, radius);
+            task.putState(KEY_END_TICK, ctx.gameTime() + maxTicks);
+            return CapabilityResult.accepted(task.uuid(), "检测到苦力怕贴脸！已立刻切盾面向苦力怕举盾格挡...");
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            Long endTick = task.getState(KEY_END_TICK, Long.class);
+            if (endTick != null && ctx.gameTime() >= endTick) {
+                if (player.isUsingItem()) {
+                    player.stopUsingItem();
+                }
+                return true;
+            }
+            Double radiusObj = task.getState(KEY_RADIUS, Double.class);
+            double radius = radiusObj != null ? radiusObj : 8.0D;
+            var creeperOpt = findNearestCreeper(player, radius);
+            if (creeperOpt.isEmpty()) {
+                if (player.isUsingItem()) {
+                    player.stopUsingItem();
+                }
+                return true;
+            }
+            InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
+            if (hand == null || !player.getItemInHand(hand).is(net.minecraft.world.item.Items.SHIELD)) {
+                hand = ensureShieldReady(player);
+                if (hand == null) {
+                    if (player.isUsingItem()) {
+                        player.stopUsingItem();
+                    }
+                    return true;
+                }
+                task.putState(KEY_HAND, hand);
+            }
+            var creeper = creeperOpt.get();
+            float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), creeper.getEyePosition());
+            GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 75.0F, 50.0F);
+            player.setSprinting(false);
+            raiseShield(player, hand);
+            return false;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null && player.isUsingItem()) {
+                player.stopUsingItem();
+            }
+        }
+
+        private static void raiseShield(AngelFakePlayer player, InteractionHand hand) {
+            ItemStack stack = player.getItemInHand(hand);
+            if (!stack.is(net.minecraft.world.item.Items.SHIELD) || player.getCooldowns().isOnCooldown(stack)) {
+                return;
+            }
+            if (!player.isUsingItem()) {
+                player.gameMode.useItem(player, player.level(), stack, hand);
+                if (!player.isUsingItem()) {
+                    player.startUsingItem(hand);
+                }
+            }
+        }
     }
 }

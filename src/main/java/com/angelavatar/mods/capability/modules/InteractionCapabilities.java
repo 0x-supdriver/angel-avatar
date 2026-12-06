@@ -88,7 +88,7 @@ public final class InteractionCapabilities {
         registry.register(new Capability(
                 ID_USE_ITEM,
                 "use_item",
-                "右键使用主手或副手物品（支持 slot 直接切槽后使用，或配合 select_slot+queue=true；支持 hold_ticks 蓄力，兼容弓/弩/盾牌/药水/三叉戟）",
+                "右键使用主手或副手物品（支持 slot 直接切槽；远程攻击如三叉戟/弓/弩/雪球可直接传 target=目标名，模组会自动 3D A* 绕障走到清晰视野位置、瞄准目标再蓄力发射！）",
                 CapabilityChannel.HAND,
                 true,
                 true,
@@ -96,7 +96,8 @@ public final class InteractionCapabilities {
                 List.of(
                         ParamSchema.optional("hand", ParamSchema.ParamType.ENUM, "main", "main|off"),
                         ParamSchema.optional("hold_ticks", ParamSchema.ParamType.INT, 0, "0..200"),
-                        ParamSchema.optional("slot", ParamSchema.ParamType.INT, -1, "-1..35")
+                        ParamSchema.optional("slot", ParamSchema.ParamType.INT, -1, "-1..35"),
+                        ParamSchema.optional("target", ParamSchema.ParamType.STRING, "", "len:0..64")
                 ),
                 new UseItemHandler()
         ));
@@ -425,6 +426,11 @@ public final class InteractionCapabilities {
         private static final String KEY_SWITCH = "use_switch";
         private static final String KEY_REQ_HOLD = "use_req_hold";
         private static final String KEY_STARTED = "use_started";
+        private static final String KEY_TARGET_NAME = "use_target_name";
+        private static final String KEY_LOS_DEADLINE = "use_los_deadline";
+        private static final String KEY_PATH_FOLLOWER = "use_path_follower";
+
+        private static final double RANGED_SEARCH_RANGE = 24.0D;
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -436,8 +442,22 @@ public final class InteractionCapabilities {
             InteractionHand hand = "off".equalsIgnoreCase(handStr) ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
             int reqHoldTicks = args.get("hold_ticks") instanceof Number n ? Math.max(0, n.intValue()) : 0;
             int reqSlot = args.get("slot") instanceof Number n ? n.intValue() : -1;
+            String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
 
-            // 若指定了主手目标槽位（0-35），先通过 HandItemSwitcher 切到主手第 0 格再蓄力/使用，避免与 select_slot 同通道互相抢占
+            task.putState(KEY_HAND, hand);
+            task.putState(KEY_REQ_HOLD, reqHoldTicks);
+            task.putState(KEY_TARGET_NAME, targetName);
+
+            // 若指定了远程目标，先校验目标是否存在于 24 格内
+            LivingEntity rangedTarget = null;
+            if (!targetName.isEmpty()) {
+                rangedTarget = findTarget(player, RANGED_SEARCH_RANGE, targetName);
+                if (rangedTarget == null) {
+                    return CapabilityResult.failed("24 格内未找到远程目标：" + targetName + "，请先用 move 走近。");
+                }
+            }
+
+            // 若指定了主手目标槽位（0-35），先通过 HandItemSwitcher 切到主手第 0 格再蓄力/使用
             if (hand == InteractionHand.MAIN_HAND && reqSlot >= 0) {
                 if (player.getInventory().getItem(reqSlot).isEmpty()) {
                     return CapabilityResult.failed("指定槽位 " + reqSlot + " 为空，无法使用。");
@@ -448,15 +468,35 @@ public final class InteractionCapabilities {
                 }
                 if (switcher.step(player, ctx.gameTime()) == HandItemSwitcher.Status.ROLLING) {
                     task.putState(KEY_SWITCH, switcher);
-                    task.putState(KEY_HAND, hand);
-                    task.putState(KEY_REQ_HOLD, reqHoldTicks);
                     task.putState(KEY_STARTED, Boolean.FALSE);
+                    task.putState(KEY_LOS_DEADLINE, ctx.gameTime() + 100L);
                     return CapabilityResult.accepted(task.uuid(),
                             "正在切出槽位 " + reqSlot + " 物品并准备使用...");
                 }
             }
 
+            // 若指定了远程目标但当前视线被遮挡，先自动 3D A* 绕障走到清晰视野位置再瞄准发射
+            if (rangedTarget != null) {
+                if (!player.hasLineOfSight(rangedTarget)) {
+                    task.putState(KEY_STARTED, Boolean.FALSE);
+                    task.putState(KEY_LOS_DEADLINE, ctx.gameTime() + 80L);
+                    task.putState(KEY_PATH_FOLLOWER, new LocalAStarPathfinder.PathFollower());
+                    return CapabilityResult.accepted(task.uuid(),
+                            "目标 " + rangedTarget.getName().getString() + " 被障碍遮挡，正在绕障寻找清晰射击视野...");
+                }
+                aimAtRangedTarget(player, rangedTarget);
+            }
+
             return beginUseNow(ctx, task, player, hand, reqHoldTicks);
+        }
+
+        private static void aimAtRangedTarget(AngelFakePlayer player, LivingEntity target) {
+            Vec3 eye = player.getEyePosition();
+            double dist = eye.distanceTo(target.getEyePosition());
+            // 远程抛物线轻微抬高补偿（约 0.035 * 距离，兼容三叉戟与弓箭）
+            Vec3 aimPoint = target.getEyePosition().add(0.0D, Math.min(2.5D, dist * 0.035D), 0.0D);
+            float[] angles = GameInteractionHelper.computeLookAngles(eye, aimPoint);
+            GameInteractionHelper.applyLook(player, angles[0], angles[1]);
         }
 
         private static CapabilityResult beginUseNow(AvatarRuntimeContext ctx, Task task,
@@ -507,10 +547,38 @@ public final class InteractionCapabilities {
             if (player == null || !player.isAlive()) {
                 return true;
             }
+            String targetName = task.getState(KEY_TARGET_NAME, String.class);
+            LivingEntity rangedTarget = (targetName != null && !targetName.isEmpty())
+                    ? findTarget(player, RANGED_SEARCH_RANGE, targetName)
+                    : null;
+
             if (Boolean.FALSE.equals(task.getState(KEY_STARTED, Boolean.class))) {
                 HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
                 if (switcher != null && switcher.step(player, ctx.gameTime()) == HandItemSwitcher.Status.ROLLING) {
                     return false;
+                }
+                // 切槽完成后，若指定了远程目标则先确保有清晰视线，被墙遮挡时自动 3D A* 绕障走位
+                if (targetName != null && !targetName.isEmpty()) {
+                    if (rangedTarget == null) {
+                        player.setSprinting(false);
+                        return true;
+                    }
+                    if (!player.hasLineOfSight(rangedTarget)) {
+                        Long deadline = task.getState(KEY_LOS_DEADLINE, Long.class);
+                        if (deadline != null && ctx.gameTime() >= deadline) {
+                            player.setSprinting(false);
+                            return true;
+                        }
+                        var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+                        if (follower == null) {
+                            follower = new LocalAStarPathfinder.PathFollower();
+                            task.putState(KEY_PATH_FOLLOWER, follower);
+                        }
+                        follower.stepTowards(player, rangedTarget.position(), true, false, ctx.gameTime());
+                        return false;
+                    }
+                    player.setSprinting(false);
+                    aimAtRangedTarget(player, rangedTarget);
                 }
                 InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
                 Integer reqHold = task.getState(KEY_REQ_HOLD, Integer.class);
@@ -519,6 +587,10 @@ public final class InteractionCapabilities {
                         reqHold != null ? reqHold : 0);
                 // 瞬时完成或失败则结束任务；若进入蓄力 ACCEPTED 则继续 tick 等待释放
                 return res.status() != CapabilityResult.Status.ACCEPTED;
+            }
+            // 蓄力过程中持续锁定远程目标，防止目标移动导致偏靶
+            if (rangedTarget != null) {
+                aimAtRangedTarget(player, rangedTarget);
             }
             Long releaseTick = task.getState(KEY_RELEASE_TICK, Long.class);
             if (releaseTick == null || ctx.gameTime() >= releaseTick) {

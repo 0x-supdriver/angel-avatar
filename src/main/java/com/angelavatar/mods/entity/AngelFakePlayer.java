@@ -117,6 +117,9 @@ public class AngelFakePlayer extends ServerPlayer {
         try {
             long gameTime = this.level().getGameTime();
             AvatarRuntimeContext rtCtx = createRuntimeContext();
+            if (this.tickCount % 2 == 0) {
+                com.angelavatar.mods.capability.modules.SurvivalReflex.tickCreeperShieldReflex(this);
+            }
             this.capabilitySet.tick(gameTime, rtCtx);
             // 完全空闲时按 behavior.yml 的 idle_fidget 间隔、概率与窗口触发待机翻找小动作（IDLE 最低优先级通道）
             var beh = com.angelavatar.mods.config.AvatarConfig.effectiveBehavior(this.playerId);

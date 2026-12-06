@@ -108,4 +108,54 @@ public final class SurvivalReflex {
     private static boolean isEnabled(CapabilitySet capSet, int capabilityId) {
         return capSet.entry(capabilityId).map(CapabilityEntry::enabled).orElse(false);
     }
+
+    /**
+     * 苦力怕贴脸防爆盾牌反射（由 {@link AngelFakePlayer#tick()} 每 2 tick 轻量轮询）：
+     * 只要身上有盾牌且苦力怕进入贴脸危险区（5.5 格内，或正在蓄爆 7.0 格内），不等待 LLM 立刻切盾面向苦力怕举盾。
+     */
+    public static void tickCreeperShieldReflex(AngelFakePlayer fake) {
+        if (fake == null || !fake.isAlive()) {
+            return;
+        }
+        var cfg = com.angelavatar.mods.config.AvatarConfig.effectiveBehavior(fake.getPlayerId());
+        if (!cfg.survivalReflexEnabled()) {
+            return;
+        }
+        CapabilitySet capSet = fake.getCapabilitySet();
+        if (!isEnabled(capSet, SurvivalCapabilities.SHIELD_CREEPER)) {
+            return;
+        }
+        // 已在执行 shield_creeper 则不重复触发
+        for (var running : capSet.runtime().currentTasks()) {
+            if (running.capabilityId() == SurvivalCapabilities.SHIELD_CREEPER) {
+                return;
+            }
+        }
+        if (!SurvivalCapabilities.hasShieldInInventory(fake)) {
+            return;
+        }
+        var creeperOpt = SurvivalCapabilities.findNearestCreeper(fake, 7.0D);
+        if (creeperOpt.isEmpty()) {
+            return;
+        }
+        var creeper = creeperOpt.get();
+        double distSq = creeper.distanceToSqr(fake);
+        boolean imminent = distSq <= 5.5D * 5.5D || creeper.isIgnited() || creeper.getSwellDir() > 0;
+        if (!imminent) {
+            return;
+        }
+        AvatarRuntimeContext ctx = fake.createRuntimeContext();
+        // 立刻打断当前 HAND 通道动作，切盾面向苦力怕举盾保命
+        for (var running : new java.util.ArrayList<>(capSet.runtime().currentTasks())) {
+            var capOpt = capSet.registry().findById(running.capabilityId());
+            if (capOpt.isPresent() && capOpt.get().channel() == com.angelavatar.mods.capability.CapabilityChannel.HAND) {
+                capSet.runtime().stopByCapability(running.capabilityId(), capSet, ctx);
+            }
+        }
+        CapabilityResult res = capSet.execute(SurvivalCapabilities.SHIELD_CREEPER, Map.of(), ctx, 0L, 0L);
+        if (res.isOk()) {
+            AngelAvatarMod.LOGGER.info("假人 {} 触发苦力怕贴脸举盾反射（dist={}）：{}",
+                    fake.getPlayerId(), Math.round(Math.sqrt(distSq) * 10.0D) / 10.0D, res.message());
+        }
+    }
 }
