@@ -276,11 +276,15 @@ public final class SocialCapabilities {
 
     /**
      * 待机随机翻找物品小动作（IDLE 通道，最低优先级、随时可打断、结束后无损还原主手 0 号格）。
+     *
+     * <p>保持 2 tick 切换一格的固定火柴人速率，从随机起点按槽位顺序往后翻找，随机时长越长翻过格子越多。
      */
     private static final class IdleFidgetHandler implements CapabilityHandler {
         private static final String KEY_END_TICK = "idle_fidget_end";
         private static final String KEY_NEXT_STEP = "idle_fidget_next";
         private static final String KEY_SWAPPED_SLOT = "idle_fidget_swapped";
+        private static final String KEY_CURSOR_IDX = "idle_fidget_cursor";
+        private static final long STEP_INTERVAL_TICKS = 2L;
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -295,12 +299,14 @@ public final class SocialCapabilities {
             }
             int reqDur = args.get("duration_ticks") instanceof Number n ? n.intValue() : 0;
             int duration = (reqDur >= 10 && reqDur <= 40) ? reqDur : (10 + player.getRandom().nextInt(31));
+            int startCursor = player.getRandom().nextInt(candidates.size());
 
             inv.setSelectedSlot(0);
             task.putState(KEY_END_TICK, ctx.gameTime() + duration);
             task.putState(KEY_NEXT_STEP, ctx.gameTime());
             task.putState(KEY_SWAPPED_SLOT, -1);
-            return CapabilityResult.accepted(task.uuid(), "开始待机随机翻找物品（" + duration + " tick）");
+            task.putState(KEY_CURSOR_IDX, startCursor);
+            return CapabilityResult.accepted(task.uuid(), "开始待机顺序翻找物品（" + duration + " tick，2t/格）");
         }
 
         @Override
@@ -319,19 +325,22 @@ public final class SocialCapabilities {
             if (nextStep != null && ctx.gameTime() < nextStep) {
                 return false;
             }
-            // 先还原上一次临时换入 0 号格的物品，再随机抽一个非空格子预览 3~5 tick
+            // 先还原上一次临时换入 0 号格的物品，再从当前游标按序号顺着翻下一格（固定 2 tick/格）
             restore(player, task);
             var inv = player.getInventory();
             List<Integer> candidates = collectNonEmptyOtherSlots(inv);
             if (candidates.isEmpty()) {
                 return true;
             }
-            int picked = candidates.get(player.getRandom().nextInt(candidates.size()));
+            Integer cursor = task.getState(KEY_CURSOR_IDX, Integer.class);
+            int idx = (cursor == null ? 0 : cursor) % candidates.size();
+            int picked = candidates.get(idx);
             swapSlots(inv, 0, picked);
             inv.setSelectedSlot(0);
             inv.setChanged();
             task.putState(KEY_SWAPPED_SLOT, picked);
-            task.putState(KEY_NEXT_STEP, ctx.gameTime() + 3L + player.getRandom().nextInt(3));
+            task.putState(KEY_CURSOR_IDX, (idx + 1) % candidates.size());
+            task.putState(KEY_NEXT_STEP, ctx.gameTime() + STEP_INTERVAL_TICKS);
             return false;
         }
 

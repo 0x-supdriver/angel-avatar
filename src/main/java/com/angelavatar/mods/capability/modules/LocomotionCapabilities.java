@@ -660,6 +660,11 @@ public final class LocomotionCapabilities {
                 return true;
             }
 
+            // 落地检测：被击飞或浮空（非爬梯/非在水中）期间暂缓巡回与归巢推进，等落地后再走，避免诡异空中平移
+            if (player.hurtTime > 0 || (!player.onGround() && !player.isInWater() && !player.onClimbable())) {
+                return false;
+            }
+
             Vec3 center = task.getState(KEY_CENTER, Vec3.class);
             double radius = Optional.ofNullable(task.getState(KEY_RADIUS, Double.class)).orElse(6.0D);
             boolean useAnchor = Boolean.TRUE.equals(task.getState(KEY_USE_ANCHOR, Boolean.class));

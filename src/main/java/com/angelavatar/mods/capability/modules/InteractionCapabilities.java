@@ -150,15 +150,15 @@ public final class InteractionCapabilities {
             }
             Vec3 center = Vec3.atCenterOf(pos);
             float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), center);
-            boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 18.0F, 14.0F);
+            boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 42.0F, 34.0F);
             Long startTick = task.getState(KEY_START, Long.class);
-            long elapsed = startTick != null ? (ctx.gameTime() - startTick) : 16L;
-            if (!aimed && elapsed < 16L) {
+            long elapsed = startTick != null ? (ctx.gameTime() - startTick) : 10L;
+            if (!aimed && elapsed < 10L) {
                 return false;
             }
             Integer holdTicks = task.getState("ib_aim_hold", Integer.class);
             int nextHold = (holdTicks == null ? 0 : holdTicks) + 1;
-            if (nextHold < 3) {
+            if (nextHold < 6) {
                 task.putState("ib_aim_hold", nextHold);
                 return false;
             }
@@ -390,7 +390,7 @@ public final class InteractionCapabilities {
                 return true;
             }
             if (!player.isUsingItem()) {
-                // 举盾被打断（如斧头破盾或受击中断）：在剩余 hold_ticks 窗口内待冷却结束自动重试举盾
+                // 举盾被打断（如斧头破盾、背面挨打或受击中断）：在剩余 hold_ticks 窗口内待冷却结束自动重试举盾
                 if (Boolean.TRUE.equals(task.getState(KEY_RETRY_HOLD, Boolean.class))) {
                     InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
                     if (hand == null) {
@@ -402,10 +402,24 @@ public final class InteractionCapabilities {
                     }
                     if (!player.getCooldowns().isOnCooldown(stack)) {
                         player.gameMode.useItem(player, player.level(), stack, hand);
+                        if (!player.isUsingItem()) {
+                            player.startUsingItem(hand);
+                        }
                     }
                     return false;
                 }
                 return true;
+            } else if (Boolean.TRUE.equals(task.getState(KEY_RETRY_HOLD, Boolean.class)) && player.hurtTime > 0) {
+                // 背面受未格挡伤害时强制刷新一次盾牌使用状态，避免客户端表现退出举盾
+                InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
+                if (hand == null) {
+                    hand = InteractionHand.MAIN_HAND;
+                }
+                var stack = player.getItemInHand(hand);
+                if (!stack.isEmpty() && stack.is(net.minecraft.world.item.Items.SHIELD)
+                        && !player.getCooldowns().isOnCooldown(stack)) {
+                    player.startUsingItem(hand);
+                }
             }
             return false;
         }
@@ -514,10 +528,12 @@ public final class InteractionCapabilities {
                 player.setDeltaMovement(nx * 0.18D, player.getDeltaMovement().y, nz * 0.18D);
             }
 
-            // 按原版武器攻击蓄力条（>= 0.9）且在真实近战有效距离内（<= 3.1 格）触发挥砍
+            // 按原版武器攻击蓄力条（>= 0.9）且在原版 3D 实体触及距离内（眼睛到目标 AABB 最近点 <= entityInteractionRange）触发挥砍
             float charge = player.getAttackStrengthScale(0.5F);
             boolean falling = !player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D);
-            if (dist <= 3.1D && charge >= 0.9F) {
+            double eyeReach = eyeDistanceToBox(player.getEyePosition(), target.getBoundingBox());
+            double maxReach = player.entityInteractionRange();
+            if (eyeReach <= maxReach && charge >= 0.9F) {
                 if (jumpCrit && player.onGround()) {
                     player.jumpFromGround();
                 } else if (!jumpCrit || falling) {

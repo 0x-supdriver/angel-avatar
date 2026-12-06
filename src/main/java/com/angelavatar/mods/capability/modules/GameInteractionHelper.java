@@ -149,8 +149,8 @@ public final class GameInteractionHelper {
         Vec3 curMotion = player.getDeltaMovement();
         double vy = curMotion.y;
         boolean inAir = !player.onGround() && !player.onClimbable() && !player.isInWater();
-        // 空中受击击退阶段：完整保留原版击退抛物线，不以水平牵引覆盖动量
-        if (inAir && player.hurtTime > 0) {
+        // 空中受击或高速击退飞行阶段：完整保留原版击退抛物线，绝不以水平牵引覆盖动量
+        if (inAir && (player.hurtTime > 0 || Math.hypot(curMotion.x, curMotion.z) > 0.22D)) {
             return true;
         }
         if (player.onClimbable()) {
@@ -171,9 +171,9 @@ public final class GameInteractionHelper {
             vy = 0.42D; // 原版跳跃初速度
             player.setOnGround(false);
         } else if (inAir) {
-            // 普通空中状态仅做轻微空气操控混合，避免空中瞬间转向/反重力拉回
-            vx = curMotion.x * 0.75D + vx * 0.25D;
-            vz = curMotion.z * 0.75D + vz * 0.25D;
+            // 普通空中仅允许极弱空气微调，杜绝诡异空中平移/反重力拉回
+            vx = curMotion.x * 0.94D + vx * 0.06D;
+            vz = curMotion.z * 0.94D + vz * 0.06D;
         }
         player.setDeltaMovement(vx, vy, vz);
         // 若 HEAD 通道当前无独立 look_at/look_dir 任务占领，则平滑将头和身体转向前进方向，避免“螃蟹横移”
