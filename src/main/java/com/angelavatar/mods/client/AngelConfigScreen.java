@@ -719,14 +719,23 @@ public final class AngelConfigScreen extends Screen {
             ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
                     AngelNetwork.SaveConfigPayload.KIND_MODEL_UPSERT, pid, AngelNetwork.GSON.toJson(entry)));
             statusBanner = "§e正在保存并上线 " + entry.displayName() + "...";
-        }).bounds(left, this.height - 26, 84, 20).build());
+        }).bounds(left, this.height - 26, 74, 20).build());
+
+        this.addRenderableWidget(Button.builder(Component.literal("§e下线假人"), b -> {
+            String pid = boxPlayerId.getValue().trim();
+            if (!pid.isEmpty()) {
+                ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
+                        AngelNetwork.SaveConfigPayload.KIND_MODEL_OFFLINE, pid, ""));
+                statusBanner = "§e正在下线假人 " + pid + "...";
+            }
+        }).bounds(left + 78, this.height - 26, 60, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("独立配置"), b -> {
             if (selectedModelIdx >= 0 && selectedModelIdx < modelsList.size()) {
                 focusPlayerId = modelsList.get(selectedModelIdx).playerId();
                 ClientPacketDistributor.sendToServer(new AngelNetwork.RequestConfigPayload(4, focusPlayerId));
             }
-        }).bounds(left + 90, this.height - 26, 70, 20).build());
+        }).bounds(left + 142, this.height - 26, 60, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("§c删除假人"), b -> {
             String pid = boxPlayerId.getValue().trim();
@@ -735,7 +744,7 @@ public final class AngelConfigScreen extends Screen {
                         AngelNetwork.SaveConfigPayload.KIND_MODEL_DELETE, pid, ""));
                 statusBanner = "§e正在移除假人 " + pid + "...";
             }
-        }).bounds(left + 166, this.height - 26, 68, 20).build());
+        }).bounds(left + 206, this.height - 26, 60, 20).build());
     }
 
     // ==================== 滚动列表基础构建工具 ====================

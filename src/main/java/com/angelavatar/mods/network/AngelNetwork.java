@@ -127,6 +127,7 @@ public final class AngelNetwork {
         public static final String KIND_OVERRIDE = "override";
         public static final String KIND_MODEL_UPSERT = "model_upsert";
         public static final String KIND_MODEL_DELETE = "model_delete";
+        public static final String KIND_MODEL_OFFLINE = "model_offline";
 
         public static final Type<SaveConfigPayload> TYPE =
                 new Type<>(Identifier.fromNamespaceAndPath(AngelAvatarMod.MODID, "save_config"));
@@ -298,6 +299,18 @@ public final class AngelNetwork {
                             sp.sendSystemMessage(Component.literal("§e[AngelAvatar] 假人 " + pid + " 已从配置移除并下线。"));
                         }
                         sendSnapshotTo(sp, 3, "");
+                    }
+                    case SaveConfigPayload.KIND_MODEL_OFFLINE -> {
+                        String pid = payload.targetPlayerId();
+                        if (pid == null || pid.isBlank()) {
+                            sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 下线失败：player_id 不能为空。"));
+                            return;
+                        }
+                        boolean despawned = server != null && FakeAvatarSpawner.despawn(server, pid);
+                        sp.sendSystemMessage(Component.literal(despawned
+                                ? "§e[AngelAvatar] 假人 " + pid + " 已下线（保留配置与存档，随时可点击【保存并上线】恢复）。"
+                                : "§7[AngelAvatar] 假人 " + pid + " 当前不在线。"));
+                        sendSnapshotTo(sp, 3, pid);
                     }
                     default -> sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 未知的配置保存类型：" + payload.kind()));
                 }
