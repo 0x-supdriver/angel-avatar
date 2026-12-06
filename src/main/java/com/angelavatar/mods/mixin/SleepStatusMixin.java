@@ -33,6 +33,11 @@ public abstract class SleepStatusMixin {
         if (!hasFake) {
             return players;
         }
-        return players.stream().filter(p -> !(p instanceof AngelFakePlayer)).toList();
+        return players.stream().filter(p -> {
+            if (p instanceof AngelFakePlayer fake) {
+                return !com.angelavatar.mods.config.AvatarConfig.effectiveBehavior(fake.getPlayerId()).exemptFromSleepRatio();
+            }
+            return true;
+        }).toList();
     }
 }

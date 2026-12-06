@@ -113,7 +113,7 @@ public class AngelFakePlayer extends ServerPlayer {
             AvatarRuntimeContext rtCtx = createRuntimeContext();
             this.capabilitySet.tick(gameTime, rtCtx);
             // 完全空闲时按 behavior.yml 的 idle_fidget 间隔、概率与窗口触发待机翻找小动作（IDLE 最低优先级通道）
-            var beh = com.angelavatar.mods.config.AvatarConfig.behavior;
+            var beh = com.angelavatar.mods.config.AvatarConfig.effectiveBehavior(this.playerId);
             if (beh.idleFidgetEnabled() && this.isAlive() && !this.isUsingItem() && !this.isPassenger() && !this.isSleeping()
                     && this.capabilitySet.runtime().currentTasks().isEmpty()
                     && this.capabilitySet.runtime().taskQueue().isEmpty()) {

@@ -20,25 +20,116 @@ public final class AvatarConfig {
     private static final Logger LOGGER = AngelAvatarMod.LOGGER;
 
     public static final List<ModelEntry> models = new ArrayList<>();
+    public static final Map<String, AvatarBehaviorOverride> overrides = new java.util.concurrent.ConcurrentHashMap<>();
     public static ModSettings settings = ModSettings.DEFAULTS;
     public static TelemetryConfig telemetry = TelemetryConfig.DEFAULTS;
     public static BehaviorConfig behavior = BehaviorConfig.DEFAULTS;
+    private static volatile Path lastConfigDir;
 
     private AvatarConfig() {
     }
 
+    /** 返回指定假人生效的行为配置（全局默认 + 该假人稀疏覆盖层）。 */
+    public static BehaviorConfig effectiveBehavior(String playerId) {
+        if (playerId == null || playerId.isBlank()) {
+            return behavior;
+        }
+        AvatarBehaviorOverride ov = overrides.get(playerId);
+        return ov != null ? ov.resolve(behavior) : behavior;
+    }
+
+    public static AvatarBehaviorOverride getOverrideOrEmpty(String playerId) {
+        AvatarBehaviorOverride ov = overrides.get(playerId);
+        return ov != null ? ov : new AvatarBehaviorOverride();
+    }
+
+    public static void saveBehavior(BehaviorConfig next) {
+        if (next == null) {
+            return;
+        }
+        behavior = next;
+        if (lastConfigDir != null) {
+            next.save(lastConfigDir.resolve("angelavatar").resolve("behavior.yml"));
+        }
+    }
+
+    public static void saveOverride(String playerId, AvatarBehaviorOverride override) {
+        if (playerId == null || playerId.isBlank()) {
+            return;
+        }
+        if (override == null || override.isEmpty()) {
+            overrides.remove(playerId);
+        } else {
+            overrides.put(playerId, override);
+        }
+        if (lastConfigDir != null) {
+            AvatarBehaviorOverride.saveAll(lastConfigDir.resolve("angelavatar").resolve("overrides.json"), overrides);
+        }
+    }
+
+    public static void saveModels(List<ModelEntry> updated) {
+        models.clear();
+        models.addAll(updated);
+        if (lastConfigDir == null) {
+            return;
+        }
+        Path file = lastConfigDir.resolve("angelavatar").resolve("models.yml");
+        StringBuilder sb = new StringBuilder();
+        sb.append("# AngelAvatar 假人模型与桥接配置（支持 OP2 在游戏内配置界面实时增删改）\n");
+        if (models.isEmpty()) {
+            sb.append("models: []\n");
+        } else {
+            sb.append("models:\n");
+            for (ModelEntry m : models) {
+                sb.append("  - display_name: ").append(yamlQuote(m.displayName())).append('\n');
+                sb.append("    player_id: ").append(yamlQuote(m.playerId())).append('\n');
+                sb.append("    ysm_model_name: ").append(yamlQuote(m.ysmModelName())).append('\n');
+                sb.append("    2d_skin_id: ").append(yamlQuote(m.skinId())).append('\n');
+                sb.append("    astrbot_url: ").append(yamlQuote(m.astrbotUrl())).append('\n');
+                sb.append("    astrbot_id: ").append(yamlQuote(m.astrbotId())).append('\n');
+                sb.append("    astrbot_token: ").append(yamlQuote(m.astrbotToken())).append('\n');
+            }
+        }
+        try {
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, sb.toString(), java.nio.charset.StandardCharsets.UTF_8);
+            LOGGER.info("已保存 {} 个假人配置至 {}", models.size(), file);
+        } catch (IOException e) {
+            LOGGER.warn("保存 models.yml 失败：{}", e.toString());
+        }
+    }
+
+    private static String yamlQuote(String v) {
+        if (v == null || v.isEmpty()) {
+            return "\"\"";
+        }
+        String escaped = v.replace("\\", "\\\\").replace("\"", "\\\"");
+        return "\"" + escaped + "\"";
+    }
+
     @SuppressWarnings("unchecked")
     public static void load(Path configDir) {
+        lastConfigDir = configDir;
         models.clear();
         Path dir = configDir.resolve("angelavatar");
         SettingsRead settingsRead = readCommon(dir.resolve("common.yml"));
         settings = settingsRead.settings;
         telemetry = TelemetryConfig.loadOrCreate(dir.resolve("telemetry.yml"));
         behavior = BehaviorConfig.loadOrCreate(dir.resolve("behavior.yml"));
+        overrides.clear();
+        overrides.putAll(AvatarBehaviorOverride.loadAll(dir.resolve("overrides.json")));
 
         Path modelsFile = dir.resolve("models.yml");
         if (!Files.isRegularFile(modelsFile)) {
-            LOGGER.warn("缺少模型列表配置 {}，未生成任何假人。", modelsFile);
+            try {
+                Files.createDirectories(dir);
+                Files.writeString(modelsFile,
+                        "# AngelAvatar 假人配置（默认空列表，OP2 可在游戏内通过 /angela ui 或 Mods->Config 新增假人）\nmodels: []\n",
+                        java.nio.charset.StandardCharsets.UTF_8);
+                LOGGER.info("已生成默认空假人配置 {}，可在游戏内通过配置界面新增假人。", modelsFile);
+            } catch (IOException e) {
+                LOGGER.warn("创建默认 models.yml 失败：{}", e.toString());
+            }
             return;
         }
         Map<String, Object> root;

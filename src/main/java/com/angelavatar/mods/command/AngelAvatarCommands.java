@@ -99,6 +99,16 @@ public final class AngelAvatarCommands {
                 Commands.literal("angela")
                         .requires(source -> source.permissions().hasPermission(
                                 net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .then(Commands.literal("ui")
+                                .executes(ctx -> {
+                                    var player = ctx.getSource().getPlayer();
+                                    if (player == null) {
+                                        ctx.getSource().sendFailure(Component.literal("请以在线 OP2 玩家身份执行 /angela ui 打开图形配置界面。"));
+                                        return 0;
+                                    }
+                                    com.angelavatar.mods.network.AngelNetwork.sendSnapshotTo(player, 0, "");
+                                    return 1;
+                                }))
                         .then(Commands.literal("debug")
                                 .then(Commands.literal("chat")
                                         .then(Commands.argument("sender", StringArgumentType.word())

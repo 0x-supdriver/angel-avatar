@@ -32,7 +32,14 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Added lowest-priority `CapabilityChannel.IDLE` (instantly preempted by any real task, excluded from LLM tool schema and `done_task_q`) driving 5 configurable idle micro-behaviors (`behavior.yml` `idle_fidget`): look-down 2-tick bag fidget with gaze restoration, look around at nearby entities, crouch-spam/hop, harmless air swing, and container peeking (real chest/barrel open/close visuals & sounds without moving items or reporting contents).
   - Enhanced `drop_item` (`target`, `item` handoff) and added pathfinding-based `pickup_item` (retaining 100% vanilla nearby pickup physics).
   - Added `store_items` (deposit-only chest/barrel storage with open/close animation) and `use_furnace` (`put_input` with no recipe filter, `take_input`, `put_fuel` with fuel burn values in prompt, `take_output`, `inspect`).
-  - Added multiplayer sleep-ratio exemption (`SleepStatusMixin`) so fake players never block night-skipping while still able to lie in beds, plus right-click avatar inventory & equipment access.
+  - Added multiplayer sleep-ratio exemption (`SleepStatusMixin`) so fake players never block night-skipping while still able to lie in beds.
+- **Zero-Dependency Native Config & Avatar Management GUI (OP2-Verified)**:
+  - Replaced the placeholder chest view with a dedicated native `AvatarInventoryScreen` (`AvatarMenu`): labeled helmet/chest/legs/boots + off-hand slots with vanilla equip validation, clearly separated main inventory vs. hotbar with a gold-highlighted main-hand slot `0`, configurable player inventory access (`read_write` / `read_only` / `op_only`), and OP2 quick buttons (`本机` / `全局`).
+  - Added a 3-tab native `AngelConfigScreen` accessible via **Mods → AngelAvatar → Config**, **`/angela ui`**, or the avatar screen:
+    - **Global Behavior Config**: live-edits and saves `behavior.yml` (including sleep exemption, player inventory access, and per-behavior `idle_fidget` toggles).
+    - **Avatar Manager**: visually list, add (`+ 新增假人`), edit, live-spawn, or delete avatars in `models.yml` (fresh installs now auto-create an empty `models.yml` for zero-YAML startup).
+    - **Per-Avatar Sparse Overrides**: override individual avatar behavior in `overrides.json` (only non-default fields persisted; unset fields inherit global defaults with one-click reset).
+  - All config reads/writes enforce server-side OP2 (`COMMANDS_GAMEMASTER`) permission checks.
   - Hardened realism from live testing: 3D eye-to-AABB vanilla `entityInteractionRange()` (3.0 blocks) across both `attack` and `kite`, hysteresis + knockback-respecting `follow` & continuous returning `wander`, ladder-descent A* priority, shield auto-retry after interruption, fast-turn + 6-tick aim pause, default charge ticks for bows/tridents/crossbows, and NeoForge 26.1 `iconFile` + bilingual mod description.
 - **Documentation**:
   - Added a dedicated command manual (`docs/命令手册.md`) linked directly from `README.md`, and organized layered living docs in `docs/`.
@@ -62,7 +69,14 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - 新增最低优先级 `CapabilityChannel.IDLE`（不占 LLM 能力清单 Token、不污染 `done_task_q`、任意真实任务瞬间打断），在 `behavior.yml` 的 `idle_fidget` 策略下随机触发 5 种待机小动作：低头看手 2t 顺序翻包并抬头复原、四处张望、经典蹲起/小跳、零伤害无害空挥、随机翻箱倒柜（真实箱子/木桶开关动画与音效，不拿不放不上报）。
   - 增强 `drop_item`（支持 `target` 面向指定玩家递出与 `item` 关键词翻找），新增基于寻路的 `pickup_item`（保持 100% 原版近身自然吸取物理）。
   - 新增 `store_items`（仅存不取，带完整开箱→停留→关箱动画）与 `use_furnace`（`put_input` 不校验可烧配方允许萌新乱放尝试、`take_input`、`put_fuel` 附带常见燃料热值提示、`take_output`、`inspect` 进度上报）。
-  - 新增多人睡觉比例豁免（`SleepStatusMixin`：假人不卡全服跳夜且仍可躺床演出），并支持真实玩家右键假人打开背包与装备界面。
+  - 新增多人睡觉比例豁免（`SleepStatusMixin`：假人不卡全服跳夜且仍可躺床演出）。
+- **零第三方依赖原生配置与假人管理 GUI（严格 OP2 权限校验）**：
+  - 全新专属原生 `AvatarInventoryScreen`（`AvatarMenu`）：独立带“头/胸/腿/靴/副”标识与原版护甲校验的装备栏、清晰分隔的假人主背包与快捷栏（第 1 格金色高亮标示主手 `0` 号格）、可配置普通玩家背包权限（`read_write` 可读可写 / `read_only` 仅查看 / `op_only` 仅 OP2），以及右上角 OP2 快捷入口（`[本机]` / `[全局]`）。
+  - 新增三标签原生 `AngelConfigScreen`，支持通过 **Mods → AngelAvatar → Config**、**`/angela ui`** 或右键假人界面进入：
+    - **全局行为配置**：可视化修改并热写回 `behavior.yml`（含背包权限、睡觉豁免、`idle_fidget` 5 项子动作分项开关）。
+    - **假人管理（`models.yml`）**：可视化列表 + **[+ 新增假人]** + 编辑字段 + 保存并即时上线/删除（首次无配置自动生成空 `models.yml`，零 YAML 开箱即用）。
+    - **单实例稀疏覆盖（`overrides.json`）**：仅持久化偏离全局的覆写项，未改项显式标注“继承全局”并支持一键恢复默认，避免配置膨胀。
+  - 所有配置读写均在服务端强制校验 OP2 权限。
   - 实机测试专项加固：`attack` 与 `kite` 统一改为 3D 眼睛到 AABB 原版 3.0 格触及距离、`follow` 迟滞窗口与击飞落地保护、`wander` 持续巡回归巢与落地检测、A* 下梯子优先于跳落 4 格、举盾被打断自动重举、快转头+6t 瞄准停顿、弓/三叉戟/弩默认蓄力时长、NeoForge 26.1 `iconFile` 缩略图与双语描述。
 - **文档完善**：
   - 新增管理员命令手册（`docs/命令手册.md`）并在 `README.md` 显式引入，按分层将核心活文档整理至 `docs/` 根目录。

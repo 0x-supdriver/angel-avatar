@@ -315,13 +315,12 @@ public final class SocialCapabilities {
             List<Integer> bagSlots = collectNonEmptyOtherSlots(inv);
             List<net.minecraft.core.BlockPos> nearbyContainers = findNearbyContainers(player, 4);
 
+            var beh = com.angelavatar.mods.config.AvatarConfig.effectiveBehavior(player.getPlayerId());
             String reqStyle = args.get("style") != null ? String.valueOf(args.get("style")).trim().toLowerCase() : "auto";
-            String style = chooseStyle(player, reqStyle, !bagSlots.isEmpty(), !nearbyContainers.isEmpty());
+            String style = chooseStyle(player, beh, reqStyle, !bagSlots.isEmpty(), !nearbyContainers.isEmpty());
             if (style == null) {
                 return CapabilityResult.failed("当前无可执行的待机动作。");
             }
-
-            var beh = com.angelavatar.mods.config.AvatarConfig.behavior;
             int minDur = beh.idleFidgetDurationMinTicks();
             int maxDur = beh.idleFidgetDurationMaxTicks();
             int reqDur = args.get("duration_ticks") instanceof Number n ? n.intValue() : 0;
@@ -388,21 +387,32 @@ public final class SocialCapabilities {
             return CapabilityResult.accepted(task.uuid(), "开始待机小动作 [" + style + "]");
         }
 
-        private static String chooseStyle(AngelFakePlayer player, String reqStyle, boolean hasBag, boolean hasContainers) {
+        private static String chooseStyle(AngelFakePlayer player,
+                                          com.angelavatar.mods.config.BehaviorConfig beh,
+                                          String reqStyle, boolean hasBag, boolean hasContainers) {
             if (!"auto".equals(reqStyle)) {
                 return reqStyle;
             }
             List<String> pool = new ArrayList<>();
-            if (hasBag) {
+            if (hasBag && beh.idleFidgetBag()) {
                 pool.add("fidget_bag");
-                pool.add("fidget_bag"); // 略高权重，突出火柴人翻包特色
+                pool.add("fidget_bag");
             }
-            pool.add("look_around");
-            pool.add("crouch_jump");
-            pool.add("air_swing");
-            if (hasContainers) {
+            if (beh.idleLookAround()) {
+                pool.add("look_around");
+            }
+            if (beh.idleCrouchJump()) {
+                pool.add("crouch_jump");
+            }
+            if (beh.idleAirSwing()) {
+                pool.add("air_swing");
+            }
+            if (hasContainers && beh.idlePeekContainer()) {
                 pool.add("peek_container");
                 pool.add("peek_container");
+            }
+            if (pool.isEmpty()) {
+                return null;
             }
             return pool.get(player.getRandom().nextInt(pool.size()));
         }

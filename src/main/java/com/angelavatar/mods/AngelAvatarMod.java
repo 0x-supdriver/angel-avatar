@@ -29,12 +29,19 @@ public class AngelAvatarMod {
     public static final Logger LOGGER = LogUtils.getLogger();
 
     public AngelAvatarMod(IEventBus modEventBus, ModContainer modContainer) {
-        if (FMLEnvironment.getDist() == Dist.DEDICATED_SERVER) {
-            NeoForge.EVENT_BUS.register(this);
-            NeoForge.EVENT_BUS.register(new com.angelavatar.mods.capability.modules.SurvivalReflex());
-            NeoForge.EVENT_BUS.register(new GameEventForwarder());
-            NeoForge.EVENT_BUS.addListener(com.angelavatar.mods.command.AngelAvatarCommands::register);
-            com.angelavatar.mods.compat.CuriosKeepCompat.registerIfLoaded();
+        // 双端注册自定义 MenuType 与配置同步网络包，保证客户端/服务端注册表完全一致
+        com.angelavatar.mods.menu.AvatarMenus.MENUS.register(modEventBus);
+        modEventBus.addListener(com.angelavatar.mods.network.AngelNetwork::register);
+
+        // 同时支持专用服务端与单人集成服务端
+        NeoForge.EVENT_BUS.register(this);
+        NeoForge.EVENT_BUS.register(new com.angelavatar.mods.capability.modules.SurvivalReflex());
+        NeoForge.EVENT_BUS.register(new GameEventForwarder());
+        NeoForge.EVENT_BUS.addListener(com.angelavatar.mods.command.AngelAvatarCommands::register);
+        com.angelavatar.mods.compat.CuriosKeepCompat.registerIfLoaded();
+
+        if (FMLEnvironment.getDist() == Dist.CLIENT) {
+            com.angelavatar.mods.client.AngelAvatarClient.init(modEventBus, modContainer);
         }
     }
 

@@ -129,15 +129,34 @@ public final class GameEventForwarder {
         if (!(event.getTarget() instanceof AngelFakePlayer targetAvatar) || !targetAvatar.isAlive()) {
             return;
         }
+        boolean isOp2 = com.angelavatar.mods.network.AngelNetwork.isOp2(viewer);
+        String access = AvatarConfig.effectiveBehavior(targetAvatar.getPlayerId()).playerInventoryAccess();
+        if (!isOp2 && com.angelavatar.mods.config.BehaviorConfig.INV_OP_ONLY.equals(access)) {
+            viewer.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                    "§e[AngelAvatar] 当前仅 OP2 管理员可查看该假人背包。"));
+            event.setCanceled(true);
+            event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+            return;
+        }
+        boolean canEdit = isOp2 || !com.angelavatar.mods.config.BehaviorConfig.INV_READ_ONLY.equals(access);
         var container = new com.angelavatar.mods.entity.AvatarInventoryContainer(targetAvatar);
+        String pid = targetAvatar.getPlayerId();
+        String dname = targetAvatar.getDisplayName().getString();
         var title = net.minecraft.network.chat.Component.literal(
-                targetAvatar.getDisplayName().getString() + " 的背包与装备（头/胸/腿/靴/副）");
-        viewer.openMenu(new net.minecraft.world.SimpleMenuProvider(
-                (syncId, playerInv, p) -> new net.minecraft.world.inventory.ChestMenu(
-                        net.minecraft.world.inventory.MenuType.GENERIC_9x5, syncId, playerInv, container,
-                        com.angelavatar.mods.entity.AvatarInventoryContainer.ROWS),
-                title
-        ));
+                dname + (canEdit ? " 的背包与装备" : " 的背包与装备（只读）"));
+        viewer.openMenu(
+                new net.minecraft.world.SimpleMenuProvider(
+                        (syncId, playerInv, p) -> new com.angelavatar.mods.menu.AvatarMenu(
+                                syncId, playerInv, container, pid, dname, canEdit, isOp2),
+                        title
+                ),
+                buf -> {
+                    buf.writeUtf(pid, 64);
+                    buf.writeUtf(dname, 64);
+                    buf.writeBoolean(canEdit);
+                    buf.writeBoolean(isOp2);
+                }
+        );
         event.setCanceled(true);
         event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
     }

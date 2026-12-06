@@ -38,7 +38,7 @@ public final class SurvivalReflex {
         if (!(event.getEntity() instanceof AngelFakePlayer fake) || !fake.isAlive()) {
             return;
         }
-        var cfg = com.angelavatar.mods.config.AvatarConfig.behavior;
+        var cfg = com.angelavatar.mods.config.AvatarConfig.effectiveBehavior(fake.getPlayerId());
         if (!cfg.survivalReflexEnabled() || !cfg.allowWorldModify()) {
             return;
         }

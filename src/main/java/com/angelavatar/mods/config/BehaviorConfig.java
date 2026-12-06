@@ -29,15 +29,28 @@ public record BehaviorConfig(
         double idleFidgetIntervalMaxSeconds,
         double idleFidgetChance,
         double idleFidgetDurationMinSeconds,
-        double idleFidgetDurationMaxSeconds
+        double idleFidgetDurationMaxSeconds,
+        String playerInventoryAccess,
+        boolean exemptFromSleepRatio,
+        boolean idleFidgetBag,
+        boolean idleLookAround,
+        boolean idleCrouchJump,
+        boolean idleAirSwing,
+        boolean idlePeekContainer
 ) {
     private static final Logger LOGGER = AngelAvatarMod.LOGGER;
+
+    public static final String INV_READ_WRITE = "read_write";
+    public static final String INV_READ_ONLY = "read_only";
+    public static final String INV_OP_ONLY = "op_only";
 
     public static final BehaviorConfig DEFAULTS = new BehaviorConfig(
             true, 0.35D, true, 5.0D,
             true, 2500, 0,
             0.0D,
-            true, 8.0D, 18.0D, 0.65D, 0.5D, 2.0D
+            true, 8.0D, 18.0D, 0.65D, 0.5D, 2.0D,
+            INV_READ_WRITE, true,
+            true, true, true, true, true
     );
 
     public long reflexCooldownTicks() {
@@ -116,6 +129,11 @@ public record BehaviorConfig(
         double fidgetChance = DEFAULTS.idleFidgetChance;
         double fidgetDurMin = DEFAULTS.idleFidgetDurationMinSeconds;
         double fidgetDurMax = DEFAULTS.idleFidgetDurationMaxSeconds;
+        boolean fidgetBag = DEFAULTS.idleFidgetBag;
+        boolean lookAround = DEFAULTS.idleLookAround;
+        boolean crouchJump = DEFAULTS.idleCrouchJump;
+        boolean airSwing = DEFAULTS.idleAirSwing;
+        boolean peekContainer = DEFAULTS.idlePeekContainer;
         if (root.get("idle_fidget") instanceof Map<?, ?> ifRaw) {
             Map<String, Object> idf = (Map<String, Object>) ifRaw;
             fidgetEnabled = asBoolean(idf.get("enabled"), fidgetEnabled);
@@ -124,12 +142,97 @@ public record BehaviorConfig(
             fidgetChance = clamp(asDouble(idf.get("chance"), fidgetChance), 0.0D, 1.0D);
             fidgetDurMin = clamp(asDouble(idf.get("duration_min_seconds"), fidgetDurMin), 0.2D, 10.0D);
             fidgetDurMax = Math.max(fidgetDurMin, clamp(asDouble(idf.get("duration_max_seconds"), fidgetDurMax), 0.2D, 10.0D));
+            fidgetBag = asBoolean(idf.get("allow_fidget_bag"), fidgetBag);
+            lookAround = asBoolean(idf.get("allow_look_around"), lookAround);
+            crouchJump = asBoolean(idf.get("allow_crouch_jump"), crouchJump);
+            airSwing = asBoolean(idf.get("allow_air_swing"), airSwing);
+            peekContainer = asBoolean(idf.get("allow_peek_container"), peekContainer);
+        }
+
+        String invAccess = DEFAULTS.playerInventoryAccess;
+        boolean sleepExempt = DEFAULTS.exemptFromSleepRatio;
+        if (root.get("interaction") instanceof Map<?, ?> itRaw) {
+            Map<String, Object> it = (Map<String, Object>) itRaw;
+            invAccess = normalizeInventoryAccess(it.get("player_inventory_access"), invAccess);
+            sleepExempt = asBoolean(it.get("exempt_from_sleep_ratio"), sleepExempt);
         }
 
         return new BehaviorConfig(
                 reflexEnabled, lowHpRatio, allowModify, reflexCd,
                 edgeSneak, maxExpansions, dropBonus, kiteBias,
-                fidgetEnabled, fidgetIntMin, fidgetIntMax, fidgetChance, fidgetDurMin, fidgetDurMax
+                fidgetEnabled, fidgetIntMin, fidgetIntMax, fidgetChance, fidgetDurMin, fidgetDurMax,
+                invAccess, sleepExempt,
+                fidgetBag, lookAround, crouchJump, airSwing, peekContainer
+        );
+    }
+
+    public static String normalizeInventoryAccess(Object obj, String def) {
+        if (obj == null) {
+            return def;
+        }
+        String s = String.valueOf(obj).trim().toLowerCase();
+        if (INV_READ_WRITE.equals(s) || INV_READ_ONLY.equals(s) || INV_OP_ONLY.equals(s)) {
+            return s;
+        }
+        return def;
+    }
+
+    public void save(Path file) {
+        try {
+            if (file.getParent() != null) {
+                Files.createDirectories(file.getParent());
+            }
+            Files.writeString(file, toYamlText(), StandardCharsets.UTF_8);
+            LOGGER.info("已保存行为策略配置：{}", file);
+        } catch (IOException e) {
+            LOGGER.warn("保存行为策略配置 {} 失败：{}", file, e.toString());
+        }
+    }
+
+    public String toYamlText() {
+        return String.format(java.util.Locale.ROOT, """
+                # AngelAvatar 本地自主 AI 行为策略配置（支持游戏内 OP2 界面实时热更新）
+
+                survival_reflex:
+                  enabled: %s
+                  low_health_ratio: %.2f
+                  allow_world_modify: %s
+                  cooldown_seconds: %.1f
+
+                pathfinding:
+                  edge_auto_sneak: %s
+                  max_expansions: %d
+                  max_drop_bonus: %d
+
+                combat:
+                  kite_distance_bias: %.2f
+
+                interaction:
+                  # 普通玩家右键假人背包的权限：read_write(可读可写) | read_only(仅查看) | op_only(仅OP2)
+                  player_inventory_access: %s
+                  # 假人是否豁免多人睡觉人数比例统计（true=不卡全服跳夜，仍可躺床演出）
+                  exempt_from_sleep_ratio: %s
+
+                idle_fidget:
+                  enabled: %s
+                  interval_min_seconds: %.1f
+                  interval_max_seconds: %.1f
+                  chance: %.2f
+                  duration_min_seconds: %.1f
+                  duration_max_seconds: %.1f
+                  allow_fidget_bag: %s
+                  allow_look_around: %s
+                  allow_crouch_jump: %s
+                  allow_air_swing: %s
+                  allow_peek_container: %s
+                """,
+                survivalReflexEnabled, lowHealthRatio, allowWorldModify, reflexCooldownSeconds,
+                edgeAutoSneak, pathfindingMaxExpansions, maxDropBonus,
+                kiteDistanceBias,
+                playerInventoryAccess, exemptFromSleepRatio,
+                idleFidgetEnabled, idleFidgetIntervalMinSeconds, idleFidgetIntervalMaxSeconds,
+                idleFidgetChance, idleFidgetDurationMinSeconds, idleFidgetDurationMaxSeconds,
+                idleFidgetBag, idleLookAround, idleCrouchJump, idleAirSwing, idlePeekContainer
         );
     }
 
@@ -146,49 +249,7 @@ public record BehaviorConfig(
     }
 
     public static String defaultYamlText() {
-        return """
-                # AngelAvatar 本地自主 AI 行为策略配置
-                #
-                # 推荐策略参考（修改下方数值即可切换风格）：
-                #   1. 均衡模式（当前默认）：兼顾生存与探索，适合常规生存服。
-                #   2. 保守模式（怕死/保装备）：low_health_ratio=0.45, max_drop_bonus=0, kite_distance_bias=0.5
-                #   3. 激进模式（强攻/冒险）：low_health_ratio=0.20, max_drop_bonus=1, kite_distance_bias=-0.3
-                #   4. 建筑服防破坏模式：allow_world_modify=false（禁止保命时挖地/垫方块/堵洞）
-
-                survival_reflex:
-                  # 是否开启低血量受击本地自主保命反射
-                  enabled: true
-                  # 触发保命的血量比例阈值（0.05 ~ 0.90，保守推荐 0.45，激进推荐 0.20）
-                  low_health_ratio: 0.35
-                  # 是否允许保命反射自动挖三填一/垫方块/堵洞（建筑服建议 false）
-                  allow_world_modify: true
-                  # 保命反射触发冷却时间（秒）
-                  cooldown_seconds: 5.0
-
-                pathfinding:
-                  # 悬崖/深坑边缘行走且无需跳下时，是否自动潜行防滑落
-                  edge_auto_sneak: true
-                  # 异步 3D A* 最大节点扩展数（默认 2500；多核高配服可调至 4000~5000）
-                  max_expansions: 2500
-                  # 在安全跌落高度基础上允许额外多跳下的格数（保守 0，激进 1）
-                  max_drop_bonus: 0
-
-                combat:
-                  # 放风筝（kite）安全拉扯距离偏移（保守 +0.5 更早后退，激进 -0.3 贴脸抢输出）
-                  kite_distance_bias: 0.0
-
-                idle_fidget:
-                  # 是否开启空闲随机翻找物品待机小动作（IDLE 最低优先级通道，可被任意任务瞬间打断）
-                  enabled: true
-                  # 空闲触发检查间隔窗口（秒）：每隔 min~max 秒做一次概率判定
-                  interval_min_seconds: 8.0
-                  interval_max_seconds: 18.0
-                  # 每次检查触发待机翻找的概率（0.0 ~ 1.0）
-                  chance: 0.65
-                  # 翻找持续时长窗口（秒，固定 2 tick 翻一格，时长越长翻过格子越多）
-                  duration_min_seconds: 0.5
-                  duration_max_seconds: 2.0
-                """;
+        return DEFAULTS.toYamlText();
     }
 
     private static boolean asBoolean(Object obj, boolean def) {

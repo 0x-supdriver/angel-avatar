@@ -1,0 +1,270 @@
+package com.angelavatar.mods.network;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.Permissions;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+
+import com.angelavatar.mods.AngelAvatarMod;
+import com.angelavatar.mods.bridge.BridgeManager;
+import com.angelavatar.mods.config.AvatarBehaviorOverride;
+import com.angelavatar.mods.config.AvatarConfig;
+import com.angelavatar.mods.config.BehaviorConfig;
+import com.angelavatar.mods.config.ModelEntry;
+import com.angelavatar.mods.entity.FakeAvatarSpawner;
+
+/**
+ * 方案 C 双端原生配置 GUI 网络同步层（0 第三方依赖，服务端所有写入与配置读取均严格校验 OP2 权限）。
+ */
+public final class AngelNetwork {
+
+    public static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
+
+    /** 客户端注册的快照接收回调（隔离客户端 Screen 类，防止专用服务端加载客户端类）。 */
+    private static volatile Consumer<ConfigSnapshotPayload> clientSnapshotHandler;
+
+    private AngelNetwork() {
+    }
+
+    public static void setClientSnapshotHandler(Consumer<ConfigSnapshotPayload> handler) {
+        clientSnapshotHandler = handler;
+    }
+
+    /** 统一 OP2（GameMaster）权限校验。 */
+    public static boolean isOp2(ServerPlayer player) {
+        return player != null && player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
+    }
+
+    // ==================== S2C：配置快照 ====================
+
+    public record ConfigSnapshotPayload(
+            boolean isOp2,
+            int focusTab,
+            String focusPlayerId,
+            String globalBehaviorJson,
+            String overrideJson,
+            String modelsJson
+    ) implements CustomPacketPayload {
+
+        public static final Type<ConfigSnapshotPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath(AngelAvatarMod.MODID, "config_snapshot"));
+
+        public static final StreamCodec<FriendlyByteBuf, ConfigSnapshotPayload> STREAM_CODEC =
+                StreamCodec.composite(
+                        ByteBufCodecs.BOOL, ConfigSnapshotPayload::isOp2,
+                        ByteBufCodecs.VAR_INT, ConfigSnapshotPayload::focusTab,
+                        ByteBufCodecs.STRING_UTF8, ConfigSnapshotPayload::focusPlayerId,
+                        ByteBufCodecs.STRING_UTF8, ConfigSnapshotPayload::globalBehaviorJson,
+                        ByteBufCodecs.STRING_UTF8, ConfigSnapshotPayload::overrideJson,
+                        ByteBufCodecs.STRING_UTF8, ConfigSnapshotPayload::modelsJson,
+                        ConfigSnapshotPayload::new
+                );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    // ==================== C2S：请求打开/刷新配置界面 ====================
+
+    public record RequestConfigPayload(int focusTab, String focusPlayerId) implements CustomPacketPayload {
+
+        public static final Type<RequestConfigPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath(AngelAvatarMod.MODID, "request_config"));
+
+        public static final StreamCodec<FriendlyByteBuf, RequestConfigPayload> STREAM_CODEC =
+                StreamCodec.composite(
+                        ByteBufCodecs.VAR_INT, RequestConfigPayload::focusTab,
+                        ByteBufCodecs.STRING_UTF8, RequestConfigPayload::focusPlayerId,
+                        RequestConfigPayload::new
+                );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    // ==================== C2S：保存配置（强制 OP2 校验） ====================
+
+    public record SaveConfigPayload(String kind, String targetPlayerId, String jsonPayload) implements CustomPacketPayload {
+
+        public static final String KIND_GLOBAL = "global";
+        public static final String KIND_OVERRIDE = "override";
+        public static final String KIND_MODEL_UPSERT = "model_upsert";
+        public static final String KIND_MODEL_DELETE = "model_delete";
+
+        public static final Type<SaveConfigPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath(AngelAvatarMod.MODID, "save_config"));
+
+        public static final StreamCodec<FriendlyByteBuf, SaveConfigPayload> STREAM_CODEC =
+                StreamCodec.composite(
+                        ByteBufCodecs.STRING_UTF8, SaveConfigPayload::kind,
+                        ByteBufCodecs.STRING_UTF8, SaveConfigPayload::targetPlayerId,
+                        ByteBufCodecs.STRING_UTF8, SaveConfigPayload::jsonPayload,
+                        SaveConfigPayload::new
+                );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    // ==================== 注册与路由 ====================
+
+    public static void register(RegisterPayloadHandlersEvent event) {
+        PayloadRegistrar registrar = event.registrar("1");
+        registrar.playToClient(
+                ConfigSnapshotPayload.TYPE,
+                ConfigSnapshotPayload.STREAM_CODEC,
+                AngelNetwork::handleConfigSnapshotClient
+        );
+        registrar.playToServer(
+                RequestConfigPayload.TYPE,
+                RequestConfigPayload.STREAM_CODEC,
+                AngelNetwork::handleRequestConfigServer
+        );
+        registrar.playToServer(
+                SaveConfigPayload.TYPE,
+                SaveConfigPayload.STREAM_CODEC,
+                AngelNetwork::handleSaveConfigServer
+        );
+    }
+
+    /** 服务端向指定 OP2 玩家下发最新配置快照以打开或刷新 GUI。 */
+    public static void sendSnapshotTo(ServerPlayer player, int focusTab, String focusPlayerId) {
+        if (!isOp2(player)) {
+            player.sendSystemMessage(Component.literal("§c[AngelAvatar] 仅 OP2 管理员可打开或修改模组配置。"));
+            return;
+        }
+        String focus = focusPlayerId != null ? focusPlayerId : "";
+        AvatarBehaviorOverride ov = focus.isEmpty()
+                ? new AvatarBehaviorOverride()
+                : AvatarConfig.getOverrideOrEmpty(focus);
+        ConfigSnapshotPayload payload = new ConfigSnapshotPayload(
+                true,
+                focusTab,
+                focus,
+                GSON.toJson(AvatarConfig.behavior),
+                GSON.toJson(ov),
+                GSON.toJson(AvatarConfig.models)
+        );
+        PacketDistributor.sendToPlayer(player, payload);
+    }
+
+    private static void handleConfigSnapshotClient(ConfigSnapshotPayload payload, IPayloadContext ctx) {
+        ctx.enqueueWork(() -> {
+            Consumer<ConfigSnapshotPayload> handler = clientSnapshotHandler;
+            if (handler != null) {
+                handler.accept(payload);
+            }
+        });
+    }
+
+    private static void handleRequestConfigServer(RequestConfigPayload payload, IPayloadContext ctx) {
+        ctx.enqueueWork(() -> {
+            if (ctx.player() instanceof ServerPlayer sp) {
+                sendSnapshotTo(sp, payload.focusTab(), payload.focusPlayerId());
+            }
+        });
+    }
+
+    private static void handleSaveConfigServer(SaveConfigPayload payload, IPayloadContext ctx) {
+        ctx.enqueueWork(() -> {
+            if (!(ctx.player() instanceof ServerPlayer sp)) {
+                return;
+            }
+            if (!isOp2(sp)) {
+                sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 权限不足：修改配置需要 OP2 权限。"));
+                return;
+            }
+            MinecraftServer server = sp.level().getServer();
+            try {
+                switch (payload.kind()) {
+                    case SaveConfigPayload.KIND_GLOBAL -> {
+                        BehaviorConfig next = GSON.fromJson(payload.jsonPayload(), BehaviorConfig.class);
+                        if (next != null) {
+                            AvatarConfig.saveBehavior(next);
+                            sp.sendSystemMessage(Component.literal("§a[AngelAvatar] 全局行为配置已保存并热生效。"));
+                            sendSnapshotTo(sp, 0, payload.targetPlayerId());
+                        }
+                    }
+                    case SaveConfigPayload.KIND_OVERRIDE -> {
+                        String pid = payload.targetPlayerId();
+                        AvatarBehaviorOverride ov = GSON.fromJson(payload.jsonPayload(), AvatarBehaviorOverride.class);
+                        AvatarConfig.saveOverride(pid, ov);
+                        boolean cleared = (ov == null || ov.isEmpty());
+                        sp.sendSystemMessage(Component.literal(cleared
+                                ? "§a[AngelAvatar] 已将假人 " + pid + " 恢复为全部继承全局配置。"
+                                : "§a[AngelAvatar] 假人 " + pid + " 的单实例覆盖配置已保存并热生效。"));
+                        sendSnapshotTo(sp, 2, pid);
+                    }
+                    case SaveConfigPayload.KIND_MODEL_UPSERT -> {
+                        ModelEntry entry = GSON.fromJson(payload.jsonPayload(), ModelEntry.class);
+                        if (entry == null || entry.playerId() == null || entry.playerId().isBlank()) {
+                            sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 保存失败：player_id 不能为空。"));
+                            return;
+                        }
+                        List<ModelEntry> list = new ArrayList<>(AvatarConfig.models);
+                        int existingIdx = -1;
+                        for (int i = 0; i < list.size(); i++) {
+                            if (list.get(i).playerId().equals(entry.playerId())) {
+                                existingIdx = i;
+                                break;
+                            }
+                        }
+                        if (existingIdx >= 0) {
+                            list.set(existingIdx, entry);
+                        } else {
+                            list.add(entry);
+                        }
+                        AvatarConfig.saveModels(list);
+                        if (server != null) {
+                            FakeAvatarSpawner.spawn(server, List.of(entry), AvatarConfig.settings.healthLimit());
+                            BridgeManager.startAll(server, List.of(entry), "1.1.0");
+                        }
+                        sp.sendSystemMessage(Component.literal("§a[AngelAvatar] 假人 " + entry.displayName()
+                                + " (" + entry.playerId() + ") 已保存并即时生效。"));
+                        sendSnapshotTo(sp, 1, entry.playerId());
+                    }
+                    case SaveConfigPayload.KIND_MODEL_DELETE -> {
+                        String pid = payload.targetPlayerId();
+                        List<ModelEntry> list = new ArrayList<>(AvatarConfig.models);
+                        boolean removed = list.removeIf(m -> m.playerId().equals(pid));
+                        if (removed) {
+                            AvatarConfig.saveModels(list);
+                            AvatarConfig.saveOverride(pid, null);
+                            if (server != null) {
+                                FakeAvatarSpawner.despawn(server, pid);
+                            }
+                            sp.sendSystemMessage(Component.literal("§e[AngelAvatar] 假人 " + pid + " 已从配置移除并下线。"));
+                        }
+                        sendSnapshotTo(sp, 1, "");
+                    }
+                    default -> sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 未知的配置保存类型：" + payload.kind()));
+                }
+            } catch (RuntimeException e) {
+                AngelAvatarMod.LOGGER.warn("处理配置保存包异常：{}", e.toString());
+                sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 配置保存失败：" + e.getMessage()));
+            }
+        });
+    }
+}

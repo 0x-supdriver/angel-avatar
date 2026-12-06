@@ -1,0 +1,49 @@
+package com.angelavatar.mods.client;
+
+import net.minecraft.client.Minecraft;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.client.network.ClientPacketDistributor;
+
+import com.angelavatar.mods.menu.AvatarMenus;
+import com.angelavatar.mods.network.AngelNetwork;
+
+/**
+ * 客户端专属注册入口（仅在 {@code Dist.CLIENT} 触发，绝不在专用服务端加载）。
+ */
+public final class AngelAvatarClient {
+
+    private AngelAvatarClient() {
+    }
+
+    public static void init(IEventBus modEventBus, ModContainer modContainer) {
+        modEventBus.addListener(AngelAvatarClient::onRegisterMenuScreens);
+
+        // 接入 NeoForge 原生 Mods -> AngelAvatar -> Config 入口
+        modContainer.registerExtensionPoint(IConfigScreenFactory.class, (container, parent) -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player != null && mc.getConnection() != null) {
+                // 游戏内直接请求服务端最新配置（服务端严格校验 OP2 后回推快照打开完整配置屏）
+                ClientPacketDistributor.sendToServer(new AngelNetwork.RequestConfigPayload(0, ""));
+                return parent;
+            }
+            return AngelConfigScreen.offline(parent);
+        });
+
+        // 绑定 S2C 配置快照回调：打开或热刷新 AngelConfigScreen
+        AngelNetwork.setClientSnapshotHandler(payload -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.screen instanceof AngelConfigScreen existing) {
+                existing.applySnapshot(payload);
+            } else {
+                mc.setScreen(AngelConfigScreen.fromSnapshot(mc.screen, payload));
+            }
+        });
+    }
+
+    private static void onRegisterMenuScreens(RegisterMenuScreensEvent event) {
+        event.register(AvatarMenus.AVATAR_INVENTORY.get(), AvatarInventoryScreen::new);
+    }
+}
