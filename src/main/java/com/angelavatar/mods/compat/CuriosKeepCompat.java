@@ -45,12 +45,10 @@ public final class CuriosKeepCompat {
             Predicate<ItemStack> matchAll = stack -> true;
 
             Consumer<Event> listener = event -> {
-                if (!AvatarConfig.settings.keepInventoryOnDeath()) {
-                    return;
-                }
                 try {
                     Object entity = getEntity.invoke(event);
-                    if (entity instanceof AngelFakePlayer) {
+                    if (entity instanceof AngelFakePlayer fake
+                            && AvatarConfig.effectiveKeepInventoryOnDeath(fake.getPlayerId())) {
                         addOverride.invoke(event, matchAll, alwaysKeep);
                     }
                 } catch (Throwable e) {

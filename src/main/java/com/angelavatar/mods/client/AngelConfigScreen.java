@@ -314,6 +314,8 @@ public final class AngelConfigScreen extends Screen {
         y = addSectionHeader(left, y, w, "── 交互与权限 ──");
         addScrollTriToggle(left, y, half, "睡觉人数豁免", overrideDraft.exemptFromSleepRatio, globalDraft.exemptFromSleepRatio(),
                 v -> overrideDraft.exemptFromSleepRatio = v);
+        addScrollTriToggle(left + half + 8, y, half, "死亡不掉落", overrideDraft.keepInventoryOnDeath, commonDraft.keepInventoryOnDeath(),
+                v -> overrideDraft.keepInventoryOnDeath = v);
         y += row;
         addScrollCycleBtn(left, y, w,
                 "普通玩家背包权限: " + (overrideDraft.playerInventoryAccess == null

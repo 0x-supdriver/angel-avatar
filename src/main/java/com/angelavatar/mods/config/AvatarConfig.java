@@ -223,6 +223,17 @@ public final class AvatarConfig {
         return settings.astrbotToken();
     }
 
+    /** 解析指定假人的生效死亡不掉落策略：单实例覆盖优先，未覆写则继承全局 {@code common.yml}。 */
+    public static boolean effectiveKeepInventoryOnDeath(String playerId) {
+        if (playerId != null) {
+            AvatarBehaviorOverride ov = overrides.get(playerId);
+            if (ov != null && ov.keepInventoryOnDeath != null) {
+                return ov.keepInventoryOnDeath;
+            }
+        }
+        return settings.keepInventoryOnDeath();
+    }
+
     private static ModelEntry parse(Map<String, Object> entry) {
         String displayName = str(entry.get("display_name"));
         String playerId = str(entry.get("player_id"));

@@ -96,6 +96,55 @@ public final class AvatarInventoryScreen extends AbstractContainerScreen<AvatarM
             int sy = y + slot.y - 1;
             drawSlotFrame(graphics, sx, sy, i == 32); // slot 32 为假人主手 0 号格，金色高亮
         }
+
+        // 右侧实时状态栏：显示假人血量、盔甲值与饱食度
+        drawStatusSidebar(graphics, x + w + 4, y);
+    }
+
+    private void drawStatusSidebar(GuiGraphicsExtractor graphics, int sx, int sy) {
+        int sw = 88;
+        int sh = 104;
+        // 经典 MC 浅灰侧边面板
+        graphics.fill(sx, sy, sx + sw, sy + sh, 0xFFC6C6C6);
+        graphics.fill(sx, sy, sx + sw - 1, sy + 2, 0xFFFFFFFF);
+        graphics.fill(sx, sy, sx + 2, sy + sh - 1, 0xFFFFFFFF);
+        graphics.fill(sx + 1, sy + sh - 2, sx + sw, sy + sh, 0xFF555555);
+        graphics.fill(sx + sw - 2, sy + 1, sx + sw, sy + sh, 0xFF555555);
+
+        graphics.text(this.font, Component.literal("假人状态"), sx + 7, sy + 6, 0xFF303030, false);
+        graphics.fill(sx + 6, sy + 17, sx + sw - 6, sy + 18, 0xFF8B8B8B);
+
+        float hp = this.menu.health();
+        float maxHp = Math.max(1.0F, this.menu.maxHealth());
+        int armor = this.menu.armorValue();
+        int food = this.menu.foodLevel();
+
+        String hpText = String.format(java.util.Locale.ROOT, "%.1f/%.0f", hp, maxHp);
+        drawStatBar(graphics, sx + 7, sy + 23, sw - 14, "血量", hpText, hp / maxHp, 0xFFD93838);
+        drawStatBar(graphics, sx + 7, sy + 49, sw - 14, "盔甲", armor + "/20", armor / 20.0F, 0xFF5FA8D3);
+        drawStatBar(graphics, sx + 7, sy + 75, sw - 14, "饱食", food + "/20", food / 20.0F, 0xFFD4882A);
+    }
+
+    private void drawStatBar(GuiGraphicsExtractor graphics, int x, int y, int barW,
+                             String label, String valueText, float ratio, int fillColor) {
+        graphics.text(this.font, Component.literal(label), x, y, 0xFF303030, false);
+        int valW = this.font.width(valueText);
+        graphics.text(this.font, Component.literal(valueText), x + barW - valW, y, 0xFF202020, false);
+
+        int by = y + 11;
+        int bh = 8;
+        // 凹陷进度条底槽
+        graphics.fill(x, by, x + barW, by + bh, 0xFF3B3B3B);
+        graphics.fill(x, by, x + barW - 1, by + 1, 0xFF222222);
+        graphics.fill(x, by, x + 1, by + bh - 1, 0xFF222222);
+        graphics.fill(x + 1, by + bh - 1, x + barW, by + bh, 0xFFEAEAEA);
+        graphics.fill(x + barW - 1, by + 1, x + barW, by + bh, 0xFFEAEAEA);
+
+        float clamped = Math.max(0.0F, Math.min(1.0F, ratio));
+        int innerW = Math.round((barW - 2) * clamped);
+        if (innerW > 0) {
+            graphics.fill(x + 1, by + 1, x + 1 + innerW, by + bh - 1, fillColor);
+        }
     }
 
     private static void drawSlotFrame(GuiGraphicsExtractor graphics, int sx, int sy, boolean highlightMainHand) {

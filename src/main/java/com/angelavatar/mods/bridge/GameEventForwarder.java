@@ -144,10 +144,32 @@ public final class GameEventForwarder {
         String dname = targetAvatar.getDisplayName().getString();
         var title = net.minecraft.network.chat.Component.literal(
                 dname + (canEdit ? " 的背包与装备" : " 的背包与装备（只读）"));
+        var statsData = new net.minecraft.world.inventory.ContainerData() {
+            @Override
+            public int get(int index) {
+                return switch (index) {
+                    case 0 -> Math.round(targetAvatar.getHealth() * 10.0F);
+                    case 1 -> Math.max(10, Math.round(targetAvatar.getMaxHealth() * 10.0F));
+                    case 2 -> targetAvatar.getFoodData().getFoodLevel();
+                    case 3 -> targetAvatar.getArmorValue();
+                    default -> 0;
+                };
+            }
+
+            @Override
+            public void set(int index, int value) {
+                // 只读状态同步，不允许客户端反向修改
+            }
+
+            @Override
+            public int getCount() {
+                return 4;
+            }
+        };
         viewer.openMenu(
                 new net.minecraft.world.SimpleMenuProvider(
                         (syncId, playerInv, p) -> new com.angelavatar.mods.menu.AvatarMenu(
-                                syncId, playerInv, container, pid, dname, canEdit, isOp2),
+                                syncId, playerInv, container, pid, dname, canEdit, isOp2, statsData),
                         title
                 ),
                 buf -> {

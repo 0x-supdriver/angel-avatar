@@ -192,7 +192,7 @@ public class AngelFakePlayer extends ServerPlayer {
     @Override
     public void die(DamageSource source) {
         this.capabilitySet.runtime().stopAll(this.capabilitySet, createRuntimeContext());
-        boolean keepInv = com.angelavatar.mods.config.AvatarConfig.settings.keepInventoryOnDeath();
+        boolean keepInv = com.angelavatar.mods.config.AvatarConfig.effectiveKeepInventoryOnDeath(this.playerId);
         java.util.List<net.minecraft.world.item.ItemStack> savedSlots = null;
         if (keepInv) {
             var inv = this.getInventory();

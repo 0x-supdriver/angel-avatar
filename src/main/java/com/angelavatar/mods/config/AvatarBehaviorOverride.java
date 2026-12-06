@@ -45,6 +45,7 @@ public final class AvatarBehaviorOverride {
     public Boolean idleFidgetBag;
     public Boolean idleLookAround;
     public Boolean idlePeekContainer;
+    public Boolean keepInventoryOnDeath;
 
     public boolean isEmpty() {
         return survivalReflexEnabled == null
@@ -65,7 +66,8 @@ public final class AvatarBehaviorOverride {
                 && exemptFromSleepRatio == null
                 && idleFidgetBag == null
                 && idleLookAround == null
-                && idlePeekContainer == null;
+                && idlePeekContainer == null
+                && keepInventoryOnDeath == null;
     }
 
     /** 将本稀疏覆盖层合并到全局默认配置，生成该假人最终生效的 {@link BehaviorConfig}。 */

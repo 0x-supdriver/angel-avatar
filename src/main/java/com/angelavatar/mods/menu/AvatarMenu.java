@@ -8,6 +8,8 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerData;
+import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
@@ -46,6 +48,7 @@ public final class AvatarMenu extends AbstractContainerMenu {
     private final String avatarDisplayName;
     private final boolean canEdit;
     private final boolean isOp2;
+    private final ContainerData statsData;
 
     /** 客户端反序列化构造函数（由 {@code IMenuTypeExtension} 调用）。 */
     public AvatarMenu(int syncId, Inventory viewerInv, FriendlyByteBuf extraData) {
@@ -56,19 +59,23 @@ public final class AvatarMenu extends AbstractContainerMenu {
                 extraData.readUtf(64),
                 extraData.readUtf(64),
                 extraData.readBoolean(),
-                extraData.readBoolean()
+                extraData.readBoolean(),
+                new SimpleContainerData(4)
         );
     }
 
     /** 服务端构造函数。 */
     public AvatarMenu(int syncId, Inventory viewerInv, Container avatarContainer,
-                      String avatarPlayerId, String avatarDisplayName, boolean canEdit, boolean isOp2) {
+                      String avatarPlayerId, String avatarDisplayName, boolean canEdit, boolean isOp2,
+                      ContainerData statsData) {
         super(AvatarMenus.AVATAR_INVENTORY.get(), syncId);
         this.avatarContainer = avatarContainer;
         this.avatarPlayerId = avatarPlayerId;
         this.avatarDisplayName = avatarDisplayName;
         this.canEdit = canEdit;
         this.isOp2 = isOp2;
+        this.statsData = statsData;
+        addDataSlots(statsData);
 
         // 1. 顶部 4 个护甲槽（容器槽 0..3，x=8,26,44,62, y=18，复用原版护甲槽底图图标）
         for (int i = 0; i < 4; i++) {
@@ -223,6 +230,22 @@ public final class AvatarMenu extends AbstractContainerMenu {
             slot.setChanged();
         }
         return copy;
+    }
+
+    public float health() {
+        return statsData.get(0) / 10.0F;
+    }
+
+    public float maxHealth() {
+        return Math.max(1.0F, statsData.get(1) / 10.0F);
+    }
+
+    public int foodLevel() {
+        return statsData.get(2);
+    }
+
+    public int armorValue() {
+        return statsData.get(3);
     }
 
     @Override
