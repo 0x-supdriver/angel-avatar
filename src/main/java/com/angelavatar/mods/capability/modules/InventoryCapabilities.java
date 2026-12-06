@@ -266,6 +266,7 @@ public final class InventoryCapabilities {
         private static final String KEY_TARGET = "drop_target";
         private static final String KEY_SWITCH = "drop_switch";
         private static final String KEY_AIM_START = "drop_aim_start";
+        private static final String KEY_FROM_OFFHAND = "drop_from_offhand";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -278,12 +279,17 @@ public final class InventoryCapabilities {
             String itemQuery = args.get("item") != null ? String.valueOf(args.get("item")).trim().toLowerCase() : "";
 
             HandItemSwitcher.Session switcher = null;
+            boolean fromOffhand = false;
             if (!itemQuery.isEmpty()) {
                 int slot = findMatchingItemSlot(player.getInventory(), itemQuery);
                 if (slot < 0) {
-                    return CapabilityResult.failed("背包中未找到匹配 \"" + itemQuery + "\" 的物品。");
-                }
-                if (slot != 0) {
+                    ItemStack off = player.getOffhandItem();
+                    if (!off.isEmpty() && matchesItemQuery(off, itemQuery)) {
+                        fromOffhand = true;
+                    } else {
+                        return CapabilityResult.failed("背包与副手中均未找到匹配 \"" + itemQuery + "\" 的物品。");
+                    }
+                } else if (slot != 0) {
                     switcher = HandItemSwitcher.begin(player, s -> !s.isEmpty() && matchesItemQuery(s, itemQuery));
                 } else {
                     player.getInventory().setSelectedSlot(0);
@@ -293,14 +299,15 @@ public final class InventoryCapabilities {
             }
 
             if (switcher == null && target.isEmpty()) {
-                player.swing(InteractionHand.MAIN_HAND, true);
-                player.drop(dropAll);
-                return CapabilityResult.success(dropAll ? "已丢弃整组主手物品。" : "已丢弃 1 个主手物品。");
+                performDrop(player, fromOffhand, dropAll);
+                String handLabel = fromOffhand ? "副手" : "主手";
+                return CapabilityResult.success(dropAll ? "已丢弃整组" + handLabel + "物品。" : "已丢弃 1 个" + handLabel + "物品。");
             }
             task.putState(KEY_ALL, dropAll);
             task.putState(KEY_TARGET, target);
             task.putState(KEY_SWITCH, switcher);
             task.putState(KEY_AIM_START, ctx.gameTime());
+            task.putState(KEY_FROM_OFFHAND, fromOffhand);
             return CapabilityResult.accepted(task.uuid(),
                     target.isEmpty() ? "正在翻找并丢出物品..." : "正在转向 " + target + " 递出物品...");
         }
@@ -334,11 +341,30 @@ public final class InventoryCapabilities {
                     }
                 }
             }
-            if (!player.getMainHandItem().isEmpty()) {
-                player.swing(InteractionHand.MAIN_HAND, true);
-                player.drop(Boolean.TRUE.equals(task.getState(KEY_ALL, Boolean.class)));
-            }
+            boolean fromOffhand = Boolean.TRUE.equals(task.getState(KEY_FROM_OFFHAND, Boolean.class));
+            performDrop(player, fromOffhand, Boolean.TRUE.equals(task.getState(KEY_ALL, Boolean.class)));
             return true;
+        }
+
+        private static void performDrop(AngelFakePlayer player, boolean fromOffhand, boolean dropAll) {
+            if (!fromOffhand) {
+                if (!player.getMainHandItem().isEmpty()) {
+                    player.swing(InteractionHand.MAIN_HAND, true);
+                    player.drop(dropAll);
+                }
+                return;
+            }
+            ItemStack off = player.getOffhandItem();
+            if (off.isEmpty()) {
+                return;
+            }
+            player.swing(InteractionHand.OFF_HAND, true);
+            ItemStack toDrop = dropAll ? off.copy() : off.split(1);
+            if (dropAll) {
+                player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            }
+            player.getInventory().setChanged();
+            player.drop(toDrop, false, true);
         }
 
         @Override
