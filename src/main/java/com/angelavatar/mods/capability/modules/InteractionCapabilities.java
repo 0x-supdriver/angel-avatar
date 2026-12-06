@@ -71,7 +71,7 @@ public final class InteractionCapabilities {
         registry.register(new Capability(
                 ID_ATTACK,
                 "attack",
-                "攻击指定名称或 4.5 格内距离最近的生物实体（可选开启自动跳劈暴击）",
+                "近战攻击目标（3.0 格内直接出刀；3~16 格内自动追近再挥剑；若目标超过 16 格请先 move 走近些，持续追杀或拉扯作战推荐用 kite）",
                 CapabilityChannel.HAND,
                 true,
                 true,
@@ -207,6 +207,8 @@ public final class InteractionCapabilities {
         private static final String KEY_JUMP_CRIT = "atk_jump_crit";
         private static final String KEY_JUMPED = "atk_jumped";
 
+        private static final double AUTO_CHASE_RANGE = 16.0D;
+
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
             AngelFakePlayer player = ctx.fakePlayer();
@@ -218,9 +220,14 @@ public final class InteractionCapabilities {
 
             double reach = player.entityInteractionRange();
             LivingEntity chosen = findTarget(player, reach, targetName);
+            boolean needChase = false;
             if (chosen == null) {
-                return CapabilityResult.failed(String.format("%.1f 格内未找到可攻击的目标%s。",
-                        reach, targetName.isEmpty() ? "" : "：" + targetName));
+                chosen = findTarget(player, AUTO_CHASE_RANGE, targetName);
+                needChase = (chosen != null);
+            }
+            if (chosen == null) {
+                return CapabilityResult.failed(String.format("%.0f 格内未找到可攻击的目标%s（若目标过远，请先用 move 走近些，或使用 kite 持续追战）。",
+                        AUTO_CHASE_RANGE, targetName.isEmpty() ? "" : "：" + targetName));
             }
             if (!com.angelavatar.mods.config.AvatarConfig.settings.enablePvp()
                     && chosen instanceof net.minecraft.world.entity.player.Player
@@ -228,25 +235,29 @@ public final class InteractionCapabilities {
                 return CapabilityResult.failed("服务端已关闭假人 PVP（enable_pvp=false），拒绝攻击玩家。");
             }
 
-            float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), chosen.getEyePosition());
-            boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 35.0F, 25.0F);
-            if (!jumpCrit && aimed) {
-                player.swing(InteractionHand.MAIN_HAND, true);
-                player.attack(chosen);
-                return CapabilityResult.success("已攻击 " + chosen.getName().getString() + "。");
+            if (!needChase) {
+                float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), chosen.getEyePosition());
+                boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 35.0F, 25.0F);
+                if (!jumpCrit && aimed) {
+                    player.swing(InteractionHand.MAIN_HAND, true);
+                    player.attack(chosen);
+                    return CapabilityResult.success("已攻击 " + chosen.getName().getString() + "。");
+                }
             }
 
             task.putState(KEY_TARGET_NAME, targetName);
             task.putState(KEY_START_TICK, ctx.gameTime());
             task.putState(KEY_JUMP_CRIT, jumpCrit);
             boolean jumped = false;
-            if (jumpCrit && aimed && player.onGround()) {
+            if (!needChase && jumpCrit && player.onGround()) {
                 player.jumpFromGround();
                 jumped = true;
             }
             task.putState(KEY_JUMPED, jumped);
             return CapabilityResult.accepted(task.uuid(),
-                    (jumpCrit ? "瞄准并准备跳劈 " : "正在转向攻击 ") + chosen.getName().getString() + "。");
+                    needChase
+                            ? ("正在追近并攻击 " + chosen.getName().getString() + "...")
+                            : ((jumpCrit ? "瞄准并准备跳劈 " : "正在转向攻击 ") + chosen.getName().getString() + "。"));
         }
 
         @Override
@@ -257,14 +268,24 @@ public final class InteractionCapabilities {
             }
             Long startTick = task.getState(KEY_START_TICK, Long.class);
             long elapsed = startTick != null ? (ctx.gameTime() - startTick) : 0L;
-            if (elapsed > 25L) {
+            if (elapsed > 100L) {
+                player.setSprinting(false);
                 return true;
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
-            LivingEntity chosen = findTarget(player, player.entityInteractionRange(), targetName);
+            double reach = player.entityInteractionRange();
+            LivingEntity chosen = findTarget(player, reach, targetName);
             if (chosen == null) {
-                return true;
+                LivingEntity farTarget = findTarget(player, AUTO_CHASE_RANGE, targetName);
+                if (farTarget == null) {
+                    player.setSprinting(false);
+                    return true;
+                }
+                double dist = player.position().distanceTo(farTarget.position());
+                GameInteractionHelper.stepTowards(player, farTarget.position(), dist > 5.0D);
+                return false;
             }
+            player.setSprinting(false);
             float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), chosen.getEyePosition());
             boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 35.0F, 25.0F);
 
