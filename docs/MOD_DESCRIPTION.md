@@ -74,7 +74,7 @@ Skinning is the garnish; the meal is a **body with instincts, senses, and vanill
 
 ### Status
 
-`1.1.0-beta`. Verified with 23 framework unit tests, 5 WebSocket bridge loopback tests, 24 automated live-server regression checks, and extended real AstrBot + LLM playtesting. Treat as beta: back up your world and report issues on GitHub.
+`1.1.0-beta` (second public beta release, following `1.0.0-beta`). Verified with 23 framework unit tests, 5 WebSocket bridge loopback tests, 24 automated live-server regression checks, and extended real AstrBot + LLM playtesting. Treat as beta: back up your world and report issues on GitHub.
 
 ### Privacy, Network & AI Disclosure
 
@@ -160,7 +160,7 @@ AngelAvatar 是一款面向 Minecraft 26.1.2 的 NeoForge **双端模组**（服
 
 ### 当前状态
 
-`1.1.0-beta`。已通过 23 项能力框架单测、5 项 WebSocket 桥接回环测试、24 项实机自动化回归测试，以及真实 AstrBot + 大模型联调验证。仍请按 beta 对待：先备份世界，遇到问题欢迎到 GitHub issue 区反馈。
+`1.1.0-beta`（第二个公测版本，承接首个公测版本 `1.0.0-beta`）。已通过 23 项能力框架单测、5 项 WebSocket 桥接回环测试、24 项实机自动化回归测试，以及真实 AstrBot + 大模型联调验证。仍请按 beta 对待：先备份世界，遇到问题欢迎到 GitHub issue 区反馈。
 
 ### 网络、隐私与 AI 声明
 
