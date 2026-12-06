@@ -428,6 +428,7 @@ public final class LocomotionCapabilities {
         private static final String KEY_END_TICK = "follow_end_tick";
         private static final String KEY_CHASING = "follow_chasing";
         private static final String KEY_NEXT_CHECK = "follow_next_check";
+        private static final String KEY_PATH_FOLLOWER = "follow_path_follower";
         private static final long CHECK_INTERVAL_TICKS = 6L;
 
         @Override
@@ -445,6 +446,7 @@ public final class LocomotionCapabilities {
             task.putState(KEY_END_TICK, duration > 0 ? ctx.gameTime() + duration : 0L);
             task.putState(KEY_CHASING, Boolean.FALSE);
             task.putState(KEY_NEXT_CHECK, ctx.gameTime());
+            task.putState(KEY_PATH_FOLLOWER, new LocalAStarPathfinder.PathFollower());
             return CapabilityResult.accepted(task.uuid(),
                     String.format("开始跟随 %s（迟滞区间 %.1f~%.1f 格）。", target, minDist, maxDist));
         }
@@ -491,7 +493,13 @@ public final class LocomotionCapabilities {
             }
 
             if (chasing) {
-                GameInteractionHelper.stepTowards(player, target.position(), sprint || dist > maxDist + 4.0D);
+                var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+                if (follower == null) {
+                    follower = new LocalAStarPathfinder.PathFollower();
+                    task.putState(KEY_PATH_FOLLOWER, follower);
+                }
+                boolean obstructed = !player.hasLineOfSight(target);
+                follower.stepTowards(player, target.position(), obstructed, sprint || dist > maxDist + 4.0D, ctx.gameTime());
             } else {
                 player.setSprinting(false);
             }
@@ -500,6 +508,10 @@ public final class LocomotionCapabilities {
 
         @Override
         public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+            if (follower != null) {
+                follower.cancel();
+            }
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
                 if (player.getVehicle() instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ab) {

@@ -355,6 +355,7 @@ public final class InventoryCapabilities {
         private static final String KEY_ITEM_QUERY = "pickup_item_query";
         private static final String KEY_RADIUS = "pickup_radius";
         private static final String KEY_DEADLINE = "pickup_deadline";
+        private static final String KEY_PATH_FOLLOWER = "pickup_path_follower";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -370,7 +371,8 @@ public final class InventoryCapabilities {
             }
             task.putState(KEY_ITEM_QUERY, query);
             task.putState(KEY_RADIUS, radius);
-            task.putState(KEY_DEADLINE, ctx.gameTime() + 120L);
+            task.putState(KEY_DEADLINE, ctx.gameTime() + 140L);
+            task.putState(KEY_PATH_FOLLOWER, new LocalAStarPathfinder.PathFollower());
             return CapabilityResult.accepted(task.uuid(),
                     "正在走近 " + target.getItem().getHoverName().getString() + " 以原版机制拾取...");
         }
@@ -396,8 +398,21 @@ public final class InventoryCapabilities {
                 // 已贴近掉落物中心，交由原版玩家拾取算法自然吸取，不强行写入背包
                 return false;
             }
-            GameInteractionHelper.stepTowards(player, target.position(), false);
+            var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+            if (follower == null) {
+                follower = new LocalAStarPathfinder.PathFollower();
+                task.putState(KEY_PATH_FOLLOWER, follower);
+            }
+            follower.stepTowards(player, target.position(), !player.hasLineOfSight(target), false, ctx.gameTime());
             return false;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+            if (follower != null) {
+                follower.cancel();
+            }
         }
 
         private static net.minecraft.world.entity.item.ItemEntity findDroppedItem(

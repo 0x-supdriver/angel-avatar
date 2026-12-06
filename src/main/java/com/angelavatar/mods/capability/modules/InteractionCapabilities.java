@@ -71,14 +71,15 @@ public final class InteractionCapabilities {
         registry.register(new Capability(
                 ID_ATTACK,
                 "attack",
-                "近战攻击目标（3.0 格内直接出刀；3~16 格内自动追近再挥剑；若目标超过 16 格请先 move 走近些，持续追杀或拉扯作战推荐用 kite）",
+                "近战攻击目标（3.0 格内直接出刀；3~16 格内自动 3D A* 绕障追近；支持 until_dead=true 持续追杀直到目标死亡或超出 16 格范围；超过 16 格请先 move 走近）",
                 CapabilityChannel.HAND,
                 true,
                 true,
                 10,
                 List.of(
                         ParamSchema.optional("target", ParamSchema.ParamType.STRING, "", "len:0..64"),
-                        ParamSchema.optional("jump_crit", ParamSchema.ParamType.BOOL, false, "true|false")
+                        ParamSchema.optional("jump_crit", ParamSchema.ParamType.BOOL, false, "true|false"),
+                        ParamSchema.optional("until_dead", ParamSchema.ParamType.BOOL, false, "true|false")
                 ),
                 new AttackHandler()
         ));
@@ -101,15 +102,16 @@ public final class InteractionCapabilities {
         registry.register(new Capability(
                 ID_KITE,
                 "kite",
-                "自动放风筝战斗：根据敌怪速度一边后退拉扯一边攻击",
+                "自动放风筝战斗（16 格内自动 3D A* 绕障追击、拉扯距离并蓄力攻击；支持 until_dead=true 持续追杀直到目标死亡或超出 16 格范围）",
                 CapabilityChannel.LOCOMOTION,
                 true,
                 true,
                 20,
                 List.of(
                         ParamSchema.optional("target", ParamSchema.ParamType.STRING, "", "len:0..64"),
-                        ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 100, "20..600"),
-                        ParamSchema.optional("jump_crit", ParamSchema.ParamType.BOOL, false, "true|false")
+                        ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 100, "20..1200"),
+                        ParamSchema.optional("jump_crit", ParamSchema.ParamType.BOOL, false, "true|false"),
+                        ParamSchema.optional("until_dead", ParamSchema.ParamType.BOOL, false, "true|false")
                 ),
                 new KiteHandler()
         ));
@@ -206,6 +208,8 @@ public final class InteractionCapabilities {
         private static final String KEY_START_TICK = "atk_start_tick";
         private static final String KEY_JUMP_CRIT = "atk_jump_crit";
         private static final String KEY_JUMPED = "atk_jumped";
+        private static final String KEY_UNTIL_DEAD = "atk_until_dead";
+        private static final String KEY_PATH_FOLLOWER = "atk_path_follower";
 
         private static final double AUTO_CHASE_RANGE = 16.0D;
 
@@ -217,6 +221,7 @@ public final class InteractionCapabilities {
             }
             String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
             boolean jumpCrit = Boolean.TRUE.equals(args.get("jump_crit"));
+            boolean untilDead = Boolean.TRUE.equals(args.get("until_dead"));
 
             double reach = player.entityInteractionRange();
             LivingEntity chosen = findTarget(player, reach, targetName);
@@ -235,7 +240,7 @@ public final class InteractionCapabilities {
                 return CapabilityResult.failed("服务端已关闭假人 PVP（enable_pvp=false），拒绝攻击玩家。");
             }
 
-            if (!needChase) {
+            if (!needChase && !untilDead) {
                 float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), chosen.getEyePosition());
                 boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 35.0F, 25.0F);
                 if (!jumpCrit && aimed) {
@@ -248,6 +253,8 @@ public final class InteractionCapabilities {
             task.putState(KEY_TARGET_NAME, targetName);
             task.putState(KEY_START_TICK, ctx.gameTime());
             task.putState(KEY_JUMP_CRIT, jumpCrit);
+            task.putState(KEY_UNTIL_DEAD, untilDead);
+            task.putState(KEY_PATH_FOLLOWER, new LocalAStarPathfinder.PathFollower());
             boolean jumped = false;
             if (!needChase && jumpCrit && player.onGround()) {
                 player.jumpFromGround();
@@ -255,9 +262,11 @@ public final class InteractionCapabilities {
             }
             task.putState(KEY_JUMPED, jumped);
             return CapabilityResult.accepted(task.uuid(),
-                    needChase
-                            ? ("正在追近并攻击 " + chosen.getName().getString() + "...")
-                            : ((jumpCrit ? "瞄准并准备跳劈 " : "正在转向攻击 ") + chosen.getName().getString() + "。"));
+                    untilDead
+                            ? ("开始追杀 " + chosen.getName().getString() + "（直至击杀或目标脱离 16 格范围）...")
+                            : (needChase
+                                    ? ("正在 3D A* 绕障追近并攻击 " + chosen.getName().getString() + "...")
+                                    : ((jumpCrit ? "瞄准并准备跳劈 " : "正在转向攻击 ") + chosen.getName().getString() + "。")));
         }
 
         @Override
@@ -266,9 +275,10 @@ public final class InteractionCapabilities {
             if (player == null || !player.isAlive()) {
                 return true;
             }
+            boolean untilDead = Boolean.TRUE.equals(task.getState(KEY_UNTIL_DEAD, Boolean.class));
             Long startTick = task.getState(KEY_START_TICK, Long.class);
             long elapsed = startTick != null ? (ctx.gameTime() - startTick) : 0L;
-            if (elapsed > 100L) {
+            if (elapsed > (untilDead ? 1200L : 100L)) {
                 player.setSprinting(false);
                 return true;
             }
@@ -282,7 +292,12 @@ public final class InteractionCapabilities {
                     return true;
                 }
                 double dist = player.position().distanceTo(farTarget.position());
-                GameInteractionHelper.stepTowards(player, farTarget.position(), dist > 5.0D);
+                var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+                if (follower == null) {
+                    follower = new LocalAStarPathfinder.PathFollower();
+                    task.putState(KEY_PATH_FOLLOWER, follower);
+                }
+                follower.stepTowards(player, farTarget.position(), !player.hasLineOfSight(farTarget), dist > 5.0D, ctx.gameTime());
                 return false;
             }
             player.setSprinting(false);
@@ -291,6 +306,25 @@ public final class InteractionCapabilities {
 
             boolean jumpCrit = Boolean.TRUE.equals(task.getState(KEY_JUMP_CRIT, Boolean.class));
             boolean jumped = Boolean.TRUE.equals(task.getState(KEY_JUMPED, Boolean.class));
+            if (untilDead) {
+                float charge = player.getAttackStrengthScale(0.5F);
+                boolean falling = !player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D);
+                if (charge >= 0.9F && aimed) {
+                    if (jumpCrit && player.onGround()) {
+                        player.jumpFromGround();
+                    } else if (!jumpCrit || falling) {
+                        if (falling && player.fallDistance <= 0.0F) {
+                            player.fallDistance = 0.25F;
+                        }
+                        player.swing(InteractionHand.MAIN_HAND, true);
+                        player.attack(chosen);
+                        if (!chosen.isAlive()) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
             if (!jumpCrit) {
                 if (aimed || elapsed >= 6L) {
                     player.swing(InteractionHand.MAIN_HAND, true);
@@ -469,6 +503,8 @@ public final class InteractionCapabilities {
         private static final String KEY_TARGET_NAME = "kite_target_name";
         private static final String KEY_END_TICK = "kite_end_tick";
         private static final String KEY_JUMP_CRIT = "kite_jump_crit";
+        private static final String KEY_UNTIL_DEAD = "kite_until_dead";
+        private static final String KEY_PATH_FOLLOWER = "kite_path_follower";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -479,6 +515,7 @@ public final class InteractionCapabilities {
             String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
             int duration = args.get("duration_ticks") instanceof Number n ? n.intValue() : 100;
             boolean jumpCrit = Boolean.TRUE.equals(args.get("jump_crit"));
+            boolean untilDead = Boolean.TRUE.equals(args.get("until_dead"));
             LivingEntity initial = findTarget(player, 16.0D, targetName);
             if (initial == null) {
                 return CapabilityResult.failed("16 格内未找到可战斗的目标"
@@ -486,11 +523,14 @@ public final class InteractionCapabilities {
                         + "（若目标过远，请先用 move 走近些）。");
             }
             task.putState(KEY_TARGET_NAME, targetName);
-            task.putState(KEY_END_TICK, ctx.gameTime() + duration);
+            task.putState(KEY_END_TICK, ctx.gameTime() + (untilDead ? 1200L : duration));
             task.putState(KEY_JUMP_CRIT, jumpCrit);
+            task.putState(KEY_UNTIL_DEAD, untilDead);
+            task.putState(KEY_PATH_FOLLOWER, new LocalAStarPathfinder.PathFollower());
             return CapabilityResult.accepted(task.uuid(),
                     "开始自动放风筝追战 " + initial.getName().getString()
-                            + "（持续 " + duration + " tick" + (jumpCrit ? "，含跳劈暴击" : "") + "）。");
+                            + (untilDead ? "（直至击杀或目标脱离 16 格范围）" : ("（持续 " + duration + " tick）"))
+                            + (jumpCrit ? "，含跳劈暴击" : "") + "。");
         }
 
         @Override
@@ -555,8 +595,13 @@ public final class InteractionCapabilities {
                     player.jumpFromGround();
                 }
             } else if (dist > 3.0D && dist > 0.01D) {
-                // 使用统一 stepTowards 追近（自动 1 格跳台阶、水中浮起防卡住）
-                GameInteractionHelper.stepTowards(player, target.position(), dist > 5.0D);
+                // 使用统一 PathFollower 3D A* 绕障追近（自动绕墙、爬梯、跳台阶、水中浮起）
+                var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+                if (follower == null) {
+                    follower = new LocalAStarPathfinder.PathFollower();
+                    task.putState(KEY_PATH_FOLLOWER, follower);
+                }
+                follower.stepTowards(player, target.position(), !player.hasLineOfSight(target), dist > 5.0D, ctx.gameTime());
             } else if (jumpCrit && !player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D)
                     && dist > 2.65D && dist > 0.01D) {
                 // 跳劈下落瞬间若略超出剑距，轻微前倾贴近确保暴击命中

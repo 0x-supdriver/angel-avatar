@@ -388,4 +388,88 @@ public final class LocalAStarPathfinder {
 
     private record Node(int x, int y, int z, double g, double f) {
     }
+
+    /**
+     * 轻量动态 3D A* 绕障追踪器（供 follow / pickup_item / attack / kite 统一复用）。
+     *
+     * <p>直线无遮挡且通畅时零开销直走；一旦遇墙体遮挡、高差显著或短时卡住，自动在后台线程池异步算 3D A* 路径，
+     * 沿路点绕墙/上下梯子/越障，并随移动目标定期重算。
+     */
+    public static final class PathFollower {
+        private static final long REPLAN_INTERVAL_TICKS = 18L;
+
+        private CompletableFuture<List<Vec3>> pendingFuture;
+        private List<Vec3> waypoints = List.of();
+        private int wpIdx = 0;
+        private long nextPlanTick = 0L;
+        private Vec3 lastCheckPos;
+        private long lastCheckTick = 0L;
+        private boolean stuck = false;
+
+        public void stepTowards(com.angelavatar.mods.entity.AngelFakePlayer player,
+                                Vec3 targetPos, boolean obstructed, boolean sprint, long gameTime) {
+            if (pendingFuture != null && pendingFuture.isDone()) {
+                try {
+                    List<Vec3> computed = pendingFuture.getNow(List.of());
+                    if (computed != null && !computed.isEmpty()) {
+                        this.waypoints = computed;
+                        this.wpIdx = 0;
+                    }
+                } catch (RuntimeException ignored) {
+                } finally {
+                    pendingFuture = null;
+                }
+            }
+
+            // 每 8 tick 检查一次是否被地形卡住（水平移动 < 0.25 格）
+            if (lastCheckPos == null) {
+                lastCheckPos = player.position();
+                lastCheckTick = gameTime;
+            } else if (gameTime - lastCheckTick >= 8L) {
+                double moved = Math.hypot(player.getX() - lastCheckPos.x, player.getZ() - lastCheckPos.z);
+                stuck = moved < 0.25D;
+                lastCheckPos = player.position();
+                lastCheckTick = gameTime;
+            }
+
+            boolean needPath = obstructed || stuck || Math.abs(targetPos.y - player.getY()) > 1.2D;
+            if (needPath && pendingFuture == null && gameTime >= nextPlanTick) {
+                nextPlanTick = gameTime + REPLAN_INTERVAL_TICKS;
+                int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player)
+                        + com.angelavatar.mods.config.AvatarConfig.behavior.maxDropBonus());
+                BlockPos goal = BlockPos.containing(targetPos.x, targetPos.y, targetPos.z);
+                pendingFuture = findPathAsync(player.level(), player.blockPosition(), goal, maxDrop, false);
+            }
+
+            Vec3 stepTarget = targetPos;
+            if (needPath && waypoints != null && !waypoints.isEmpty()) {
+                while (wpIdx < waypoints.size()) {
+                    Vec3 wp = waypoints.get(wpIdx);
+                    double hDist = Math.hypot(wp.x - player.getX(), wp.z - player.getZ());
+                    if (hDist <= 0.75D && Math.abs(wp.y - player.getY()) <= 1.2D) {
+                        wpIdx++;
+                    } else {
+                        break;
+                    }
+                }
+                if (wpIdx < waypoints.size()) {
+                    stepTarget = waypoints.get(wpIdx);
+                }
+            } else if (!needPath) {
+                waypoints = List.of();
+                wpIdx = 0;
+            }
+
+            GameInteractionHelper.stepTowards(player, stepTarget, sprint);
+        }
+
+        public void cancel() {
+            if (pendingFuture != null && !pendingFuture.isDone()) {
+                pendingFuture.cancel(true);
+            }
+            pendingFuture = null;
+            waypoints = List.of();
+            wpIdx = 0;
+        }
+    }
 }
