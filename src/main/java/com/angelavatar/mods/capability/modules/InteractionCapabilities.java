@@ -362,6 +362,17 @@ public final class InteractionCapabilities {
             int holdTicks = args.get("hold_ticks") instanceof Number n ? Math.max(0, n.intValue()) : 0;
 
             var stack = player.getItemInHand(hand);
+            // 弓/三叉戟/弩在未显式传 hold_ticks 时自动赋予合理默认蓄力时长，避免 0 tick 空拉射不出去
+            if (holdTicks <= 0) {
+                if (stack.is(net.minecraft.world.item.Items.BOW)) {
+                    holdTicks = 20;
+                } else if (stack.is(net.minecraft.world.item.Items.TRIDENT)) {
+                    holdTicks = 12;
+                } else if (stack.is(net.minecraft.world.item.Items.CROSSBOW)
+                        && !net.minecraft.world.item.CrossbowItem.isCharged(stack)) {
+                    holdTicks = 25;
+                }
+            }
             boolean retryOnInterrupt = stack.is(net.minecraft.world.item.Items.SHIELD);
 
             player.swing(hand, true);

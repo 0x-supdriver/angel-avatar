@@ -3,7 +3,8 @@
   "package": "com.angelavatar.mods.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "PlayerListJoinSilenceMixin"
+    "PlayerListJoinSilenceMixin",
+    "SleepStatusMixin"
   ],
   "client": [
     "client.SkinManagerMixin",

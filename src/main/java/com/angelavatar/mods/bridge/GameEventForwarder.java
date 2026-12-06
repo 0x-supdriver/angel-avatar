@@ -4,10 +4,13 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import net.neoforged.bus.api.SubscribeEvent;
+import net.minecraft.util.TriState;
 import net.neoforged.neoforge.event.ServerChatEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import com.angelavatar.mods.config.AvatarConfig;
@@ -114,6 +117,39 @@ public final class GameEventForwarder {
         data.put("new_mode", newMode);
         data.put("text", "玩家 " + playerName + " 将游戏模式从 " + oldMode + " 切换为 " + newMode);
         BridgeManager.broadcastGameEvent("game_mode_change", data);
+    }
+
+    @SubscribeEvent
+    public void onItemPickupPre(ItemEntityPickupEvent.Pre event) {
+        if (event.getPlayer() instanceof AngelFakePlayer fake && !fake.isPickupAllowed()) {
+            // 默认禁止假人自动吸取地面掉落物，仅在 AI 主动调用 pickup_item 时放行
+            event.setCanPickup(TriState.FALSE);
+        }
+    }
+
+    @SubscribeEvent
+    public void onPlayerInteractAvatar(PlayerInteractEvent.EntityInteract event) {
+        if (event.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND) {
+            return;
+        }
+        if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer viewer)
+                || viewer instanceof AngelFakePlayer) {
+            return;
+        }
+        if (!(event.getTarget() instanceof AngelFakePlayer targetAvatar) || !targetAvatar.isAlive()) {
+            return;
+        }
+        var container = new com.angelavatar.mods.entity.AvatarInventoryContainer(targetAvatar);
+        var title = net.minecraft.network.chat.Component.literal(
+                targetAvatar.getDisplayName().getString() + " 的背包与装备（头/胸/腿/靴/副）");
+        viewer.openMenu(new net.minecraft.world.SimpleMenuProvider(
+                (syncId, playerInv, p) -> new net.minecraft.world.inventory.ChestMenu(
+                        net.minecraft.world.inventory.MenuType.GENERIC_9x5, syncId, playerInv, container,
+                        com.angelavatar.mods.entity.AvatarInventoryContainer.ROWS),
+                title
+        ));
+        event.setCanceled(true);
+        event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
     }
 
     @SubscribeEvent

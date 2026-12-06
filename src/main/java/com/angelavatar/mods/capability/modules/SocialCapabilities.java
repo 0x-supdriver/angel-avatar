@@ -68,13 +68,15 @@ public final class SocialCapabilities {
         registry.register(new Capability(
                 IDLE_FIDGET,
                 "idle_fidget",
-                "待机小动作（IDLE 最低优先级通道）：0.5~2秒随机翻找预览背包物品，结束后还原且可被任意任务瞬间打断",
+                "待机小动作（IDLE 最低优先级通道）：随机执行低头翻背包、四处张望、蹲起小跳、无害空挥或翻箱倒柜，随时可打断",
                 CapabilityChannel.IDLE,
                 true,
                 true,
                 20,
                 List.of(
-                        ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 0, "0..40")
+                        ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 0, "0..200"),
+                        ParamSchema.optional("style", ParamSchema.ParamType.ENUM, "auto",
+                                "auto|fidget_bag|look_around|crouch_jump|air_swing|peek_container")
                 ),
                 new IdleFidgetHandler()
         ));
@@ -275,12 +277,17 @@ public final class SocialCapabilities {
     }
 
     /**
-     * 待机随机翻找物品小动作（IDLE 通道，最低优先级、随时可打断、结束后无损还原主手 0 号格）。
-     *
-     * <p>保持 2 tick 切换一格的固定火柴人速率，从随机起点按槽位顺序往后翻找，时长越长翻过格子越多；
-     * 翻找期间平滑低头看手，结束后平滑抬回原来的视角方向。
+     * 活人感待机小动作池（IDLE 通道，最低优先级、随时可打断、零伤害/零破坏/不上报数据）：
+     * <ul>
+     *   <li>{@code fidget_bag}：低头看手 2t/格顺序翻找背包并还原；</li>
+     *   <li>{@code look_around}：四处张望或瞟向附近玩家/小动物后转回；</li>
+     *   <li>{@code crouch_jump}：经典 MC 快速蹲起 2~3 下或原地小跳；</li>
+     *   <li>{@code air_swing}：纯动画无害空挥 1~2 下（不造成伤害、不破坏方块）；</li>
+     *   <li>{@code peek_container}：随机翻箱倒柜（箱子/木桶/熔炉等，挥手+开盖动画+关盖换下一个，不拿不放不上报）。</li>
+     * </ul>
      */
     private static final class IdleFidgetHandler implements CapabilityHandler {
+        private static final String KEY_STYLE = "idle_style";
         private static final String KEY_END_TICK = "idle_fidget_end";
         private static final String KEY_NEXT_STEP = "idle_fidget_next";
         private static final String KEY_SWAPPED_SLOT = "idle_fidget_swapped";
@@ -290,6 +297,11 @@ public final class SocialCapabilities {
         private static final String KEY_LOOK_YAW = "idle_fidget_look_yaw";
         private static final String KEY_LOOK_PITCH = "idle_fidget_look_pitch";
         private static final String KEY_RESTORE_LOOK_END = "idle_fidget_restore_look_end";
+        private static final String KEY_COUNTER = "idle_fidget_counter";
+        private static final String KEY_SUB_MODE = "idle_fidget_sub_mode";
+        private static final String KEY_CONTAINERS = "idle_fidget_containers";
+        private static final String KEY_OPEN_POS = "idle_fidget_open_pos";
+        private static final String KEY_PHASE = "idle_fidget_phase";
         private static final long STEP_INTERVAL_TICKS = 2L;
         private static final long RESTORE_LOOK_MAX_TICKS = 10L;
 
@@ -297,13 +309,18 @@ public final class SocialCapabilities {
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player == null || !player.isAlive() || player.isUsingItem() || player.isPassenger()) {
-                return CapabilityResult.failed("当前不适合执行待机翻找动作。");
+                return CapabilityResult.failed("当前不适合执行待机动作。");
             }
             var inv = player.getInventory();
-            List<Integer> candidates = collectNonEmptyOtherSlots(inv);
-            if (candidates.isEmpty()) {
-                return CapabilityResult.failed("背包无其他可预览物品。");
+            List<Integer> bagSlots = collectNonEmptyOtherSlots(inv);
+            List<net.minecraft.core.BlockPos> nearbyContainers = findNearbyContainers(player, 4);
+
+            String reqStyle = args.get("style") != null ? String.valueOf(args.get("style")).trim().toLowerCase() : "auto";
+            String style = chooseStyle(player, reqStyle, !bagSlots.isEmpty(), !nearbyContainers.isEmpty());
+            if (style == null) {
+                return CapabilityResult.failed("当前无可执行的待机动作。");
             }
+
             var beh = com.angelavatar.mods.config.AvatarConfig.behavior;
             int minDur = beh.idleFidgetDurationMinTicks();
             int maxDur = beh.idleFidgetDurationMaxTicks();
@@ -311,34 +328,93 @@ public final class SocialCapabilities {
             int duration = reqDur > 0
                     ? Math.max(4, Math.min(200, reqDur))
                     : (minDur + player.getRandom().nextInt(Math.max(1, maxDur - minDur + 1)));
-            int startCursor = player.getRandom().nextInt(candidates.size());
 
             float origYaw = player.getYRot();
             float origPitch = player.getXRot();
-            float lookYaw = origYaw + 10.0F;
-            float lookPitch = Math.max(origPitch, 42.0F);
-
-            inv.setSelectedSlot(0);
-            task.putState(KEY_END_TICK, ctx.gameTime() + duration);
-            task.putState(KEY_NEXT_STEP, ctx.gameTime());
-            task.putState(KEY_SWAPPED_SLOT, -1);
-            task.putState(KEY_CURSOR_IDX, startCursor);
+            task.putState(KEY_STYLE, style);
             task.putState(KEY_ORIG_YAW, origYaw);
             task.putState(KEY_ORIG_PITCH, origPitch);
-            task.putState(KEY_LOOK_YAW, lookYaw);
-            task.putState(KEY_LOOK_PITCH, lookPitch);
+            task.putState(KEY_SWAPPED_SLOT, -1);
             task.putState(KEY_RESTORE_LOOK_END, 0L);
-            return CapabilityResult.accepted(task.uuid(), "开始待机低头翻找物品（" + duration + " tick，2t/格）");
+
+            switch (style) {
+                case "fidget_bag" -> {
+                    if (bagSlots.isEmpty()) {
+                        return CapabilityResult.failed("背包无其他可预览物品。");
+                    }
+                    inv.setSelectedSlot(0);
+                    task.putState(KEY_END_TICK, ctx.gameTime() + duration);
+                    task.putState(KEY_NEXT_STEP, ctx.gameTime());
+                    task.putState(KEY_CURSOR_IDX, player.getRandom().nextInt(bagSlots.size()));
+                    task.putState(KEY_LOOK_YAW, origYaw + 10.0F);
+                    task.putState(KEY_LOOK_PITCH, Math.max(origPitch, 42.0F));
+                }
+                case "look_around" -> {
+                    float[] targetLook = pickLookAroundTarget(player, origYaw, origPitch);
+                    int lookDur = Math.max(20, Math.min(45, duration + 12));
+                    task.putState(KEY_END_TICK, ctx.gameTime() + lookDur);
+                    task.putState(KEY_LOOK_YAW, targetLook[0]);
+                    task.putState(KEY_LOOK_PITCH, targetLook[1]);
+                }
+                case "crouch_jump" -> {
+                    boolean doJump = player.onGround() && player.getRandom().nextDouble() < 0.35D;
+                    task.putState(KEY_SUB_MODE, doJump ? "jump" : "crouch");
+                    task.putState(KEY_COUNTER, doJump ? (1 + player.getRandom().nextInt(2)) : (4 + player.getRandom().nextInt(3)));
+                    task.putState(KEY_NEXT_STEP, ctx.gameTime());
+                    task.putState(KEY_END_TICK, ctx.gameTime() + 45L);
+                }
+                case "air_swing" -> {
+                    int swings = 1 + player.getRandom().nextInt(2);
+                    task.putState(KEY_COUNTER, swings);
+                    task.putState(KEY_NEXT_STEP, ctx.gameTime());
+                    task.putState(KEY_END_TICK, ctx.gameTime() + 30L);
+                }
+                case "peek_container" -> {
+                    if (nearbyContainers.isEmpty()) {
+                        return CapabilityResult.failed("附近 4 格内无可用容器。");
+                    }
+                    java.util.Collections.shuffle(nearbyContainers, new java.util.Random(player.getRandom().nextLong()));
+                    int count = Math.min(nearbyContainers.size(), 1 + player.getRandom().nextInt(2));
+                    task.putState(KEY_CONTAINERS, new ArrayList<>(nearbyContainers.subList(0, count)));
+                    task.putState(KEY_CURSOR_IDX, 0);
+                    task.putState(KEY_PHASE, "aim");
+                    task.putState(KEY_NEXT_STEP, ctx.gameTime());
+                    task.putState(KEY_END_TICK, ctx.gameTime() + 120L);
+                }
+                default -> {
+                    return CapabilityResult.failed("未知待机风格: " + style);
+                }
+            }
+            return CapabilityResult.accepted(task.uuid(), "开始待机小动作 [" + style + "]");
+        }
+
+        private static String chooseStyle(AngelFakePlayer player, String reqStyle, boolean hasBag, boolean hasContainers) {
+            if (!"auto".equals(reqStyle)) {
+                return reqStyle;
+            }
+            List<String> pool = new ArrayList<>();
+            if (hasBag) {
+                pool.add("fidget_bag");
+                pool.add("fidget_bag"); // 略高权重，突出火柴人翻包特色
+            }
+            pool.add("look_around");
+            pool.add("crouch_jump");
+            pool.add("air_swing");
+            if (hasContainers) {
+                pool.add("peek_container");
+                pool.add("peek_container");
+            }
+            return pool.get(player.getRandom().nextInt(pool.size()));
         }
 
         @Override
         public boolean tick(AvatarRuntimeContext ctx, Task task) {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player == null || !player.isAlive() || player.isUsingItem() || player.isPassenger()) {
-                restore(player, task);
+                cleanup(player, task);
                 return true;
             }
-            // 收尾阶段：翻完后平滑抬回原本的视角方向
+            // 收尾阶段：平滑抬回原本的视角方向
             Long restoreLookEnd = task.getState(KEY_RESTORE_LOOK_END, Long.class);
             if (restoreLookEnd != null && restoreLookEnd > 0L) {
                 Float origYaw = task.getState(KEY_ORIG_YAW, Float.class);
@@ -350,26 +426,37 @@ public final class SocialCapabilities {
                 return restored || ctx.gameTime() >= restoreLookEnd;
             }
 
+            String style = task.getState(KEY_STYLE, String.class);
+            if (style == null) {
+                return true;
+            }
+            return switch (style) {
+                case "fidget_bag" -> tickFidgetBag(ctx, task, player);
+                case "look_around" -> tickLookAround(ctx, task, player);
+                case "crouch_jump" -> tickCrouchJump(ctx, task, player);
+                case "air_swing" -> tickAirSwing(ctx, task, player);
+                case "peek_container" -> tickPeekContainer(ctx, task, player);
+                default -> true;
+            };
+        }
+
+        private boolean tickFidgetBag(AvatarRuntimeContext ctx, Task task, AngelFakePlayer player) {
             Long endTick = task.getState(KEY_END_TICK, Long.class);
             if (endTick == null || ctx.gameTime() >= endTick) {
-                restore(player, task);
+                restoreBagSlot(player, task);
                 task.putState(KEY_RESTORE_LOOK_END, ctx.gameTime() + RESTORE_LOOK_MAX_TICKS);
                 return false;
             }
-
-            // 翻找期间平滑低头看手
             Float lookYaw = task.getState(KEY_LOOK_YAW, Float.class);
             Float lookPitch = task.getState(KEY_LOOK_PITCH, Float.class);
             if (lookYaw != null && lookPitch != null) {
                 GameInteractionHelper.smoothLookTowards(player, lookYaw, lookPitch, 18.0F, 16.0F);
             }
-
             Long nextStep = task.getState(KEY_NEXT_STEP, Long.class);
             if (nextStep != null && ctx.gameTime() < nextStep) {
                 return false;
             }
-            // 先还原上一次临时换入 0 号格的物品，再从当前游标按序号顺着翻下一格（固定 2 tick/格）
-            restore(player, task);
+            restoreBagSlot(player, task);
             var inv = player.getInventory();
             List<Integer> candidates = collectNonEmptyOtherSlots(inv);
             if (candidates.isEmpty()) {
@@ -388,12 +475,121 @@ public final class SocialCapabilities {
             return false;
         }
 
-        @Override
-        public void onCancel(AvatarRuntimeContext ctx, Task task) {
-            restore(ctx.fakePlayer(), task);
+        private boolean tickLookAround(AvatarRuntimeContext ctx, Task task, AngelFakePlayer player) {
+            Long endTick = task.getState(KEY_END_TICK, Long.class);
+            if (endTick == null || ctx.gameTime() >= endTick) {
+                task.putState(KEY_RESTORE_LOOK_END, ctx.gameTime() + RESTORE_LOOK_MAX_TICKS);
+                return false;
+            }
+            Float lookYaw = task.getState(KEY_LOOK_YAW, Float.class);
+            Float lookPitch = task.getState(KEY_LOOK_PITCH, Float.class);
+            if (lookYaw != null && lookPitch != null) {
+                GameInteractionHelper.smoothLookTowards(player, lookYaw, lookPitch, 14.0F, 12.0F);
+            }
+            return false;
         }
 
-        private static void restore(AngelFakePlayer player, Task task) {
+        private boolean tickCrouchJump(AvatarRuntimeContext ctx, Task task, AngelFakePlayer player) {
+            Long endTick = task.getState(KEY_END_TICK, Long.class);
+            Integer rem = task.getState(KEY_COUNTER, Integer.class);
+            if (endTick == null || ctx.gameTime() >= endTick || rem == null || rem <= 0) {
+                player.setShiftKeyDown(false);
+                return true;
+            }
+            Long nextStep = task.getState(KEY_NEXT_STEP, Long.class);
+            if (nextStep != null && ctx.gameTime() < nextStep) {
+                return false;
+            }
+            String sub = task.getState(KEY_SUB_MODE, String.class);
+            if ("jump".equals(sub)) {
+                if (player.onGround()) {
+                    player.jumpFromGround();
+                    task.putState(KEY_COUNTER, rem - 1);
+                    task.putState(KEY_NEXT_STEP, ctx.gameTime() + 14L);
+                }
+            } else {
+                player.setShiftKeyDown(!player.isShiftKeyDown());
+                task.putState(KEY_COUNTER, rem - 1);
+                task.putState(KEY_NEXT_STEP, ctx.gameTime() + 4L);
+            }
+            return false;
+        }
+
+        private boolean tickAirSwing(AvatarRuntimeContext ctx, Task task, AngelFakePlayer player) {
+            Long endTick = task.getState(KEY_END_TICK, Long.class);
+            Integer rem = task.getState(KEY_COUNTER, Integer.class);
+            if (endTick == null || ctx.gameTime() >= endTick || rem == null || rem <= 0) {
+                return true;
+            }
+            Long nextStep = task.getState(KEY_NEXT_STEP, Long.class);
+            if (nextStep != null && ctx.gameTime() < nextStep) {
+                return false;
+            }
+            // 纯挥臂动画，绝不调用 attack / destroyBlock，零伤害零破坏
+            player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+            task.putState(KEY_COUNTER, rem - 1);
+            task.putState(KEY_NEXT_STEP, ctx.gameTime() + 8L + player.getRandom().nextInt(6));
+            return false;
+        }
+
+        @SuppressWarnings("unchecked")
+        private boolean tickPeekContainer(AvatarRuntimeContext ctx, Task task, AngelFakePlayer player) {
+            Long endTick = task.getState(KEY_END_TICK, Long.class);
+            List<net.minecraft.core.BlockPos> list = task.getState(KEY_CONTAINERS, List.class);
+            Integer idx = task.getState(KEY_CURSOR_IDX, Integer.class);
+            if (endTick == null || ctx.gameTime() >= endTick || list == null || idx == null || idx >= list.size()) {
+                closeOpenedContainer(player, task);
+                task.putState(KEY_RESTORE_LOOK_END, ctx.gameTime() + RESTORE_LOOK_MAX_TICKS);
+                return false;
+            }
+            net.minecraft.core.BlockPos pos = list.get(idx);
+            float[] angles = GameInteractionHelper.computeLookAngles(
+                    player.getEyePosition(), net.minecraft.world.phys.Vec3.atCenterOf(pos));
+            boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 24.0F, 18.0F);
+            String phase = task.getState(KEY_PHASE, String.class);
+            Long nextStep = task.getState(KEY_NEXT_STEP, Long.class);
+
+            if ("aim".equals(phase)) {
+                if (!aimed && (nextStep == null || ctx.gameTime() < nextStep + 8L)) {
+                    return false;
+                }
+                player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+                openContainerVisual(player, pos);
+                task.putState(KEY_OPEN_POS, pos);
+                task.putState(KEY_PHASE, "open");
+                task.putState(KEY_NEXT_STEP, ctx.gameTime() + 18L + player.getRandom().nextInt(14));
+                return false;
+            }
+            if ("open".equals(phase)) {
+                if (nextStep != null && ctx.gameTime() < nextStep) {
+                    return false;
+                }
+                closeOpenedContainer(player, task);
+                task.putState(KEY_CURSOR_IDX, idx + 1);
+                task.putState(KEY_PHASE, "aim");
+                task.putState(KEY_NEXT_STEP, ctx.gameTime() + 6L);
+                return false;
+            }
+            return true;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            cleanup(ctx.fakePlayer(), task);
+        }
+
+        private static void cleanup(AngelFakePlayer player, Task task) {
+            if (player == null) {
+                return;
+            }
+            restoreBagSlot(player, task);
+            closeOpenedContainer(player, task);
+            if ("crouch_jump".equals(task.getState(KEY_STYLE, String.class))) {
+                player.setShiftKeyDown(false);
+            }
+        }
+
+        private static void restoreBagSlot(AngelFakePlayer player, Task task) {
             if (player == null) {
                 return;
             }
@@ -405,6 +601,67 @@ public final class SocialCapabilities {
                 inv.setChanged();
                 task.putState(KEY_SWAPPED_SLOT, -1);
             }
+        }
+
+        private static void openContainerVisual(AngelFakePlayer player, net.minecraft.core.BlockPos pos) {
+            var level = player.level();
+            var be = level.getBlockEntity(pos);
+            if (be instanceof net.minecraft.world.Container container) {
+                container.startOpen(player);
+            } else if (be instanceof net.minecraft.world.level.block.entity.EnderChestBlockEntity ec) {
+                ec.startOpen(player);
+            }
+        }
+
+        private static void closeOpenedContainer(AngelFakePlayer player, Task task) {
+            if (player == null) {
+                return;
+            }
+            var openPos = task.getState(KEY_OPEN_POS, net.minecraft.core.BlockPos.class);
+            if (openPos != null) {
+                var be = player.level().getBlockEntity(openPos);
+                if (be instanceof net.minecraft.world.Container container) {
+                    container.stopOpen(player);
+                } else if (be instanceof net.minecraft.world.level.block.entity.EnderChestBlockEntity ec) {
+                    ec.stopOpen(player);
+                }
+                task.putState(KEY_OPEN_POS, null);
+            }
+        }
+
+        private static List<net.minecraft.core.BlockPos> findNearbyContainers(AngelFakePlayer player, int radius) {
+            List<net.minecraft.core.BlockPos> found = new ArrayList<>();
+            var origin = player.blockPosition();
+            var level = player.level();
+            for (int dx = -radius; dx <= radius; dx++) {
+                for (int dy = -1; dy <= 2; dy++) {
+                    for (int dz = -radius; dz <= radius; dz++) {
+                        var pos = origin.offset(dx, dy, dz);
+                        var be = level.getBlockEntity(pos);
+                        if (be instanceof net.minecraft.world.Container
+                                || be instanceof net.minecraft.world.level.block.entity.EnderChestBlockEntity) {
+                            found.add(pos);
+                        }
+                    }
+                }
+            }
+            return found;
+        }
+
+        private static float[] pickLookAroundTarget(AngelFakePlayer player, float origYaw, float origPitch) {
+            var nearby = player.level().getEntitiesOfClass(
+                    net.minecraft.world.entity.LivingEntity.class,
+                    player.getBoundingBox().inflate(8.0D),
+                    e -> e != player && e.isAlive()
+            );
+            if (!nearby.isEmpty() && player.getRandom().nextDouble() < 0.65D) {
+                var chosen = nearby.get(player.getRandom().nextInt(nearby.size()));
+                return GameInteractionHelper.computeLookAngles(player.getEyePosition(), chosen.getEyePosition());
+            }
+            float yawOffset = (player.getRandom().nextBoolean() ? 1.0F : -1.0F)
+                    * (30.0F + player.getRandom().nextFloat() * 50.0F);
+            float pitch = -25.0F + player.getRandom().nextFloat() * 45.0F;
+            return new float[]{origYaw + yawOffset, pitch};
         }
 
         private static List<Integer> collectNonEmptyOtherSlots(net.minecraft.world.entity.player.Inventory inv) {

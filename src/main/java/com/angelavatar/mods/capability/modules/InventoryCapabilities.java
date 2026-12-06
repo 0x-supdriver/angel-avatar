@@ -28,6 +28,7 @@ public final class InventoryCapabilities {
     public static final int ID_DROP_ITEM = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x02);
     public static final int ID_EAT = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x03);
     public static final int ID_EAT_SLOT = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x04);
+    public static final int ID_PICKUP_ITEM = CapabilityId.encode(CapabilityId.MODULE_INVENTORY, 0x05);
 
     private static final java.util.Set<String> HARMFUL_FOOD_IDS = java.util.Set.of(
             "minecraft:rotten_flesh",
@@ -73,15 +74,32 @@ public final class InventoryCapabilities {
         registry.register(new Capability(
                 ID_DROP_ITEM,
                 "drop_item",
-                "丢弃当前主手物品（可选丢弃整组或单个）",
+                "丢弃或递出主手/指定物品（可选 target 面向指定玩家递出；递给玩家前建议先询问对方是否需要）",
                 CapabilityChannel.HAND,
                 true,
                 true,
                 10,
                 List.of(
-                        ParamSchema.optional("all", ParamSchema.ParamType.BOOL, false, "true|false")
+                        ParamSchema.optional("all", ParamSchema.ParamType.BOOL, false, "true|false"),
+                        ParamSchema.optional("target", ParamSchema.ParamType.STRING, ""),
+                        ParamSchema.optional("item", ParamSchema.ParamType.STRING, "")
                 ),
-                InventoryCapabilities::handleDropItem
+                new DropItemHandler()
+        ));
+
+        registry.register(new Capability(
+                ID_PICKUP_ITEM,
+                "pickup_item",
+                "主动走向并拾取地面指定掉落物（平时不会自动乱捡地上物品；遇到玩家扔的腐肉等可先判断要不要捡或吐槽）",
+                CapabilityChannel.LOCOMOTION,
+                true,
+                true,
+                15,
+                List.of(
+                        ParamSchema.optional("item", ParamSchema.ParamType.STRING, ""),
+                        ParamSchema.optional("radius", ParamSchema.ParamType.FLOAT, 8.0D, "1..16")
+                ),
+                new PickupItemHandler()
         ));
 
         registry.register(new Capability(
@@ -242,17 +260,185 @@ public final class InventoryCapabilities {
         }
     }
 
-    private static CapabilityResult handleDropItem(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-        AngelFakePlayer player = ctx.fakePlayer();
-        if (player == null) {
-            return CapabilityResult.failed("假人未上线。");
+    /** 支持按 item 切出物品并面向指定 target 玩家递出的拟真丢物品处理器。 */
+    private static final class DropItemHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_ALL = "drop_all";
+        private static final String KEY_TARGET = "drop_target";
+        private static final String KEY_SWITCH = "drop_switch";
+        private static final String KEY_AIM_START = "drop_aim_start";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            boolean dropAll = Boolean.TRUE.equals(args.get("all"));
+            String target = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
+            String itemQuery = args.get("item") != null ? String.valueOf(args.get("item")).trim().toLowerCase() : "";
+
+            HandItemSwitcher.Session switcher = null;
+            if (!itemQuery.isEmpty()) {
+                int slot = findMatchingItemSlot(player.getInventory(), itemQuery);
+                if (slot < 0) {
+                    return CapabilityResult.failed("背包中未找到匹配 \"" + itemQuery + "\" 的物品。");
+                }
+                if (slot != 0) {
+                    switcher = HandItemSwitcher.begin(player, s -> !s.isEmpty() && matchesItemQuery(s, itemQuery));
+                } else {
+                    player.getInventory().setSelectedSlot(0);
+                }
+            } else if (player.getMainHandItem().isEmpty()) {
+                return CapabilityResult.failed("主手为空，无法丢弃。");
+            }
+
+            if (switcher == null && target.isEmpty()) {
+                player.swing(InteractionHand.MAIN_HAND, true);
+                player.drop(dropAll);
+                return CapabilityResult.success(dropAll ? "已丢弃整组主手物品。" : "已丢弃 1 个主手物品。");
+            }
+            task.putState(KEY_ALL, dropAll);
+            task.putState(KEY_TARGET, target);
+            task.putState(KEY_SWITCH, switcher);
+            task.putState(KEY_AIM_START, ctx.gameTime());
+            return CapabilityResult.accepted(task.uuid(),
+                    target.isEmpty() ? "正在翻找并丢出物品..." : "正在转向 " + target + " 递出物品...");
         }
-        if (player.getMainHandItem().isEmpty()) {
-            return CapabilityResult.failed("主手为空，无法丢弃。");
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+            if (switcher != null) {
+                HandItemSwitcher.Status st = switcher.step(player, ctx.gameTime());
+                if (st == HandItemSwitcher.Status.ROLLING) {
+                    return false;
+                }
+                if (st == HandItemSwitcher.Status.NOT_FOUND) {
+                    return true;
+                }
+            }
+            String targetName = task.getState(KEY_TARGET, String.class);
+            if (targetName != null && !targetName.isEmpty()) {
+                var targetOpt = GameInteractionHelper.findEntity(player, targetName);
+                if (targetOpt.isPresent()) {
+                    float[] angles = GameInteractionHelper.computeLookAngles(
+                            player.getEyePosition(), targetOpt.get().getEyePosition());
+                    boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 36.0F, 24.0F);
+                    Long aimStart = task.getState(KEY_AIM_START, Long.class);
+                    if (!aimed && aimStart != null && ctx.gameTime() - aimStart < 10L) {
+                        return false;
+                    }
+                }
+            }
+            if (!player.getMainHandItem().isEmpty()) {
+                player.swing(InteractionHand.MAIN_HAND, true);
+                player.drop(Boolean.TRUE.equals(task.getState(KEY_ALL, Boolean.class)));
+            }
+            return true;
         }
-        boolean dropAll = Boolean.TRUE.equals(args.get("all"));
-        player.drop(dropAll);
-        return CapabilityResult.success(dropAll ? "已丢弃整组主手物品。" : "已丢弃 1 个主手物品。");
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
+            if (switcher != null) {
+                switcher.cancel(ctx.fakePlayer());
+            }
+        }
+    }
+
+    /** 主动拾取指定地面掉落物处理器（平时禁用自动吸取，仅此能力在靠近目标时开放拾取窗口）。 */
+    private static final class PickupItemHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_ITEM_QUERY = "pickup_item_query";
+        private static final String KEY_RADIUS = "pickup_radius";
+        private static final String KEY_DEADLINE = "pickup_deadline";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            String query = args.get("item") != null ? String.valueOf(args.get("item")).trim().toLowerCase() : "";
+            double radius = args.get("radius") instanceof Number n ? Math.max(1.0D, Math.min(16.0D, n.doubleValue())) : 8.0D;
+            var target = findDroppedItem(player, radius, query);
+            if (target == null) {
+                return CapabilityResult.failed(radius + " 格内未找到匹配的掉落物" + (query.isEmpty() ? "" : "：" + query) + "。");
+            }
+            task.putState(KEY_ITEM_QUERY, query);
+            task.putState(KEY_RADIUS, radius);
+            task.putState(KEY_DEADLINE, ctx.gameTime() + 120L);
+            return CapabilityResult.accepted(task.uuid(),
+                    "正在走向并拾取 " + target.getItem().getHoverName().getString() + "...");
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            Long deadline = task.getState(KEY_DEADLINE, Long.class);
+            if (deadline != null && ctx.gameTime() >= deadline) {
+                return true;
+            }
+            String query = task.getState(KEY_ITEM_QUERY, String.class);
+            Double radiusObj = task.getState(KEY_RADIUS, Double.class);
+            double radius = radiusObj != null ? radiusObj : 8.0D;
+            var target = findDroppedItem(player, radius, query != null ? query : "");
+            if (target == null) {
+                return true;
+            }
+            double dist = player.position().distanceTo(target.position());
+            if (dist <= 2.0D) {
+                player.allowPickupForTicks(10L);
+                ItemStack stack = target.getItem();
+                int count = stack.getCount();
+                if (player.getInventory().add(stack.copy())) {
+                    player.take(target, count);
+                    target.discard();
+                    player.getInventory().setChanged();
+                }
+                return true;
+            }
+            GameInteractionHelper.stepTowards(player, target.position(), false);
+            return false;
+        }
+
+        private static net.minecraft.world.entity.item.ItemEntity findDroppedItem(
+                AngelFakePlayer player, double radius, String query) {
+            return player.level().getEntitiesOfClass(
+                            net.minecraft.world.entity.item.ItemEntity.class,
+                            player.getBoundingBox().inflate(radius),
+                            e -> e.isAlive() && !e.getItem().isEmpty()
+                    ).stream()
+                    .filter(e -> matchesItemQuery(e.getItem(), query))
+                    .min(java.util.Comparator.comparingDouble(e -> e.distanceToSqr(player)))
+                    .orElse(null);
+        }
+    }
+
+    private static int findMatchingItemSlot(Inventory inv, String query) {
+        for (int i = 0; i < 36; i++) {
+            ItemStack s = inv.getItem(i);
+            if (!s.isEmpty() && matchesItemQuery(s, query)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean matchesItemQuery(ItemStack stack, String query) {
+        if (query == null || query.isBlank()) {
+            return true;
+        }
+        String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem())
+                .toString().toLowerCase(java.util.Locale.ROOT);
+        String name = stack.getHoverName().getString().toLowerCase(java.util.Locale.ROOT);
+        return id.equals(query) || id.endsWith(":" + query) || id.contains(query) || name.contains(query);
     }
 
     /**

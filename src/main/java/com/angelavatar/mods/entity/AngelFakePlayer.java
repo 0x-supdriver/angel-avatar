@@ -29,6 +29,7 @@ public class AngelFakePlayer extends ServerPlayer {
     private Vec3 home = Vec3.ZERO;
     private Vec3 pendingExternalMotion;
     private long nextIdleFidgetTick = 0L;
+    private long allowPickupUntilTick = 0L;
 
     public AngelFakePlayer(MinecraftServer server, ServerLevel level, GameProfile profile,
                            ClientInformation clientInformation, String playerId, String displayName) {
@@ -86,6 +87,16 @@ public class AngelFakePlayer extends ServerPlayer {
 
     public Vec3 getHome() {
         return this.home;
+    }
+
+    /** 开放短暂的主动拾取窗口（仅由 pickup_item 能力调用，平时禁用自动吸取掉落物）。 */
+    public void allowPickupForTicks(long ticks) {
+        this.allowPickupUntilTick = this.level().getGameTime() + Math.max(1L, ticks);
+    }
+
+    /** 当前是否允许拾取掉落物（默认 false，防止像女仆模组一样自动乱捡）。 */
+    public boolean isPickupAllowed() {
+        return this.level().getGameTime() <= this.allowPickupUntilTick;
     }
 
     /** 记录来自原版攻击击退/爆炸等服务端速度包的待应用动量。 */

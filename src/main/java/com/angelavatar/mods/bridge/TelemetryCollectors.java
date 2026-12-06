@@ -196,6 +196,9 @@ public final class TelemetryCollectors {
             info.put("x", round1(e.getX()));
             info.put("y", round1(e.getY()));
             info.put("z", round1(e.getZ()));
+            if (!fake.hasLineOfSight(e)) {
+                info.put("blocked", true);
+            }
             if (e instanceof Player otherPlayer) {
                 if (!otherPlayer.getMainHandItem().isEmpty()) {
                     info.put("main_hand", BuiltInRegistries.ITEM.getKey(otherPlayer.getMainHandItem().getItem()).toString());
@@ -215,6 +218,33 @@ public final class TelemetryCollectors {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("radius", radius);
         out.put("entities", list);
+
+        // 仅在 6 格内存在非空或正在燃烧的熔炉时附带精简熔炉状态，零额外空转 token
+        List<Map<String, Object>> furnaces = new ArrayList<>();
+        var origin = fake.blockPosition();
+        var level = fake.level();
+        for (int dx = -6; dx <= 6 && furnaces.size() < 4; dx++) {
+            for (int dy = -2; dy <= 2 && furnaces.size() < 4; dy++) {
+                for (int dz = -6; dz <= 6 && furnaces.size() < 4; dz++) {
+                    var pos = origin.offset(dx, dy, dz);
+                    var be = level.getBlockEntity(pos);
+                    if (be instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity furnace) {
+                        boolean hasAny = !furnace.getItem(0).isEmpty()
+                                || !furnace.getItem(1).isEmpty()
+                                || !furnace.getItem(2).isEmpty();
+                        var bs = level.getBlockState(pos);
+                        boolean lit = bs.hasProperty(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT)
+                                && Boolean.TRUE.equals(bs.getValue(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT));
+                        if (hasAny || lit) {
+                            furnaces.add(com.angelavatar.mods.capability.modules.WorldCapabilities.describeFurnace(bs, furnace, pos));
+                        }
+                    }
+                }
+            }
+        }
+        if (!furnaces.isEmpty()) {
+            out.put("furnaces", furnaces);
+        }
         return out;
     }
 

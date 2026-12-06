@@ -31,6 +31,8 @@ public final class WorldCapabilities {
     public static final int MINE = CapabilityId.encode(CapabilityId.MODULE_WORLD, 0x00);
     public static final int PLACE = CapabilityId.encode(CapabilityId.MODULE_WORLD, 0x01);
     public static final int FISH = CapabilityId.encode(CapabilityId.MODULE_WORLD, 0x02);
+    public static final int STORE_ITEMS = CapabilityId.encode(CapabilityId.MODULE_WORLD, 0x03);
+    public static final int USE_FURNACE = CapabilityId.encode(CapabilityId.MODULE_WORLD, 0x04);
 
     private WorldCapabilities() {
     }
@@ -80,6 +82,44 @@ public final class WorldCapabilities {
                         ParamSchema.optional("max_duration_ticks", ParamSchema.ParamType.INT, 600, "100..2400")
                 ),
                 new FishHandler()
+        ));
+
+        registry.register(new Capability(
+                STORE_ITEMS,
+                "store_items",
+                "向指定坐标的箱子/木桶存入物品（仅支持存入，不支持翻拿；交互玩家容器前建议先征求玩家同意）",
+                CapabilityChannel.HAND,
+                true,
+                true,
+                15,
+                List.of(
+                        ParamSchema.required("x", ParamSchema.ParamType.INT, "-30000000..30000000"),
+                        ParamSchema.required("y", ParamSchema.ParamType.INT, "-64..320"),
+                        ParamSchema.required("z", ParamSchema.ParamType.INT, "-30000000..30000000"),
+                        ParamSchema.optional("item", ParamSchema.ParamType.STRING, ""),
+                        ParamSchema.optional("count", ParamSchema.ParamType.INT, 0, "0..64")
+                ),
+                WorldCapabilities::handleStoreItems
+        ));
+
+        registry.register(new Capability(
+                USE_FURNACE,
+                "use_furnace",
+                "交互熔炉/高炉/烟熏炉（put_input 放原料不做可烧校验可自由尝试 / put_fuel 放燃料 / take_output 取成品 / inspect 看燃烧进度）。"
+                        + "常见燃料热值(可烧物品数)：地毯 0.33、木质工具 1、木板 1.5、煤炭/木炭 8、煤炭块 80、岩浆桶 100；交互前建议先询问玩家。",
+                CapabilityChannel.HAND,
+                true,
+                true,
+                15,
+                List.of(
+                        ParamSchema.required("x", ParamSchema.ParamType.INT, "-30000000..30000000"),
+                        ParamSchema.required("y", ParamSchema.ParamType.INT, "-64..320"),
+                        ParamSchema.required("z", ParamSchema.ParamType.INT, "-30000000..30000000"),
+                        ParamSchema.required("action", ParamSchema.ParamType.ENUM, "put_input|put_fuel|take_output|inspect"),
+                        ParamSchema.optional("item", ParamSchema.ParamType.STRING, ""),
+                        ParamSchema.optional("count", ParamSchema.ParamType.INT, 0, "0..64")
+                ),
+                WorldCapabilities::handleUseFurnace
         ));
     }
 
@@ -370,5 +410,263 @@ public final class WorldCapabilities {
                 player.gameMode.useItem(player, player.level(), rod, hand);
             }
         }
+    }
+
+    /** 仅存不取：向指定箱子/木桶存入指定物品或主手物品（带转头与挥手动画）。 */
+    private static CapabilityResult handleStoreItems(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+        AngelFakePlayer player = ctx.fakePlayer();
+        if (player == null) {
+            return CapabilityResult.failed("假人未上线。");
+        }
+        int x = ((Number) args.get("x")).intValue();
+        int y = ((Number) args.get("y")).intValue();
+        int z = ((Number) args.get("z")).intValue();
+        BlockPos pos = new BlockPos(x, y, z);
+        if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
+            return CapabilityResult.failed("目标容器距离过远（超过 5 格）。");
+        }
+        var be = player.level().getBlockEntity(pos);
+        if (!(be instanceof net.minecraft.world.Container container)
+                || be instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity) {
+            return CapabilityResult.failed("目标位置不是可存入的箱子或木桶（熔炉请使用 use_furnace）。");
+        }
+        String query = args.get("item") != null ? String.valueOf(args.get("item")).trim().toLowerCase() : "";
+        int reqCount = args.get("count") instanceof Number n ? Math.max(0, n.intValue()) : 0;
+
+        Inventory inv = player.getInventory();
+        int slot = query.isEmpty() ? inv.getSelectedSlot() : findMatchingSlot(inv, query);
+        if (slot < 0 || inv.getItem(slot).isEmpty()) {
+            return CapabilityResult.failed(query.isEmpty() ? "主手为空，无法存入。" : "背包中未找到匹配 \"" + query + "\" 的物品。");
+        }
+
+        float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), Vec3.atCenterOf(pos));
+        GameInteractionHelper.applyLook(player, angles[0], angles[1]);
+        player.swing(InteractionHand.MAIN_HAND, true);
+
+        ItemStack src = inv.getItem(slot);
+        int toMove = (reqCount <= 0 || reqCount >= src.getCount()) ? src.getCount() : reqCount;
+        ItemStack moving = src.split(toMove);
+        String itemName = moving.getHoverName().getString();
+
+        container.startOpen(player);
+        ItemStack leftover = insertIntoContainer(container, moving);
+        container.setChanged();
+        container.stopOpen(player);
+
+        int moved = toMove - leftover.getCount();
+        if (!leftover.isEmpty()) {
+            if (src.isEmpty()) {
+                inv.setItem(slot, leftover);
+            } else {
+                src.grow(leftover.getCount());
+            }
+        }
+        inv.setChanged();
+        if (moved <= 0) {
+            return CapabilityResult.failed("目标容器已满，无法存入 " + itemName + "。");
+        }
+        return CapabilityResult.success("已向 (" + x + "," + y + "," + z + ") 存入 " + itemName + " x" + moved + "。");
+    }
+
+    /** 熔炉交互（原料不校验，模拟萌新自由尝试；上报燃烧状态与烧制进度）。 */
+    private static CapabilityResult handleUseFurnace(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+        AngelFakePlayer player = ctx.fakePlayer();
+        if (player == null) {
+            return CapabilityResult.failed("假人未上线。");
+        }
+        int x = ((Number) args.get("x")).intValue();
+        int y = ((Number) args.get("y")).intValue();
+        int z = ((Number) args.get("z")).intValue();
+        BlockPos pos = new BlockPos(x, y, z);
+        if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
+            return CapabilityResult.failed("目标熔炉距离过远（超过 5 格）。");
+        }
+        var be = player.level().getBlockEntity(pos);
+        if (!(be instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity furnace)) {
+            return CapabilityResult.failed("目标位置不是熔炉/高炉/烟熏炉。");
+        }
+        String action = String.valueOf(args.get("action")).trim().toLowerCase();
+        String query = args.get("item") != null ? String.valueOf(args.get("item")).trim().toLowerCase() : "";
+        int reqCount = args.get("count") instanceof Number n ? Math.max(0, n.intValue()) : 0;
+
+        float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), Vec3.atCenterOf(pos));
+        GameInteractionHelper.applyLook(player, angles[0], angles[1]);
+        player.swing(InteractionHand.MAIN_HAND, true);
+
+        Inventory inv = player.getInventory();
+        String actionSummary;
+        switch (action) {
+            case "put_input" -> {
+                int slot = query.isEmpty() ? inv.getSelectedSlot() : findMatchingSlot(inv, query);
+                if (slot < 0 || inv.getItem(slot).isEmpty()) {
+                    return CapabilityResult.failed(query.isEmpty() ? "主手为空，无法放入原料。" : "背包未找到匹配 \"" + query + "\" 的物品。");
+                }
+                // 故意不做可烧配方校验，允许 AI 像萌新一样把任意物品塞进原料槽尝试
+                ItemStack src = inv.getItem(slot);
+                int toMove = (reqCount <= 0 || reqCount >= src.getCount()) ? src.getCount() : reqCount;
+                ItemStack moving = src.split(toMove);
+                String name = moving.getHoverName().getString();
+                ItemStack leftover = insertIntoSingleSlot(furnace, 0, moving);
+                int moved = toMove - leftover.getCount();
+                if (!leftover.isEmpty()) {
+                    if (src.isEmpty()) inv.setItem(slot, leftover);
+                    else src.grow(leftover.getCount());
+                }
+                furnace.setChanged();
+                inv.setChanged();
+                if (moved <= 0) {
+                    return CapabilityResult.failed("熔炉原料槽已满或存在其他物品，无法放入 " + name + "。");
+                }
+                actionSummary = "已往熔炉原料槽放入 " + name + " x" + moved;
+            }
+            case "put_fuel" -> {
+                int slot = query.isEmpty() ? inv.getSelectedSlot() : findMatchingSlot(inv, query);
+                if (slot < 0 || inv.getItem(slot).isEmpty()) {
+                    return CapabilityResult.failed(query.isEmpty() ? "主手为空，无法放入燃料。" : "背包未找到匹配 \"" + query + "\" 的燃料。");
+                }
+                ItemStack src = inv.getItem(slot);
+                int toMove = (reqCount <= 0 || reqCount >= src.getCount()) ? src.getCount() : reqCount;
+                ItemStack moving = src.split(toMove);
+                String name = moving.getHoverName().getString();
+                ItemStack leftover = insertIntoSingleSlot(furnace, 1, moving);
+                int moved = toMove - leftover.getCount();
+                if (!leftover.isEmpty()) {
+                    if (src.isEmpty()) inv.setItem(slot, leftover);
+                    else src.grow(leftover.getCount());
+                }
+                furnace.setChanged();
+                inv.setChanged();
+                if (moved <= 0) {
+                    return CapabilityResult.failed("熔炉燃料槽已满或存在其他燃料，无法放入 " + name + "。");
+                }
+                actionSummary = "已往熔炉燃料槽放入 " + name + " x" + moved;
+            }
+            case "take_output" -> {
+                ItemStack out = furnace.getItem(2);
+                if (out.isEmpty()) {
+                    return CapabilityResult.failed("熔炉产物槽为空。");
+                }
+                String name = out.getHoverName().getString();
+                int count = out.getCount();
+                ItemStack copy = out.copy();
+                if (!inv.add(copy)) {
+                    return CapabilityResult.failed("假人背包已满，无法取出 " + name + "。");
+                }
+                furnace.setItem(2, ItemStack.EMPTY);
+                furnace.setChanged();
+                inv.setChanged();
+                actionSummary = "已从熔炉取出成品 " + name + " x" + count;
+            }
+            case "inspect" -> actionSummary = "已查看熔炉状态";
+            default -> {
+                return CapabilityResult.failed("不支持的熔炉动作: " + action);
+            }
+        }
+
+        Map<String, Object> status = describeFurnace(player.level().getBlockState(pos), furnace, pos);
+        return CapabilityResult.success(
+                actionSummary + " | 燃烧=" + status.get("lit")
+                        + ", 原料=" + status.get("input")
+                        + ", 燃料=" + status.get("fuel")
+                        + ", 成品=" + status.get("output")
+                        + ", 进度=" + status.get("cook_progress"),
+                status
+        );
+    }
+
+    public static Map<String, Object> describeFurnace(
+            BlockState state,
+            net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity furnace,
+            BlockPos pos
+    ) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("x", pos.getX());
+        m.put("y", pos.getY());
+        m.put("z", pos.getZ());
+        boolean lit = state.hasProperty(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT)
+                && Boolean.TRUE.equals(state.getValue(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT));
+        m.put("lit", lit);
+        m.put("input", compactStackLabel(furnace.getItem(0)));
+        m.put("fuel", compactStackLabel(furnace.getItem(1)));
+        m.put("output", compactStackLabel(furnace.getItem(2)));
+        // 通过标准 ContainerData 槽位（0=litTime, 1=litDuration, 2=cookTime, 3=cookTotal）读取精确进度
+        int litRemain = 0;
+        int cookTime = 0;
+        int cookTotal = 0;
+        try {
+            var field = net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity.class.getDeclaredField("dataAccess");
+            field.setAccessible(true);
+            if (field.get(furnace) instanceof net.minecraft.world.inventory.ContainerData cd && cd.getCount() >= 4) {
+                litRemain = cd.get(0);
+                cookTime = cd.get(2);
+                cookTotal = cd.get(3);
+            }
+        } catch (ReflectiveOperationException ignored) {
+        }
+        m.put("lit_ticks_remaining", litRemain);
+        m.put("cook_progress", cookTotal > 0 ? (cookTime + "/" + cookTotal) : "0/0");
+        return m;
+    }
+
+    private static String compactStackLabel(ItemStack stack) {
+        if (stack.isEmpty()) {
+            return "empty";
+        }
+        String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
+        return id + "x" + stack.getCount();
+    }
+
+    private static int findMatchingSlot(Inventory inv, String query) {
+        for (int i = 0; i < 36; i++) {
+            ItemStack s = inv.getItem(i);
+            if (s.isEmpty()) continue;
+            String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(s.getItem())
+                    .toString().toLowerCase(java.util.Locale.ROOT);
+            String name = s.getHoverName().getString().toLowerCase(java.util.Locale.ROOT);
+            if (id.equals(query) || id.endsWith(":" + query) || id.contains(query) || name.contains(query)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static ItemStack insertIntoContainer(net.minecraft.world.Container container, ItemStack stack) {
+        ItemStack rem = stack.copy();
+        int size = container.getContainerSize();
+        for (int i = 0; i < size && !rem.isEmpty(); i++) {
+            ItemStack cur = container.getItem(i);
+            if (!cur.isEmpty() && ItemStack.isSameItemSameComponents(cur, rem)) {
+                int space = Math.min(cur.getMaxStackSize(), container.getMaxStackSize()) - cur.getCount();
+                if (space > 0) {
+                    int add = Math.min(space, rem.getCount());
+                    cur.grow(add);
+                    rem.shrink(add);
+                }
+            }
+        }
+        for (int i = 0; i < size && !rem.isEmpty(); i++) {
+            if (container.getItem(i).isEmpty() && container.canPlaceItem(i, rem)) {
+                int add = Math.min(rem.getMaxStackSize(), Math.min(container.getMaxStackSize(), rem.getCount()));
+                container.setItem(i, rem.split(add));
+            }
+        }
+        return rem;
+    }
+
+    private static ItemStack insertIntoSingleSlot(net.minecraft.world.Container container, int slot, ItemStack stack) {
+        ItemStack rem = stack.copy();
+        ItemStack cur = container.getItem(slot);
+        if (cur.isEmpty()) {
+            int add = Math.min(rem.getMaxStackSize(), Math.min(container.getMaxStackSize(), rem.getCount()));
+            container.setItem(slot, rem.split(add));
+        } else if (ItemStack.isSameItemSameComponents(cur, rem)) {
+            int space = Math.min(cur.getMaxStackSize(), container.getMaxStackSize()) - cur.getCount();
+            if (space > 0) {
+                int add = Math.min(space, rem.getCount());
+                cur.grow(add);
+                rem.shrink(add);
+            }
+        }
+        return rem;
     }
 }
