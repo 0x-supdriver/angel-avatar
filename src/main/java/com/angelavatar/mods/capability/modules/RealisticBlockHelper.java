@@ -73,7 +73,7 @@ public final class RealisticBlockHelper {
             if (!level.getBlockState(candidate).canBeReplaced()) {
                 continue;
             }
-            if (player.distanceToSqr(Vec3.atCenterOf(candidate)) > 25.0D) {
+            if (!GameInteractionHelper.isWithinBlockReach(player, candidate)) {
                 continue;
             }
             if (findSupportFace(level, candidate).isPresent()) {

@@ -132,8 +132,8 @@ public final class InteractionCapabilities {
             int y = ((Number) args.get("y")).intValue();
             int z = ((Number) args.get("z")).intValue();
             BlockPos pos = new BlockPos(x, y, z);
-            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 36.0D) {
-                return CapabilityResult.failed("目标方块距离过远（超过 6 格）。");
+            if (!GameInteractionHelper.isWithinBlockReach(player, pos)) {
+                return CapabilityResult.failed("目标方块超出原版触及距离（4.5 格），请先用 move 走近。");
             }
             task.putState(KEY_POS, pos);
             task.putState(KEY_START, ctx.gameTime());
@@ -147,7 +147,7 @@ public final class InteractionCapabilities {
             if (player == null || !player.isAlive() || pos == null) {
                 return true;
             }
-            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 36.0D) {
+            if (!GameInteractionHelper.isWithinBlockReach(player, pos)) {
                 return true;
             }
             Vec3 center = Vec3.atCenterOf(pos);
@@ -178,13 +178,16 @@ public final class InteractionCapabilities {
             return CapabilityResult.failed("假人未上线。");
         }
         String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
-        var chosen = player.level().getEntities(player, player.getBoundingBox().inflate(4.5D), e -> e.isAlive())
+        double reach = player.entityInteractionRange();
+        Vec3 eye = player.getEyePosition();
+        var chosen = player.level().getEntities(player, new AABB(eye, eye).inflate(reach + 1.5D),
+                        e -> e.isAlive() && eyeDistanceToBox(eye, e.getBoundingBox()) <= reach)
                 .stream()
                 .filter(e -> matchesEntityTarget(e, targetName))
-                .min(Comparator.comparingDouble(e -> e.distanceToSqr(player)))
+                .min(Comparator.comparingDouble(e -> eyeDistanceToBox(eye, e.getBoundingBox())))
                 .orElse(null);
         if (chosen == null) {
-            return CapabilityResult.failed("4.5 格内未找到可交互的实体。");
+            return CapabilityResult.failed(String.format("%.1f 格内未找到可交互的实体，请先用 move 走近。", reach));
         }
         player.swing(InteractionHand.MAIN_HAND, true);
         player.interactOn(chosen, InteractionHand.MAIN_HAND, Vec3.ZERO);
@@ -308,14 +311,12 @@ public final class InteractionCapabilities {
             boolean jumped = Boolean.TRUE.equals(task.getState(KEY_JUMPED, Boolean.class));
             if (untilDead) {
                 float charge = player.getAttackStrengthScale(0.5F);
-                boolean falling = !player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D);
+                // 严格按原版下落暴击条件：必须已进入真实下落段（!onGround && fallDistance > 0），不人为篡改 fallDistance
+                boolean falling = !player.onGround() && player.fallDistance > 0.0F;
                 if (charge >= 0.9F && aimed) {
                     if (jumpCrit && player.onGround()) {
                         player.jumpFromGround();
                     } else if (!jumpCrit || falling) {
-                        if (falling && player.fallDistance <= 0.0F) {
-                            player.fallDistance = 0.25F;
-                        }
                         player.swing(InteractionHand.MAIN_HAND, true);
                         player.attack(chosen);
                         if (!chosen.isAlive()) {
@@ -344,11 +345,8 @@ public final class InteractionCapabilities {
                 return false;
             }
 
-            if ((!player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D))
-                    || (elapsed > 10L && player.onGround())) {
-                if (!player.onGround() && player.fallDistance <= 0.0F) {
-                    player.fallDistance = 0.25F;
-                }
+            if ((!player.onGround() && player.fallDistance > 0.0F)
+                    || (elapsed > 14L && player.onGround())) {
                 player.swing(InteractionHand.MAIN_HAND, true);
                 player.attack(chosen);
                 return true;
@@ -616,14 +614,12 @@ public final class InteractionCapabilities {
             }
 
             // 按原版武器攻击蓄力条（>= 0.9）且在原版 3D 实体触及距离内（眼睛到目标 AABB 最近点 <= entityInteractionRange）触发挥砍
-            boolean falling = !player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D);
+            // 跳劈严格等待真实下落段（!onGround && fallDistance > 0），100% 走原版自然暴击判定，不篡改 fallDistance
+            boolean falling = !player.onGround() && player.fallDistance > 0.0F;
             if (eyeReach <= maxReach && charge >= 0.9F) {
                 if (jumpCrit && player.onGround()) {
                     player.jumpFromGround();
                 } else if (!jumpCrit || falling) {
-                    if (falling && player.fallDistance <= 0.0F) {
-                        player.fallDistance = 0.25F;
-                    }
                     player.swing(InteractionHand.MAIN_HAND, true);
                     player.attack(target);
                 }

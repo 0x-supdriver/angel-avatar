@@ -17,6 +17,7 @@ import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import com.angelavatar.mods.compat.model.ModelLoaderBridges;
@@ -275,6 +276,27 @@ public final class GameInteractionHelper {
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * 计算眼睛位置到目标 3D 碰撞箱的最短距离（与原版 {@code Player#entityInteractionRange} / 方块触及判定一致）。
+     */
+    public static double eyeDistanceToBox(Vec3 eye, AABB box) {
+        double dx = Math.max(0.0D, Math.max(box.minX - eye.x, eye.x - box.maxX));
+        double dy = Math.max(0.0D, Math.max(box.minY - eye.y, eye.y - box.maxY));
+        double dz = Math.max(0.0D, Math.max(box.minZ - eye.z, eye.z - box.maxZ));
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /**
+     * 检查假人眼睛到目标方块 1×1×1 包围盒的最短距离是否在原版方块触及距离内（默认 4.5 格）。
+     */
+    public static boolean isWithinBlockReach(AngelFakePlayer player, BlockPos pos) {
+        if (player == null || pos == null) {
+            return false;
+        }
+        double reach = player.blockInteractionRange();
+        return eyeDistanceToBox(player.getEyePosition(), new AABB(pos)) <= reach;
     }
 
     /**

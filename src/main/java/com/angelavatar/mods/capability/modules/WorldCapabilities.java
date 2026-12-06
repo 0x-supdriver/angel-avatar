@@ -139,8 +139,8 @@ public final class WorldCapabilities {
             int y = ((Number) args.get("y")).intValue();
             int z = ((Number) args.get("z")).intValue();
             BlockPos pos = new BlockPos(x, y, z);
-            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
-                return CapabilityResult.failed("目标方块距离超过 5 格。");
+            if (!GameInteractionHelper.isWithinBlockReach(player, pos)) {
+                return CapabilityResult.failed("目标方块超出原版触及距离（4.5 格），请先用 move 走近。");
             }
             Level level = player.level();
             BlockState state = level.getBlockState(pos);
@@ -161,7 +161,7 @@ public final class WorldCapabilities {
                 return true;
             }
             Level level = player.level();
-            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
+            if (!GameInteractionHelper.isWithinBlockReach(player, pos)) {
                 level.destroyBlockProgress(player.getId(), pos, -1);
                 return true;
             }
@@ -229,8 +229,8 @@ public final class WorldCapabilities {
             int y = ((Number) args.get("y")).intValue();
             int z = ((Number) args.get("z")).intValue();
             BlockPos pos = new BlockPos(x, y, z);
-            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
-                return CapabilityResult.failed("目标位置距离超过 5 格。");
+            if (!GameInteractionHelper.isWithinBlockReach(player, pos)) {
+                return CapabilityResult.failed("目标位置超出原版触及距离（4.5 格），请先用 move 走近。");
             }
             Level level = player.level();
             if (!level.getBlockState(pos).canBeReplaced()) {
@@ -256,7 +256,7 @@ public final class WorldCapabilities {
                 return true;
             }
             Level level = player.level();
-            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D || !level.getBlockState(pos).canBeReplaced()) {
+            if (!GameInteractionHelper.isWithinBlockReach(player, pos) || !level.getBlockState(pos).canBeReplaced()) {
                 return true;
             }
             var supportOpt = RealisticBlockHelper.findSupportFace(level, pos);
@@ -427,8 +427,8 @@ public final class WorldCapabilities {
             int y = ((Number) args.get("y")).intValue();
             int z = ((Number) args.get("z")).intValue();
             BlockPos pos = new BlockPos(x, y, z);
-            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
-                return CapabilityResult.failed("目标容器距离过远（超过 5 格）。");
+            if (!GameInteractionHelper.isWithinBlockReach(player, pos)) {
+                return CapabilityResult.failed("目标容器超出原版触及距离（4.5 格），请先用 move 走近。");
             }
             var be = player.level().getBlockEntity(pos);
             if (!(be instanceof net.minecraft.world.Container container)
@@ -533,8 +533,8 @@ public final class WorldCapabilities {
         int y = ((Number) args.get("y")).intValue();
         int z = ((Number) args.get("z")).intValue();
         BlockPos pos = new BlockPos(x, y, z);
-        if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
-            return CapabilityResult.failed("目标熔炉距离过远（超过 5 格）。");
+        if (!GameInteractionHelper.isWithinBlockReach(player, pos)) {
+            return CapabilityResult.failed("目标熔炉超出原版触及距离（4.5 格），请先用 move 走近。");
         }
         var be = player.level().getBlockEntity(pos);
         if (!(be instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity furnace)) {
