@@ -91,7 +91,7 @@ public final class WorldCapabilities {
                 CapabilityChannel.HAND,
                 true,
                 true,
-                15,
+                5,
                 List.of(
                         ParamSchema.required("x", ParamSchema.ParamType.INT, "-30000000..30000000"),
                         ParamSchema.required("y", ParamSchema.ParamType.INT, "-64..320"),
@@ -99,7 +99,7 @@ public final class WorldCapabilities {
                         ParamSchema.optional("item", ParamSchema.ParamType.STRING, ""),
                         ParamSchema.optional("count", ParamSchema.ParamType.INT, 0, "0..64")
                 ),
-                WorldCapabilities::handleStoreItems
+                new StoreItemsHandler()
         ));
 
         registry.register(new Capability(
@@ -110,7 +110,7 @@ public final class WorldCapabilities {
                 CapabilityChannel.HAND,
                 true,
                 true,
-                15,
+                0,
                 List.of(
                         ParamSchema.required("x", ParamSchema.ParamType.INT, "-30000000..30000000"),
                         ParamSchema.required("y", ParamSchema.ParamType.INT, "-64..320"),
@@ -412,60 +412,115 @@ public final class WorldCapabilities {
         }
     }
 
-    /** 仅存不取：向指定箱子/木桶存入指定物品或主手物品（带转头与挥手动画）。 */
-    private static CapabilityResult handleStoreItems(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-        AngelFakePlayer player = ctx.fakePlayer();
-        if (player == null) {
-            return CapabilityResult.failed("假人未上线。");
+    /** 仅存不取：向指定箱子/木桶存入指定物品或主手物品（带完整开箱动画 -> 停留 10t 存入 -> 关箱动画）。 */
+    private static final class StoreItemsHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_POS = "store_pos";
+        private static final String KEY_CLOSE_TICK = "store_close_tick";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            int x = ((Number) args.get("x")).intValue();
+            int y = ((Number) args.get("y")).intValue();
+            int z = ((Number) args.get("z")).intValue();
+            BlockPos pos = new BlockPos(x, y, z);
+            if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
+                return CapabilityResult.failed("目标容器距离过远（超过 5 格）。");
+            }
+            var be = player.level().getBlockEntity(pos);
+            if (!(be instanceof net.minecraft.world.Container container)
+                    || be instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity) {
+                return CapabilityResult.failed("目标位置不是可存入的箱子或木桶（熔炉请使用 use_furnace）。");
+            }
+            String query = args.get("item") != null ? String.valueOf(args.get("item")).trim().toLowerCase() : "";
+            int reqCount = args.get("count") instanceof Number n ? Math.max(0, n.intValue()) : 0;
+
+            Inventory inv = player.getInventory();
+            int slot = query.isEmpty() ? inv.getSelectedSlot() : findMatchingSlot(inv, query);
+            if (slot < 0 || inv.getItem(slot).isEmpty()) {
+                return CapabilityResult.failed(query.isEmpty() ? "主手为空，无法存入。" : "背包中未找到匹配 \"" + query + "\" 的物品。");
+            }
+
+            float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), Vec3.atCenterOf(pos));
+            GameInteractionHelper.applyLook(player, angles[0], angles[1]);
+            player.swing(InteractionHand.MAIN_HAND, true);
+
+            ItemStack src = inv.getItem(slot);
+            int toMove = (reqCount <= 0 || reqCount >= src.getCount()) ? src.getCount() : reqCount;
+            ItemStack moving = src.split(toMove);
+            String itemName = moving.getHoverName().getString();
+
+            ItemStack leftover = insertIntoContainer(container, moving);
+            container.setChanged();
+
+            int moved = toMove - leftover.getCount();
+            if (!leftover.isEmpty()) {
+                if (src.isEmpty()) {
+                    inv.setItem(slot, leftover);
+                } else {
+                    src.grow(leftover.getCount());
+                }
+            }
+            inv.setChanged();
+            if (moved <= 0) {
+                return CapabilityResult.failed("目标容器已满，无法存入 " + itemName + "。");
+            }
+
+            // 播放原版开箱动画与音效，10 tick 后自动合上箱盖
+            playContainerVisual(player.level(), pos, true);
+            task.putState(KEY_POS, pos);
+            task.putState(KEY_CLOSE_TICK, ctx.gameTime() + 10L);
+            return CapabilityResult.accepted(task.uuid(),
+                    "已向 (" + x + "," + y + "," + z + ") 存入 " + itemName + " x" + moved + "。");
         }
-        int x = ((Number) args.get("x")).intValue();
-        int y = ((Number) args.get("y")).intValue();
-        int z = ((Number) args.get("z")).intValue();
-        BlockPos pos = new BlockPos(x, y, z);
-        if (player.distanceToSqr(Vec3.atCenterOf(pos)) > 25.0D) {
-            return CapabilityResult.failed("目标容器距离过远（超过 5 格）。");
-        }
-        var be = player.level().getBlockEntity(pos);
-        if (!(be instanceof net.minecraft.world.Container container)
-                || be instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity) {
-            return CapabilityResult.failed("目标位置不是可存入的箱子或木桶（熔炉请使用 use_furnace）。");
-        }
-        String query = args.get("item") != null ? String.valueOf(args.get("item")).trim().toLowerCase() : "";
-        int reqCount = args.get("count") instanceof Number n ? Math.max(0, n.intValue()) : 0;
 
-        Inventory inv = player.getInventory();
-        int slot = query.isEmpty() ? inv.getSelectedSlot() : findMatchingSlot(inv, query);
-        if (slot < 0 || inv.getItem(slot).isEmpty()) {
-            return CapabilityResult.failed(query.isEmpty() ? "主手为空，无法存入。" : "背包中未找到匹配 \"" + query + "\" 的物品。");
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            Long closeTick = task.getState(KEY_CLOSE_TICK, Long.class);
+            if (player == null || closeTick == null || ctx.gameTime() >= closeTick) {
+                close(player, task);
+                return true;
+            }
+            return false;
         }
 
-        float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), Vec3.atCenterOf(pos));
-        GameInteractionHelper.applyLook(player, angles[0], angles[1]);
-        player.swing(InteractionHand.MAIN_HAND, true);
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            close(ctx.fakePlayer(), task);
+        }
 
-        ItemStack src = inv.getItem(slot);
-        int toMove = (reqCount <= 0 || reqCount >= src.getCount()) ? src.getCount() : reqCount;
-        ItemStack moving = src.split(toMove);
-        String itemName = moving.getHoverName().getString();
-
-        container.startOpen(player);
-        ItemStack leftover = insertIntoContainer(container, moving);
-        container.setChanged();
-        container.stopOpen(player);
-
-        int moved = toMove - leftover.getCount();
-        if (!leftover.isEmpty()) {
-            if (src.isEmpty()) {
-                inv.setItem(slot, leftover);
-            } else {
-                src.grow(leftover.getCount());
+        private static void close(AngelFakePlayer player, Task task) {
+            if (player == null) {
+                return;
+            }
+            BlockPos pos = task.getState(KEY_POS, BlockPos.class);
+            if (pos != null) {
+                playContainerVisual(player.level(), pos, false);
+                task.putState(KEY_POS, null);
             }
         }
-        inv.setChanged();
-        if (moved <= 0) {
-            return CapabilityResult.failed("目标容器已满，无法存入 " + itemName + "。");
+
+        private static void playContainerVisual(Level level, BlockPos pos, boolean open) {
+            BlockState state = level.getBlockState(pos);
+            Block block = state.getBlock();
+            if (block instanceof net.minecraft.world.level.block.BarrelBlock) {
+                if (state.hasProperty(net.minecraft.world.level.block.BarrelBlock.OPEN)) {
+                    level.setBlock(pos, state.setValue(net.minecraft.world.level.block.BarrelBlock.OPEN, open), 3);
+                }
+                level.playSound(null, pos,
+                        open ? net.minecraft.sounds.SoundEvents.BARREL_OPEN : net.minecraft.sounds.SoundEvents.BARREL_CLOSE,
+                        net.minecraft.sounds.SoundSource.BLOCKS, 0.5F, level.getRandom().nextFloat() * 0.1F + 0.9F);
+            } else {
+                level.blockEvent(pos, block, 1, open ? 1 : 0);
+                level.playSound(null, pos,
+                        open ? net.minecraft.sounds.SoundEvents.CHEST_OPEN : net.minecraft.sounds.SoundEvents.CHEST_CLOSE,
+                        net.minecraft.sounds.SoundSource.BLOCKS, 0.5F, level.getRandom().nextFloat() * 0.1F + 0.9F);
+            }
         }
-        return CapabilityResult.success("已向 (" + x + "," + y + "," + z + ") 存入 " + itemName + " x" + moved + "。");
     }
 
     /** 熔炉交互（原料不校验，模拟萌新自由尝试；上报燃烧状态与烧制进度）。 */

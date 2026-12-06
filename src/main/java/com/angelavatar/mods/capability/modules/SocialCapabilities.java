@@ -605,11 +605,18 @@ public final class SocialCapabilities {
 
         private static void openContainerVisual(AngelFakePlayer player, net.minecraft.core.BlockPos pos) {
             var level = player.level();
-            var be = level.getBlockEntity(pos);
-            if (be instanceof net.minecraft.world.Container container) {
-                container.startOpen(player);
-            } else if (be instanceof net.minecraft.world.level.block.entity.EnderChestBlockEntity ec) {
-                ec.startOpen(player);
+            var state = level.getBlockState(pos);
+            var block = state.getBlock();
+            if (block instanceof net.minecraft.world.level.block.BarrelBlock) {
+                if (state.hasProperty(net.minecraft.world.level.block.BarrelBlock.OPEN)) {
+                    level.setBlock(pos, state.setValue(net.minecraft.world.level.block.BarrelBlock.OPEN, true), 3);
+                }
+                level.playSound(null, pos, net.minecraft.sounds.SoundEvents.BARREL_OPEN,
+                        net.minecraft.sounds.SoundSource.BLOCKS, 0.5F, level.getRandom().nextFloat() * 0.1F + 0.9F);
+            } else {
+                level.blockEvent(pos, block, 1, 1);
+                level.playSound(null, pos, net.minecraft.sounds.SoundEvents.CHEST_OPEN,
+                        net.minecraft.sounds.SoundSource.BLOCKS, 0.5F, level.getRandom().nextFloat() * 0.1F + 0.9F);
             }
         }
 
@@ -619,11 +626,19 @@ public final class SocialCapabilities {
             }
             var openPos = task.getState(KEY_OPEN_POS, net.minecraft.core.BlockPos.class);
             if (openPos != null) {
-                var be = player.level().getBlockEntity(openPos);
-                if (be instanceof net.minecraft.world.Container container) {
-                    container.stopOpen(player);
-                } else if (be instanceof net.minecraft.world.level.block.entity.EnderChestBlockEntity ec) {
-                    ec.stopOpen(player);
+                var level = player.level();
+                var state = level.getBlockState(openPos);
+                var block = state.getBlock();
+                if (block instanceof net.minecraft.world.level.block.BarrelBlock) {
+                    if (state.hasProperty(net.minecraft.world.level.block.BarrelBlock.OPEN)) {
+                        level.setBlock(openPos, state.setValue(net.minecraft.world.level.block.BarrelBlock.OPEN, false), 3);
+                    }
+                    level.playSound(null, openPos, net.minecraft.sounds.SoundEvents.BARREL_CLOSE,
+                            net.minecraft.sounds.SoundSource.BLOCKS, 0.5F, level.getRandom().nextFloat() * 0.1F + 0.9F);
+                } else {
+                    level.blockEvent(openPos, block, 1, 0);
+                    level.playSound(null, openPos, net.minecraft.sounds.SoundEvents.CHEST_CLOSE,
+                            net.minecraft.sounds.SoundSource.BLOCKS, 0.5F, level.getRandom().nextFloat() * 0.1F + 0.9F);
                 }
                 task.putState(KEY_OPEN_POS, null);
             }

@@ -90,7 +90,7 @@ public final class InventoryCapabilities {
         registry.register(new Capability(
                 ID_PICKUP_ITEM,
                 "pickup_item",
-                "主动走向并拾取地面指定掉落物（平时不会自动乱捡地上物品；遇到玩家扔的腐肉等可先判断要不要捡或吐槽）",
+                "主动走向并拾取远处指定掉落物（平时不会自动跑去捡东西，仅靠近脚边按原版玩家规则自然吸取）",
                 CapabilityChannel.LOCOMOTION,
                 true,
                 true,
@@ -394,7 +394,6 @@ public final class InventoryCapabilities {
             }
             double dist = player.position().distanceTo(target.position());
             if (dist <= 2.0D) {
-                player.allowPickupForTicks(10L);
                 ItemStack stack = target.getItem();
                 int count = stack.getCount();
                 if (player.getInventory().add(stack.copy())) {
