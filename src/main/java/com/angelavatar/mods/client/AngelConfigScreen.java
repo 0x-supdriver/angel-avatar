@@ -314,8 +314,9 @@ public final class AngelConfigScreen extends Screen {
         y = addSectionHeader(left, y, w, "── 交互与权限 ──");
         addScrollTriToggle(left, y, half, "睡觉人数豁免", overrideDraft.exemptFromSleepRatio, globalDraft.exemptFromSleepRatio(),
                 v -> overrideDraft.exemptFromSleepRatio = v);
-        addScrollCycleBtn(left + half + 8, y, half,
-                "背包权限: " + (overrideDraft.playerInventoryAccess == null
+        y += row;
+        addScrollCycleBtn(left, y, w,
+                "普通玩家背包权限: " + (overrideDraft.playerInventoryAccess == null
                         ? "§7继承(" + accessLabel(globalDraft.playerInventoryAccess()) + ")"
                         : "§e" + accessLabel(overrideDraft.playerInventoryAccess)),
                 () -> {
@@ -493,8 +494,9 @@ public final class AngelConfigScreen extends Screen {
         y = addSectionHeader(left, y, w, "── 交互与权限 ──");
         addScrollToggle(left, y, half, "睡觉人数豁免", globalDraft.exemptFromSleepRatio(),
                 v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, v, null, null, null));
-        addScrollCycleBtn(left + half + 8, y, half,
-                "玩家背包权限: " + accessLabel(globalDraft.playerInventoryAccess()),
+        y += row;
+        addScrollCycleBtn(left, y, w,
+                "普通玩家背包权限: " + accessLabel(globalDraft.playerInventoryAccess()),
                 () -> {
                     String next = switch (globalDraft.playerInventoryAccess()) {
                         case BehaviorConfig.INV_READ_WRITE -> BehaviorConfig.INV_READ_ONLY;
@@ -790,17 +792,18 @@ public final class AngelConfigScreen extends Screen {
     private void addScrollOverrideNumeric(int left, int baseY, int w, String label, boolean overridden, String valText,
                                           Runnable onMinus, Runnable onPlus, Runnable onReset) {
         scrollTexts.add(new ScrollText(left + 2, baseY + 5, label, 0xFFE8E8E8, false));
-        int resetX = left + w - 22;
+        int resetW = 34;
+        int resetX = left + w - resetW;
         int plusX = resetX - 24;
         int minusX = plusX - 24;
         String prefix = overridden ? "§e" : "§7";
-        scrollTexts.add(new ScrollText(minusX - 88, baseY + 5, prefix + valText, 0xFFFFFFFF, false));
+        scrollTexts.add(new ScrollText(minusX - 80, baseY + 5, prefix + valText, 0xFFFFFFFF, false));
         addScrollWidget(Button.builder(Component.literal("-"), b -> { onMinus.run(); rebuildWidgets(); })
                 .bounds(minusX, listTop + baseY, 22, 18).build(), baseY);
         addScrollWidget(Button.builder(Component.literal("+"), b -> { onPlus.run(); rebuildWidgets(); })
                 .bounds(plusX, listTop + baseY, 22, 18).build(), baseY);
-        Button resetBtn = Button.builder(Component.literal("↺"), b -> { onReset.run(); rebuildWidgets(); })
-                .bounds(resetX, listTop + baseY, 22, 18).build();
+        Button resetBtn = Button.builder(Component.literal("重置"), b -> { onReset.run(); rebuildWidgets(); })
+                .bounds(resetX, listTop + baseY, resetW, 18).build();
         resetBtn.active = overridden;
         addScrollWidget(resetBtn, baseY);
     }
