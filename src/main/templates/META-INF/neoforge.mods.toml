@@ -29,8 +29,8 @@ displayName="${mod_name}" #mandatory
 # A URL for the "homepage" for this mod, displayed in the mod UI
 displayURL="https://github.com/0x-supdriver/angel-avatar"
 
-# A file name (in the root of the mod JAR) containing a logo for display
-logoFile="icon.png" #optional
+# Square icon displayed in the mod list and details UI (NeoForge 26.1+ replaces deprecated logoFile)
+iconFile="icon.png" #optional
 
 # A text field displayed in the mod UI
 credits="Yes Steve Model; Fox Model Loader: Revival; Carpet Mod (MIT)"
@@ -39,6 +39,8 @@ authors="supdriver"
 
 # The description text for the mod (multi line!) (#mandatory)
 description='''
+Connect AstrBot AI agents into Minecraft as high-realism fake players with 33 action primitives, zero-latency local self-defense, and token-thrifty world telemetry. Supports optional 3D models via Yes Steve Model (YSM) or Fox Model Loader: Revival, gracefully falling back to 2D skins when neither is installed.
+
 把 AstrBot 的机器人接入 Minecraft：按配置生成高拟真假玩家作为机器人在游戏里的化身身体，提供 33 项动作原语、零延迟本地保命与低 Token 环境采集。支持可选安装 Yes Steve Model (YSM) 或 Fox Model Loader: Revival 渲染 3D 模型，未安装时自动降级为 2D 皮肤。
 '''
 
