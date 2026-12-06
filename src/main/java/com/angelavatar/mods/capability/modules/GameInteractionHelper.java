@@ -138,20 +138,24 @@ public final class GameInteractionHelper {
             return false;
         }
 
-        // 前方 1 格障碍自动跳跃检测（交由后续 doTick -> travel 统一做单次原版物理步进，避免重复位移导致瞬移感）
-        BlockPos frontFoot = BlockPos.containing(nextX, Math.floor(pos.y), nextZ);
+        // 前方 1 格障碍自动跳跃检测：探测点必须超出玩家 0.3 格碰撞箱半径（0.48 格），否则贴墙走时 nextX 仍在当前格内永远检测不到台阶
+        double dirX = dx / horizDist;
+        double dirZ = dz / horizDist;
+        double probeDist = Math.max(0.48D, step + 0.32D);
+        BlockPos frontFoot = BlockPos.containing(pos.x + dirX * probeDist, Math.floor(pos.y), pos.z + dirZ * probeDist);
         BlockPos frontHead = frontFoot.above();
         BlockPos frontAboveHead = frontHead.above();
         boolean footBlocked = !level.getBlockState(frontFoot).getCollisionShape(level, frontFoot).isEmpty();
         boolean headClear = level.getBlockState(frontHead).getCollisionShape(level, frontHead).isEmpty()
                 && level.getBlockState(frontAboveHead).getCollisionShape(level, frontAboveHead).isEmpty();
+        boolean stepUpWaypoint = target.y > pos.y + 0.45D && horizDist < 1.6D;
 
         player.setSprinting(sprint && !player.isShiftKeyDown());
         Vec3 curMotion = player.getDeltaMovement();
         double vy = curMotion.y;
         boolean inAir = !player.onGround() && !player.onClimbable() && !player.isInWater();
         // 空中受击或高速击退飞行阶段：完整保留原版击退抛物线，绝不以水平牵引覆盖动量
-        if (inAir && (player.hurtTime > 0 || Math.hypot(curMotion.x, curMotion.z) > 0.22D)) {
+        if (inAir && (player.hurtTime > 0 || Math.hypot(curMotion.x, curMotion.z) > 0.28D)) {
             return true;
         }
         if (player.onClimbable()) {
@@ -168,13 +172,13 @@ public final class GameInteractionHelper {
             if (target.y >= pos.y - 0.2D || player.getAirSupply() < 120) {
                 vy = Math.max(vy, 0.08D);
             }
-        } else if (footBlocked && headClear && player.onGround()) {
+        } else if ((footBlocked || player.horizontalCollision || stepUpWaypoint) && headClear && player.onGround()) {
             vy = 0.42D; // 原版跳跃初速度
             player.setOnGround(false);
         } else if (inAir) {
-            // 普通空中仅允许极弱空气微调，杜绝诡异空中平移/反重力拉回
-            vx = curMotion.x * 0.94D + vx * 0.06D;
-            vz = curMotion.z * 0.94D + vz * 0.06D;
+            // 主动起跳跨台阶时保留原版按住 W 的空中前推力，避免撞墙清零水平速度后原地垂直起跳上不去
+            vx = curMotion.x * 0.55D + vx * 0.45D;
+            vz = curMotion.z * 0.55D + vz * 0.45D;
         }
         player.setDeltaMovement(vx, vy, vz);
         // 若 HEAD 通道当前无独立 look_at/look_dir 任务占领，则平滑将头和身体转向前进方向，避免“螃蟹横移”
