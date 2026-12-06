@@ -408,6 +408,19 @@ public final class LocalAStarPathfinder {
 
         public void stepTowards(com.angelavatar.mods.entity.AngelFakePlayer player,
                                 Vec3 targetPos, boolean obstructed, boolean sprint, long gameTime) {
+            // 若 LOCOMOTION 通道正在执行不可打断的保命/搭柱任务（pillar_up / bury_shelter / seal_entrance），
+            // 其它通道（如 HAND 的 attack / frenzy_attack / use_item）禁止抢夺位移，避免把假人从柱子上推下去
+            var capSet = player.getCapabilitySet();
+            if (capSet != null) {
+                for (var running : capSet.runtime().currentTasks()) {
+                    var capOpt = capSet.registry().findById(running.capabilityId());
+                    if (capOpt.isPresent()
+                            && capOpt.get().channel() == com.angelavatar.mods.capability.CapabilityChannel.LOCOMOTION
+                            && !capOpt.get().interruptible()) {
+                        return;
+                    }
+                }
+            }
             if (pendingFuture != null && pendingFuture.isDone()) {
                 try {
                     List<Vec3> computed = pendingFuture.getNow(List.of());

@@ -80,8 +80,7 @@ public final class TelemetryCollectors {
         return switch (target) {
             case "pose" -> collectPose(fake);
             case "vitals" -> collectVitals(fake);
-            case "runtime" -> fake.getCapabilitySet()
-                    .exportRuntimeStateForModel(fake.level().getGameTime(), consumeDoneTasks);
+            case "runtime" -> collectRuntime(fake, consumeDoneTasks);
             case "hands" -> collectHands(fake);
             case "hotbar" -> collectHotbar(fake);
             case "inventory" -> collectInventory(fake);
@@ -90,6 +89,44 @@ public final class TelemetryCollectors {
             case "sight_player" -> collectSightPlayers(fake);
             default -> null;
         };
+    }
+
+    public static Map<String, Object> collectRuntime(AngelFakePlayer fake, boolean consumeDoneTasks) {
+        Map<String, Object> state = new LinkedHashMap<>(
+                fake.getCapabilitySet().exportRuntimeStateForModel(fake.level().getGameTime(), consumeDoneTasks));
+        // 若当前运行中的动作原语带有 target（玩家或生物），随高频 runtime 上报同步刷新目标实时坐标、距离、高度差与视线状态
+        List<Map<String, Object>> activeTargets = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        for (var task : fake.getCapabilitySet().runtime().currentTasks()) {
+            Object rawTarget = task.args().get("target");
+            if (rawTarget == null) {
+                rawTarget = task.args().get("target_player");
+            }
+            if (rawTarget == null) {
+                continue;
+            }
+            String targetKey = String.valueOf(rawTarget).trim();
+            if (targetKey.isEmpty() || !seen.add(targetKey.toLowerCase())) {
+                continue;
+            }
+            var entityOpt = com.angelavatar.mods.capability.modules.GameInteractionHelper.findEntity(fake, targetKey);
+            if (entityOpt.isPresent()) {
+                Entity e = entityOpt.get();
+                if (e.isAlive() && e.level() == fake.level()) {
+                    Map<String, Object> info = new LinkedHashMap<>();
+                    info.put("name", e.getName().getString());
+                    info.put("pos", List.of(round1(e.getX()), round1(e.getY()), round1(e.getZ())));
+                    info.put("dist", round1(e.distanceTo(fake)));
+                    info.put("dy", round1(e.getY() - fake.getY()));
+                    info.put("los", fake.hasLineOfSight(e));
+                    activeTargets.add(info);
+                }
+            }
+        }
+        if (!activeTargets.isEmpty()) {
+            state.put("active_targets", activeTargets);
+        }
+        return state;
     }
 
     public static Map<String, Object> collectPose(AngelFakePlayer fake) {
