@@ -5,8 +5,6 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 
-import com.micaftic.morpher.capability.ModelInfoCapability;
-import com.micaftic.morpher.neoforge.NeoForgeCapabilityTypes;
 import com.mojang.logging.LogUtils;
 
 import net.minecraft.core.BlockPos;
@@ -20,8 +18,8 @@ import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.fml.ModList;
 
+import com.angelavatar.mods.compat.model.ModelLoaderBridges;
 import com.angelavatar.mods.entity.AngelFakePlayer;
 
 /**
@@ -32,7 +30,6 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
 public final class GameInteractionHelper {
 
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final String FOX_MOD_ID = "foxmodelloader";
 
     /** 无摔落保护时原版不会摔伤的安全跌落高度（格）。 */
     public static final int BASE_SAFE_FALL_BLOCKS = 3;
@@ -257,38 +254,14 @@ public final class GameInteractionHelper {
     }
 
     /**
-     * 通过 Fox {@code MODEL_INFO} attachment 触发假人表情/动画（隔离 Fox 依赖）。
+     * 通过当前生效的可选模型加载器桥接触发假人表情/动画（YSM / Fox，未安装时安全返回 false）。
      */
     public static boolean playFoxEmote(AngelFakePlayer player, String animName) {
-        if (player == null || animName == null || animName.isBlank()) {
-            return false;
-        }
-        if (!ModList.get().isLoaded(FOX_MOD_ID)) {
-            LOGGER.warn("未加载 Fox Model Loader，无法播放表情动画: {}", animName);
-            return false;
-        }
-        try {
-            ModelInfoCapability cap = player.getData(NeoForgeCapabilityTypes.MODEL_INFO);
-            cap.playAnimation(player, animName);
-            cap.markDirty();
-            return true;
-        } catch (RuntimeException | LinkageError e) {
-            LOGGER.warn("调用 Fox 播放动画 {} 失败：{}", animName, e.toString());
-            return false;
-        }
+        return ModelLoaderBridges.active().playEmote(player, animName);
     }
 
-    /** 停止 Fox 当前播放的表情/动画。 */
+    /** 停止当前可选模型加载器播放的表情/动画。 */
     public static void stopFoxEmote(AngelFakePlayer player) {
-        if (player == null || !ModList.get().isLoaded(FOX_MOD_ID)) {
-            return;
-        }
-        try {
-            ModelInfoCapability cap = player.getData(NeoForgeCapabilityTypes.MODEL_INFO);
-            cap.stopAnimation(player);
-            cap.markDirty();
-        } catch (RuntimeException | LinkageError e) {
-            LOGGER.warn("调用 Fox 停止动画失败：{}", e.toString());
-        }
+        ModelLoaderBridges.active().stopEmote(player);
     }
 }

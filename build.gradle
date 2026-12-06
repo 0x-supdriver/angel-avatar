@@ -125,9 +125,11 @@ configurations {
 }
 
 dependencies {
-    // Fox Model Loader: Revival (CurseForge project 1729309, file 9074964 = 2.0, NeoForge 26.1.x).
+    // 可选 3D 模型加载器兼容：
+    // - Yes Steve Model (yes_steve_model) 通过零编译依赖的 /ysm 指令软桥接接入，无需引入闭源 jar；
+    // - Fox Model Loader: Revival (foxmodelloader) 仅作为 compileOnly 编译可选兼容桥接 FoxModelBridge，
+    //   默认不在 localRuntime 强制拉入，方便本地验证零前置 2D 皮肤裸跑（需要测 YSM 或 Fox 时放入 run/mods/ 即可）。
     compileOnly "curse.maven:fox-model-loader-revival-1729309:9074964"
-    localRuntime "curse.maven:fox-model-loader-revival-1729309:9074964"
 
     // YAML 配置解析
     implementation 'org.yaml:snakeyaml:2.2'

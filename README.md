@@ -4,22 +4,22 @@
 
 ## 核心特性
 
-- **高拟真假人 & 三级皮肤降级**：完整模拟饥饿、自然回血、护甲、药水、氧气与掉落物拾取；支持 Fox Model Loader（YSM 3D 模型）→ `2d_skin_id` → 内置默认皮肤自动降级；`player_id`（1–16 位 `[A-Za-z0-9_]`）与中文 `display_name` 彻底分离。
+- **高拟真假人 & 可选 3D 模型与皮肤降级**：完整模拟饥饿、自然回血、护甲、药水、氧气与掉落物拾取；**零强制模型前置**，支持可选安装 **Yes Steve Model (YSM)**（主推）或 **Fox Model Loader: Revival**（向后兼容）渲染 3D 模型，未安装时自动降级为 `2d_skin_id` → 内置默认皮肤；`player_id`（1–16 位 `[A-Za-z0-9_]`）与中文 `display_name` 彻底分离。
 - **33 项内置能力 + 本地自主算法**：覆盖移动、视线、交互、背包、战斗（自适应放风筝与跳劈）、挖放方块、自动钓鱼、坐船划行，以及**主线程体素快照 + 后台异步 3D A\* 寻路**（支持绕墙、边缘自动潜行、低价值方块搭桥/垫脚）与**低血量受击零延迟本地保命反射**（堵洞 / 垫高 / 挖三填一）。
 - **低 Token 可配置数据采集**：通过 `telemetry.yml` 自由组合定时、变更与主动查询（`query` / `query_result`），内置限速、防抖、去重与空闲退避降级。
 - **按需软兼容**：自动适配 `tpa_anywhere`、`warputils` 传送指令及 `curios` 死亡保留饰品，未安装时零依赖、零开销。
 
 ## 快速开始
 
-1. 安装前置模组 **Fox Model Loader: Revival**（`>= 2.0`）。
+1. **（可选）** 如需 3D 模型渲染，安装 **Yes Steve Model (YSM)**（推荐，MC 26.1.2 NeoForge）或 **Fox Model Loader: Revival**；不安装也能直接以 2D 皮肤启动运行。
 2. 将 [template/common/](./template/common/)（或联调用 [template/debug/](./template/debug/)）中的配置文件复制到服务端的 `config/angelavatar/`：
    - `common.yml`：血量上限、PVP、无敌、死亡保留物品栏、无人自动下线分钟数、默认 WS Token
    - `models.yml`：假人实例清单与 WS 地址
    - `telemetry.yml`：数据采集与限速退避策略（缺失自动生成）
    - `behavior.yml`：本地自主 AI 策略（均衡/保守/激进/建筑服防破坏，缺失自动生成）
-3. 常用管理员指令（OP2，全参数支持 Tab 自动补全）：
-   - `/angela models [page]`：分页查看服务端 Fox 模型库当前可用的全部 YSM 模型 ID
-   - `/angela set <player_id> apply_model [model_name]`：应用配置中（或临时指定）的 YSM 模型
+3. 常用管理员指令（OP2，全参数支持 Tab 自动补全，完整用法见 [命令手册](./docs/命令手册.md)）：
+   - `/angela models [page]`：分页查看当前生效模型加载器（YSM / Fox）服务端可用的 3D 模型 ID
+   - `/angela set <player_id> apply_model [model_name]`：应用配置中（或临时指定）的 3D 模型
    - `/angela set <player_id> online | offline`：手动上线/下线（自动保存原地坐标）
    - `/angela set <player_id> bridge status | reconnect`：查看/重连 WS 桥接
    - `/angela set <player_id> <action> <act> [args...]`：直接执行/控制假人能力
@@ -35,7 +35,7 @@
 python3 scripts/test_server_v02.py --groups all
 ```
 
-更多文档见 [第三方 AI 接入指南](./docs/AI_INTEGRATION_GUIDE.md)、[版本手册](./docs/版本手册.md)、[服务端自动化测试指南](./docs/服务端自动化测试指南.md) 与 [模组介绍](./docs/MOD_DESCRIPTION.md)。
+更多文档见 [命令手册](./docs/命令手册.md)、[第三方 AI 接入指南](./docs/AI_INTEGRATION_GUIDE.md)、[版本手册](./docs/版本手册.md)、[服务端自动化测试指南](./docs/服务端自动化测试指南.md) 与 [模组介绍](./docs/MOD_DESCRIPTION.md)。
 
 ## 许可
 

@@ -33,13 +33,13 @@ displayURL="https://github.com/0x-supdriver/angel-avatar"
 logoFile="icon.png" #optional
 
 # A text field displayed in the mod UI
-credits="Fox Model Loader: Revival; Carpet Mod (MIT)"
+credits="Yes Steve Model; Fox Model Loader: Revival; Carpet Mod (MIT)"
 
 authors="supdriver"
 
 # The description text for the mod (multi line!) (#mandatory)
 description='''
-把 AstrBot 的机器人接入 Minecraft：按配置生成假玩家作为机器人在游戏里的化身身体，由 AstrBot 从外部驱动。模型渲染依赖 Fox Model Loader: Revival。
+把 AstrBot 的机器人接入 Minecraft：按配置生成高拟真假玩家作为机器人在游戏里的化身身体，提供 33 项动作原语、零延迟本地保命与低 Token 环境采集。支持可选安装 Yes Steve Model (YSM) 或 Fox Model Loader: Revival 渲染 3D 模型，未安装时自动降级为 2D 皮肤。
 '''
 
 # 客户端皮肤覆盖 mixin
@@ -83,10 +83,18 @@ config="angelavatar.mixins.json"
     ordering="NONE"
     side="BOTH"
 
-# Fox Model Loader: Revival is required at runtime for model rendering.
+# Yes Steve Model (YSM) is an optional 3D model loader (primary recommendation).
+[[dependencies.${mod_id}]]
+    modId="yes_steve_model"
+    type="optional"
+    versionRange="[2.0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+# Fox Model Loader: Revival is also supported as an optional legacy 3D model loader.
 [[dependencies.${mod_id}]]
     modId="foxmodelloader"
-    type="required"
+    type="optional"
     versionRange="[2.0,)"
     ordering="AFTER"
     side="BOTH"

@@ -152,21 +152,9 @@ public final class FakeAvatarSpawner {
             freshInv.setItem(i, savedInv.get(i));
         }
 
-        // 将目标模型写入新实体并同步
-        com.micaftic.morpher.capability.ModelInfoCapability.get(fresh).ifPresent(cap -> {
-            if (appliedModelId != null && !appliedModelId.isBlank()) {
-                String tex = com.micaftic.morpher.model.ServerModelManager.resolveTextureOrDefault(appliedModelId, "default");
-                cap.setModelAndTexture(appliedModelId, tex != null ? tex : "default");
-                cap.setDisabled(false);
-                cap.setMandatory(true);
-            } else {
-                cap.setDisabled(true);
-            }
-            cap.markDirty();
-            fresh.syncData(com.micaftic.morpher.neoforge.NeoForgeCapabilityTypes.MODEL_INFO.get());
-            cap.createSyncMessage(fresh, true).ifPresent(
-                    com.micaftic.morpher.network.NetworkHandler::sendToAll);
-        });
+        // 将目标模型写入新实体并同步（若已加载可选 3D 模型加载器）
+        com.angelavatar.mods.compat.model.ModelLoaderBridges.active()
+                .syncAfterSilentRefresh(server, fresh, appliedModelId);
         AvatarManager.register(fresh);
     }
 
@@ -186,16 +174,8 @@ public final class FakeAvatarSpawner {
             return;
         }
         GameProfile profile = deadPlayer.getGameProfile();
-        String prevModelId = null;
-        String prevTexture = null;
-        boolean prevDisabled = false;
-        var oldCapOpt = com.micaftic.morpher.capability.ModelInfoCapability.get(deadPlayer);
-        if (oldCapOpt.isPresent()) {
-            var oldCap = oldCapOpt.get();
-            prevModelId = oldCap.getModelId();
-            prevTexture = oldCap.getSelectTexture();
-            prevDisabled = oldCap.isDisabled();
-        }
+        var modelBridge = com.angelavatar.mods.compat.model.ModelLoaderBridges.active();
+        var prevSnapshot = modelBridge.captureBeforeRespawn(deadPlayer);
         AvatarManager.unregister(playerId);
         server.getPlayerList().remove(deadPlayer);
 
@@ -230,29 +210,7 @@ public final class FakeAvatarSpawner {
             }
         }
         cleanupLegacyNametagTeam(server);
-        if (prevDisabled) {
-            com.micaftic.morpher.capability.ModelInfoCapability.get(fresh).ifPresent(cap -> {
-                cap.setDisabled(true);
-                cap.markDirty();
-                fresh.syncData(com.micaftic.morpher.neoforge.NeoForgeCapabilityTypes.MODEL_INFO.get());
-            });
-        } else if (prevModelId != null && !prevModelId.isBlank()) {
-            final String keepModel = prevModelId;
-            final String keepTex = (prevTexture != null && !prevTexture.isBlank())
-                    ? prevTexture
-                    : com.micaftic.morpher.model.ServerModelManager.resolveTextureOrDefault(keepModel, "default");
-            com.micaftic.morpher.capability.ModelInfoCapability.get(fresh).ifPresent(cap -> {
-                cap.setModelAndTexture(keepModel, keepTex != null ? keepTex : "default");
-                cap.setDisabled(false);
-                cap.setMandatory(true);
-                cap.markDirty();
-                fresh.syncData(com.micaftic.morpher.neoforge.NeoForgeCapabilityTypes.MODEL_INFO.get());
-                cap.createSyncMessage(fresh, true).ifPresent(
-                        com.micaftic.morpher.network.NetworkHandler::sendToAll);
-            });
-        } else {
-            applyFoxDefaultFallback(fresh, model);
-        }
+        modelBridge.restoreAfterRespawn(server, fresh, model, prevSnapshot);
         AvatarManager.register(fresh);
         LOGGER.info("假人 {}（player_id={}）已以新实体(id={})在出生点复活。",
                 model.displayName(), playerId, fresh.getId());
@@ -316,7 +274,7 @@ public final class FakeAvatarSpawner {
         player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
         player.setHealth(healthLimit);
         cleanupLegacyNametagTeam(server);
-        applyFoxDefaultFallback(player, model);
+        com.angelavatar.mods.compat.model.ModelLoaderBridges.active().onInitialSpawn(player, model);
         AvatarManager.register(player);
 
         LOGGER.info("已生成假人 {}（player_id={}）于 ({}, {}, {})",
@@ -324,26 +282,6 @@ public final class FakeAvatarSpawner {
                 Math.round(player.getX() * 10.0D) / 10.0D,
                 Math.round(player.getY() * 10.0D) / 10.0D,
                 Math.round(player.getZ() * 10.0D) / 10.0D);
-    }
-
-    /**
-     * 若配置的 {@code ysm_model_name} 为空或服务端 Fox 模型库中不存在，则关闭 Fox 默认模型覆盖，
-     * 使底层 2D 皮肤 / 内置问号人皮肤降级能够真正生效。
-     */
-    private static void applyFoxDefaultFallback(AngelFakePlayer player, ModelEntry model) {
-        try {
-            String desired = model.ysmModelName();
-            boolean hasValidModel = desired != null && !desired.isBlank()
-                    && com.micaftic.morpher.model.ServerModelManager.getModelDefinition(desired).isPresent();
-            if (!hasValidModel) {
-                com.micaftic.morpher.capability.ModelInfoCapability.get(player).ifPresent(cap -> {
-                    cap.setDisabled(true);
-                    cap.markDirty();
-                });
-            }
-        } catch (Throwable ignored) {
-            // 容忍离线单元测试或 Fox API 变动
-        }
     }
 
     /** 构造开启全部 7 处皮肤外层（0x7F：帽子/外套/袖子/裤腿/披风）的客户端信息，确保 2D 皮肤第二层正常渲染。 */

@@ -6,9 +6,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import com.micaftic.morpher.capability.ModelInfoCapability;
-import com.micaftic.morpher.fakeplayer.FakePlayerAppearanceService;
-import com.micaftic.morpher.model.ServerModelManager;
+import com.angelavatar.mods.compat.model.ModelLoaderBridge;
+import com.angelavatar.mods.compat.model.ModelLoaderBridges;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -83,8 +82,7 @@ public final class AngelAvatarCommands {
 
     private static final SuggestionProvider<CommandSourceStack> MODEL_NAME_SUGGESTIONS = (ctx, builder) -> {
         try {
-            var names = new java.util.ArrayList<>(ServerModelManager.getServerModelInfo().keySet());
-            names.sort(String::compareTo);
+            var names = ModelLoaderBridges.active().listAvailableModels(ctx.getSource().getServer());
             return SharedSuggestionProvider.suggest(names, builder);
         } catch (Throwable ignored) {
             return builder.buildFuture();
@@ -211,9 +209,10 @@ public final class AngelAvatarCommands {
     }
 
     private static int applyModel(CommandContext<CommandSourceStack> context, String overrideModelName) {
-        ServerPlayer actor = context.getSource().getPlayer();
-        if (actor == null) {
-            context.getSource().sendFailure(Component.literal("该指令只能由玩家执行。"));
+        ModelLoaderBridge bridge = ModelLoaderBridges.active();
+        if (!bridge.isAvailable()) {
+            context.getSource().sendFailure(Component.literal(
+                    "当前服务端未安装可选 3D 模型加载器（Yes Steve Model / Fox Model Loader），假人将保持 2D 皮肤渲染。"));
             return 0;
         }
         String playerId = StringArgumentType.getString(context, "player_id");
@@ -230,40 +229,36 @@ public final class AngelAvatarCommands {
             return 0;
         }
 
-        UUID targetUuid = UUIDUtil.createOfflinePlayerUUID(model.playerId());
-        AvatarManager.findByPlayerId(playerId).ifPresent(fake -> ModelInfoCapability.get(fake).ifPresent(cap -> {
-            cap.setMandatory(false);
-            cap.setDisabled(false);
-            cap.markDirty();
-        }));
-        boolean applied = FakePlayerAppearanceService.apply(actor, targetUuid, targetModel, "-");
+        AngelFakePlayer fake = AvatarManager.findByPlayerId(playerId).orElse(null);
+        boolean applied = bridge.applyModel(context.getSource(), fake, model, targetModel);
         if (applied) {
-            // 原地静默重建实体（不刷进出提示），确保客户端 Fox 渲染器立刻刷新为新模型
-            com.angelavatar.mods.entity.FakeAvatarSpawner.silentRefreshInPlace(
-                    context.getSource().getServer(), playerId, targetModel);
             context.getSource().sendSuccess(
-                    () -> Component.literal("已为假人 " + playerId + " 应用模型 " + targetModel + "。"), true);
+                    () -> Component.literal("已通过 " + bridge.backendName() + " 为假人 " + playerId + " 应用模型 " + targetModel + "。"), true);
         } else {
-            com.angelavatar.mods.entity.FakeAvatarSpawner.silentRefreshInPlace(
-                    context.getSource().getServer(), playerId, "");
             context.getSource().sendFailure(
-                    Component.literal("应用模型 " + targetModel + " 失败，假人 " + playerId + " 已降级保留 2D 皮肤。"));
+                    Component.literal("通过 " + bridge.backendName() + " 应用模型 " + targetModel + " 失败，假人 " + playerId + " 保持现有/2D 皮肤渲染。"));
         }
         return applied ? Command.SINGLE_SUCCESS : 0;
     }
 
-    /** 分页列出服务端 Fox 模型库当前可用的全部 YSM 模型 ID。 */
+    /** 分页列出当前生效的可选模型加载器（YSM / Fox）服务端可用的全部 3D 模型 ID。 */
     private static int listModels(CommandContext<CommandSourceStack> context, int requestedPage) {
+        ModelLoaderBridge bridge = ModelLoaderBridges.active();
+        if (!bridge.isAvailable()) {
+            context.getSource().sendSuccess(() -> Component.literal(
+                    "当前未安装可选 3D 模型加载器（Yes Steve Model / Fox Model Loader），假人使用 2D 皮肤渲染。"), false);
+            return Command.SINGLE_SUCCESS;
+        }
         List<String> ids;
         try {
-            ids = new java.util.ArrayList<>(ServerModelManager.getServerModelInfo().keySet());
-            ids.sort(String::compareTo);
+            ids = bridge.listAvailableModels(context.getSource().getServer());
         } catch (Throwable e) {
-            context.getSource().sendFailure(Component.literal("读取 Fox 模型库失败：" + e.getMessage()));
+            context.getSource().sendFailure(Component.literal("读取 " + bridge.backendName() + " 模型库失败：" + e.getMessage()));
             return 0;
         }
         if (ids.isEmpty()) {
-            context.getSource().sendSuccess(() -> Component.literal("服务端当前未加载任何 YSM 模型。"), false);
+            context.getSource().sendSuccess(() -> Component.literal(
+                    "服务端当前未在 " + bridge.backendName() + " 中发现任何可用模型。"), false);
             return Command.SINGLE_SUCCESS;
         }
         int totalPages = Math.max(1, (ids.size() + MODELS_PAGE_SIZE - 1) / MODELS_PAGE_SIZE);
@@ -272,7 +267,8 @@ public final class AngelAvatarCommands {
         int to = Math.min(ids.size(), from + MODELS_PAGE_SIZE);
 
         StringBuilder sb = new StringBuilder();
-        sb.append(String.format("服务端可用 YSM 模型（第 %d/%d 页，共 %d 个）：\n", page, totalPages, ids.size()));
+        sb.append(String.format("服务端可用模型 [%s]（第 %d/%d 页，共 %d 个）：\n",
+                bridge.backendName(), page, totalPages, ids.size()));
         for (int i = from; i < to; i++) {
             sb.append(String.format("  %d. %s\n", i + 1, ids.get(i)));
         }
