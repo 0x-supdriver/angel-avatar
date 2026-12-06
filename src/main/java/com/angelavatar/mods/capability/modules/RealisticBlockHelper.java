@@ -103,11 +103,21 @@ public final class RealisticBlockHelper {
         return -1;
     }
 
-    /** 通用实心方块匹配器。 */
+    /** 通用实心整块方块匹配器（排除栅栏/墙等 1.5 格高碰撞箱、床/门/容器以及会下落的沙砾）。 */
     public static boolean isSolidBlockItem(ItemStack stack) {
-        return stack != null && !stack.isEmpty()
-                && stack.getItem() instanceof BlockItem blockItem
-                && blockItem.getBlock().defaultBlockState().blocksMotion();
+        if (stack == null || stack.isEmpty() || !(stack.getItem() instanceof BlockItem blockItem)) {
+            return false;
+        }
+        var block = blockItem.getBlock();
+        BlockState state = block.defaultBlockState();
+        return state.blocksMotion()
+                && !state.hasBlockEntity()
+                && !(block instanceof net.minecraft.world.level.block.FenceBlock)
+                && !(block instanceof net.minecraft.world.level.block.WallBlock)
+                && !(block instanceof net.minecraft.world.level.block.FenceGateBlock)
+                && !(block instanceof net.minecraft.world.level.block.BedBlock)
+                && !(block instanceof net.minecraft.world.level.block.DoorBlock)
+                && !(block instanceof net.minecraft.world.level.block.FallingBlock);
     }
 
     /**

@@ -64,13 +64,13 @@ public final class SurvivalCapabilities {
         registry.register(new Capability(
                 PILLAR_UP,
                 "pillar_up",
-                "应急保命原地垫高：循环原地真实起跳并在脚下垫实心方块以脱离近战围攻",
+                "应急保命原地垫高/爬出深坑：循环原地真实起跳并在脚下垫实心整块方块以脱离近战围攻或爬出深坑/竖井（若头顶有封顶方块请先 mine 挖开再垫高）",
                 CapabilityChannel.LOCOMOTION,
                 false,
                 true,
                 60,
                 List.of(
-                        ParamSchema.optional("height", ParamSchema.ParamType.INT, 3, "2..6")
+                        ParamSchema.optional("height", ParamSchema.ParamType.INT, 3, "2..16")
                 ),
                 new PillarUpHandler()
         ));
@@ -530,12 +530,8 @@ public final class SurvivalCapabilities {
     private static int findSolidBlockSlot(AngelFakePlayer player) {
         Inventory inv = player.getInventory();
         for (int i = 0; i < 36; i++) {
-            ItemStack stack = inv.getItem(i);
-            if (!stack.isEmpty() && stack.getItem() instanceof BlockItem blockItem) {
-                Block block = blockItem.getBlock();
-                if (block.defaultBlockState().blocksMotion()) {
-                    return i;
-                }
+            if (RealisticBlockHelper.isSolidBlockItem(inv.getItem(i))) {
+                return i;
             }
         }
         return -1;
