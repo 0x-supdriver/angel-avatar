@@ -33,6 +33,7 @@ public final class InteractionCapabilities {
     public static final int ID_USE_ITEM = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x02);
     public static final int ID_ATTACK = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x03);
     public static final int ID_KITE = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x04);
+    public static final int ID_FRENZY_ATTACK = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x05);
 
     private InteractionCapabilities() {
     }
@@ -57,7 +58,7 @@ public final class InteractionCapabilities {
         registry.register(new Capability(
                 ID_INTERACT_ENTITY,
                 "interact_entity",
-                "右键交互指定名称或 4.5 格内最近的实体（如村民、动物、船只等）",
+                "右键交互指定名称或 3.0 格内最近的实体（如村民、动物、船只等）",
                 CapabilityChannel.HAND,
                 true,
                 true,
@@ -114,6 +115,23 @@ public final class InteractionCapabilities {
                         ParamSchema.optional("until_dead", ParamSchema.ParamType.BOOL, false, "true|false")
                 ),
                 new KiteHandler()
+        ));
+
+        registry.register(new Capability(
+                ID_FRENZY_ATTACK,
+                "frenzy_attack",
+                "【疯狗攻击】近战无差别连斩（使出时会在公屏大喊技能名！自动锁定范围内最近的可攻击生物，3D A* 绕障追击砍死后无缝切换下一个最近目标，直到清空范围或超时；target 留空则无差别攻击所有非玩家生物，默认不打玩家除非开启 enable_pvp）",
+                CapabilityChannel.HAND,
+                true,
+                true,
+                20,
+                List.of(
+                        ParamSchema.optional("target", ParamSchema.ParamType.STRING, "", "len:0..64"),
+                        ParamSchema.optional("radius", ParamSchema.ParamType.FLOAT, 16.0, "3..24"),
+                        ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 600, "40..2400"),
+                        ParamSchema.optional("jump_crit", ParamSchema.ParamType.BOOL, false, "true|false")
+                ),
+                new FrenzyAttackHandler()
         ));
     }
 
@@ -625,6 +643,140 @@ public final class InteractionCapabilities {
                 }
             }
             return false;
+        }
+    }
+
+    /**
+     * 疯狗攻击处理器：使出时公屏大喊技能名，持续锁定范围内最近的可攻击生物，
+     * 3D A* 绕障贴脸连斩并无缝切换下一个最近目标，直至范围内清空或超时。
+     */
+    private static final class FrenzyAttackHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_TARGET_NAME = "frenzy_target_name";
+        private static final String KEY_RADIUS = "frenzy_radius";
+        private static final String KEY_END_TICK = "frenzy_end_tick";
+        private static final String KEY_JUMP_CRIT = "frenzy_jump_crit";
+        private static final String KEY_PATH_FOLLOWER = "frenzy_path_follower";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
+            double radius = args.get("radius") instanceof Number n ? Math.max(3.0D, Math.min(24.0D, n.doubleValue())) : 16.0D;
+            int duration = args.get("duration_ticks") instanceof Number n ? Math.max(40, Math.min(2400, n.intValue())) : 600;
+            boolean jumpCrit = Boolean.TRUE.equals(args.get("jump_crit"));
+
+            LivingEntity initial = findFrenzyTarget(player, radius, targetName);
+            if (initial == null) {
+                return CapabilityResult.failed(String.format("%.0f 格内未找到可攻击的目标%s，无法发动疯狗攻击。",
+                        radius, targetName.isEmpty() ? "" : "：" + targetName));
+            }
+
+            // 发动技能时公屏大喊技能名
+            var server = player.level().getServer();
+            if (server != null) {
+                String speaker = player.getDisplayName().getString();
+                server.getPlayerList().broadcastSystemMessage(
+                        net.minecraft.network.chat.Component.literal("<" + speaker + "> 疯狗攻击！"),
+                        false
+                );
+            }
+
+            task.putState(KEY_TARGET_NAME, targetName);
+            task.putState(KEY_RADIUS, radius);
+            task.putState(KEY_END_TICK, ctx.gameTime() + duration);
+            task.putState(KEY_JUMP_CRIT, jumpCrit);
+            task.putState(KEY_PATH_FOLLOWER, new LocalAStarPathfinder.PathFollower());
+            return CapabilityResult.accepted(task.uuid(),
+                    "已发动【疯狗攻击】！锁定最近目标 " + initial.getName().getString() + " 并持续清场...");
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            Long endTick = task.getState(KEY_END_TICK, Long.class);
+            if (endTick != null && ctx.gameTime() >= endTick) {
+                player.setSprinting(false);
+                return true;
+            }
+            String targetName = task.getState(KEY_TARGET_NAME, String.class);
+            Double radiusObj = task.getState(KEY_RADIUS, Double.class);
+            double radius = radiusObj != null ? radiusObj : 16.0D;
+            boolean jumpCrit = Boolean.TRUE.equals(task.getState(KEY_JUMP_CRIT, Boolean.class));
+
+            LivingEntity target = findFrenzyTarget(player, radius, targetName == null ? "" : targetName);
+            if (target == null) {
+                player.setSprinting(false);
+                return true;
+            }
+
+            Vec3 eye = player.getEyePosition();
+            double eyeReach = eyeDistanceToBox(eye, target.getBoundingBox());
+            double maxReach = player.entityInteractionRange();
+
+            float[] angles = GameInteractionHelper.computeLookAngles(eye, target.getEyePosition());
+            GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 45.0F, 32.0F);
+
+            if (eyeReach > maxReach) {
+                double dist = player.position().distanceTo(target.position());
+                var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+                if (follower == null) {
+                    follower = new LocalAStarPathfinder.PathFollower();
+                    task.putState(KEY_PATH_FOLLOWER, follower);
+                }
+                follower.stepTowards(player, target.position(), !player.hasLineOfSight(target), dist > 4.5D, ctx.gameTime());
+                return false;
+            }
+
+            player.setSprinting(false);
+            float charge = player.getAttackStrengthScale(0.5F);
+            boolean falling = !player.onGround() && player.fallDistance > 0.0F;
+            if (charge >= 0.9F) {
+                if (jumpCrit && player.onGround()) {
+                    player.jumpFromGround();
+                } else if (!jumpCrit || falling) {
+                    player.swing(InteractionHand.MAIN_HAND, true);
+                    player.attack(target);
+                }
+            }
+            return false;
+        }
+
+        private static LivingEntity findFrenzyTarget(AngelFakePlayer player, double radius, String targetName) {
+            Vec3 eye = player.getEyePosition();
+            AABB searchBox = new AABB(eye, eye).inflate(radius + 1.5D);
+            boolean allowPvp = com.angelavatar.mods.config.AvatarConfig.settings.enablePvp();
+            boolean indiscriminate = targetName == null || targetName.isBlank();
+            return player.level().getEntitiesOfClass(
+                            LivingEntity.class,
+                            searchBox,
+                            e -> {
+                                if (e == player || !e.isAlive()) {
+                                    return false;
+                                }
+                                if (eyeDistanceToBox(eye, e.getBoundingBox()) > radius) {
+                                    return false;
+                                }
+                                // 无差别清场默认不伤队友假人，且遵循 enable_pvp 开关不打普通玩家
+                                if (e instanceof AngelFakePlayer && indiscriminate) {
+                                    return false;
+                                }
+                                if (e instanceof net.minecraft.world.entity.player.Player
+                                        && !(e instanceof AngelFakePlayer)
+                                        && !allowPvp) {
+                                    return false;
+                                }
+                                return true;
+                            }
+                    ).stream()
+                    .filter(e -> matchesEntityTarget(e, targetName))
+                    .min(Comparator.comparingDouble(e -> eyeDistanceToBox(eye, e.getBoundingBox())))
+                    .orElse(null);
         }
     }
 }

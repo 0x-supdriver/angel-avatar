@@ -25,22 +25,32 @@ public final class Task {
     private State state;
     private final long startTime;
     private final long endTime;
+    private final boolean preempt;
     private UUID nextTaskUuid;
 
     /** 供持续性能力回调保存运行期步进状态（如路径缓存、计时等），不对外暴露。 */
     private final Map<String, Object> transientState = new HashMap<>();
 
     public Task(int capabilityId, Map<String, Object> args, long startTime, long endTime) {
-        this(UUID.randomUUID(), capabilityId, args, startTime, endTime);
+        this(UUID.randomUUID(), capabilityId, args, startTime, endTime, true);
+    }
+
+    public Task(int capabilityId, Map<String, Object> args, long startTime, long endTime, boolean preempt) {
+        this(UUID.randomUUID(), capabilityId, args, startTime, endTime, preempt);
     }
 
     public Task(UUID uuid, int capabilityId, Map<String, Object> args, long startTime, long endTime) {
+        this(uuid, capabilityId, args, startTime, endTime, true);
+    }
+
+    public Task(UUID uuid, int capabilityId, Map<String, Object> args, long startTime, long endTime, boolean preempt) {
         this.uuid = uuid;
         this.capabilityId = capabilityId;
         this.args = args == null ? Map.of() : Collections.unmodifiableMap(new HashMap<>(args));
         this.state = State.IDLE;
         this.startTime = startTime;
         this.endTime = endTime;
+        this.preempt = preempt;
     }
 
     public UUID uuid() {
@@ -69,6 +79,11 @@ public final class Task {
 
     public long endTime() {
         return endTime;
+    }
+
+    /** 是否允许抢占同通道正在运行的任务；{@code false} 时进入等待队列顺序执行。 */
+    public boolean preempt() {
+        return preempt;
     }
 
     public UUID nextTaskUuid() {

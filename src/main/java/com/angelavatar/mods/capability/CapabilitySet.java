@@ -110,8 +110,34 @@ public final class CapabilitySet {
             }
         }
 
-        Task task = new Task(capabilityId, normalizedArgs, resolvedStart, resolvedEnd);
+        // 支持通过通用参数 queue / preempt 控制同通道冲突时是抢占还是进入等待队列顺序执行
+        boolean preempt = cap.interruptible();
+        if (parseOptionalBool(normalizedArgs.get("queue")) == Boolean.TRUE) {
+            preempt = false;
+        } else {
+            Boolean explicitPreempt = parseOptionalBool(normalizedArgs.get("preempt"));
+            if (explicitPreempt != null) {
+                preempt = explicitPreempt;
+            }
+        }
+
+        Task task = new Task(capabilityId, normalizedArgs, resolvedStart, resolvedEnd, preempt);
         return runtime.submit(cap, task, this, ctx);
+    }
+
+    private static Boolean parseOptionalBool(Object raw) {
+        if (raw instanceof Boolean b) {
+            return b;
+        }
+        if (raw instanceof String s) {
+            if ("true".equalsIgnoreCase(s.trim())) {
+                return Boolean.TRUE;
+            }
+            if ("false".equalsIgnoreCase(s.trim())) {
+                return Boolean.FALSE;
+            }
+        }
+        return null;
     }
 
     /** 中止指定动作原语正在运行或排队中的任务。 */
@@ -220,7 +246,11 @@ public final class CapabilitySet {
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("player_id", ownerPlayerId);
-        payload.put("task_queue_format", "{\"tasks\":[{\"action\":\"<name>\",\"args\":{},\"start_time\":0,\"end_time\":0}]}");
+        payload.put("task_queue_format", "{\"tasks\":[{\"action\":\"<name>\",\"args\":{\"queue\":true},\"start_time\":0,\"end_time\":0}]}");
+        payload.put("scheduling_hint",
+                "同通道默认按 interruptible 抢占执行，连续提交同通道动作（如连发多个 attack）会直接打断前一个任务。"
+                        + "如需先后顺序执行，请在 args 中传 queue=true（或 preempt=false）加入等待队列；"
+                        + "清理多只怪时也可直接调用 frenzy_attack（疯狗攻击）无差别连斩。");
         payload.put("capabilities", enabledCaps);
         return payload;
     }

@@ -29,6 +29,12 @@ public class AngelFakePlayer extends ServerPlayer {
     private Vec3 home = Vec3.ZERO;
     private Vec3 pendingExternalMotion;
     private long nextIdleFidgetTick = 0L;
+    /** 假人背包防崩溃自动落盘：每 600 tick（30 秒）定时落盘，背包变更后 40 tick（2 秒）防抖落盘。 */
+    private static final long AUTO_SAVE_INTERVAL_TICKS = 600L;
+    private static final long INV_DIRTY_DEBOUNCE_TICKS = 40L;
+    private int lastSavedInvChangeCount = -1;
+    private long invDirtySinceTick = -1L;
+    private long lastAutoSaveTick = 0L;
 
     public AngelFakePlayer(MinecraftServer server, ServerLevel level, GameProfile profile,
                            ClientInformation clientInformation, String playerId, String displayName) {
@@ -147,6 +153,39 @@ public class AngelFakePlayer extends ServerPlayer {
         } catch (RuntimeException e) {
             // 假人没有真实客户端，容忍单人逻辑中的空指针。
             LOGGER.warn("假人 {} tick 异常：{}", this.getGameProfile().name(), e.toString());
+        }
+        autoSaveInventoryIfNeeded();
+    }
+
+    /** 定时或背包变更防抖后将假人玩家数据与位置落盘，避免服务端意外崩溃丢失背包。 */
+    private void autoSaveInventoryIfNeeded() {
+        long gameTime = this.level().getGameTime();
+        int changeCount = this.getInventory().getTimesChanged();
+        if (this.lastSavedInvChangeCount < 0) {
+            this.lastSavedInvChangeCount = changeCount;
+            this.lastAutoSaveTick = gameTime;
+            return;
+        }
+        if (changeCount != this.lastSavedInvChangeCount && this.invDirtySinceTick < 0L) {
+            this.invDirtySinceTick = gameTime;
+        }
+        boolean dirtyDue = this.invDirtySinceTick >= 0L && (gameTime - this.invDirtySinceTick) >= INV_DIRTY_DEBOUNCE_TICKS;
+        boolean periodicDue = (gameTime - this.lastAutoSaveTick) >= AUTO_SAVE_INTERVAL_TICKS;
+        if (!dirtyDue && !periodicDue) {
+            return;
+        }
+        MinecraftServer server = this.level().getServer();
+        if (server == null) {
+            return;
+        }
+        try {
+            server.getPlayerList().getPlayerIo().save(this);
+            AvatarStateStore.savePose(server, this);
+            this.lastSavedInvChangeCount = changeCount;
+            this.invDirtySinceTick = -1L;
+            this.lastAutoSaveTick = gameTime;
+        } catch (RuntimeException e) {
+            LOGGER.warn("假人 {} 自动落盘失败：{}", this.playerId, e.toString());
         }
     }
 

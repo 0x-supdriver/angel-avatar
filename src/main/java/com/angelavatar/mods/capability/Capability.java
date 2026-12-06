@@ -54,6 +54,7 @@ public record Capability(
         }
         if (channel != CapabilityChannel.NONE) {
             schema.put("channel", channel.name());
+            schema.put("interruptible", interruptible);
         }
 
         Map<String, Object> properties = new LinkedHashMap<>();

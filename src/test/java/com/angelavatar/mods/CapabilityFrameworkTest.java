@@ -86,7 +86,8 @@ public final class CapabilityFrameworkTest {
         testIdleChannelPreemptedByNormalTask();
         testLocalAStarPreferLadderDescentOver4BlockDrop();
         testAllFourConfigsAndSparseOverrideRoundTrip();
-        System.out.println("ALL 21 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testQueueParamPreventsPreemptionAndChainsFifo();
+        System.out.println("ALL 22 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -215,7 +216,8 @@ public final class CapabilityFrameworkTest {
     private static void testBuiltinCapabilitiesRegistration() {
         CapabilityRegistry registry = new CapabilityRegistry();
         BuiltinCapabilities.registerAll(registry);
-        assertEq(37, registry.size(), "v1.1 应注册 37 项内置能力（含 idle_fidget / pickup_item / store_items / use_furnace）");
+        assertEq(38, registry.size(), "v1.1 应注册 38 项内置能力（含 idle_fidget / pickup_item / store_items / use_furnace / frenzy_attack）");
+        assertTrue(registry.findByName("frenzy_attack").isPresent(), "应包含 frenzy_attack");
         assertTrue(registry.findByName("idle_fidget").isPresent(), "应包含 idle_fidget");
         assertTrue(registry.findByName("pickup_item").isPresent(), "应包含 pickup_item");
         assertTrue(registry.findByName("store_items").isPresent(), "应包含 store_items");
@@ -483,7 +485,7 @@ public final class CapabilityFrameworkTest {
         Map<String, Object> manifest = set.exportEnabledJsonSchema();
         assertEq("angel_llm", manifest.get("player_id"), "player_id 匹配");
         List<Map<String, Object>> caps = (List<Map<String, Object>>) manifest.get("capabilities");
-        assertEq(31, caps.size(), "33 项默认启用能力禁用 1 项并解绑 1 项后应导出 31 项");
+        assertEq(32, caps.size(), "34 项默认启用能力禁用 1 项并解绑 1 项后应导出 32 项");
 
         String json = set.formatEnabledJsonSchema();
         assertTrue(!json.contains("\n"), "紧凑 JSON 不应包含换行缩进");
@@ -777,6 +779,59 @@ public final class CapabilityFrameworkTest {
         } catch (java.io.IOException e) {
             throw new AssertionError("配置往返测试 IO 异常: " + e.getMessage(), e);
         }
+    }
+
+    private static void testQueueParamPreventsPreemptionAndChainsFifo() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        java.util.List<String> order = new java.util.ArrayList<>();
+        int capSlash = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x0A);
+
+        registry.register(new Capability(
+                capSlash, "slash", "测试可抢占通道动作", CapabilityChannel.HAND, true, true, 0,
+                List.of(ParamSchema.required("label", ParamSchema.ParamType.STRING)),
+                new CapabilityHandler() {
+                    @Override
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        order.add("start:" + args.get("label"));
+                        task.putState("ticks", 0);
+                        return CapabilityResult.accepted(task.uuid(), "running " + args.get("label"));
+                    }
+
+                    @Override
+                    public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                        int n = task.getState("ticks", Integer.class) + 1;
+                        task.putState("ticks", n);
+                        if (n >= 2) {
+                            order.add("done:" + task.args().get("label"));
+                            return true;
+                        }
+                        return false;
+                    }
+                }));
+
+        CapabilitySet set = new CapabilitySet("p_queue", registry);
+        FakeContext ctx = new FakeContext("p_queue", set, 1L);
+
+        // 1. 提交 A（立即运行）
+        set.execute(capSlash, Map.of("label", "A"), ctx, 0L, 0L);
+        // 2. 提交 B（queue=true）与 C（preempt=false）：不应抢占 A，按 FIFO 入队
+        set.execute(capSlash, Map.of("label", "B", "queue", true), ctx, 0L, 0L);
+        set.execute(capSlash, Map.of("label", "C", "preempt", false), ctx, 0L, 0L);
+
+        assertEq(1, set.runtime().currentTasks().size(), "仅 A 正在运行");
+        assertEq(2, set.runtime().taskQueue().size(), "B 和 C 应在等待队列中");
+
+        // 推进 8 个 tick：A -> B -> C 严格按顺序依次完成
+        for (long t = 2L; t <= 10L; t++) {
+            ctx.setGameTime(t);
+            set.tick(t, ctx);
+        }
+
+        assertEq(List.of("start:A", "done:A", "start:B", "done:B", "start:C", "done:C"), order,
+                "queue=true / preempt=false 应禁止抢占并严格按 FIFO 顺序串行执行");
+        String schemaJson = set.formatEnabledJsonSchema();
+        assertTrue(schemaJson.contains("\"scheduling_hint\""), "导出的能力清单应包含调度提示");
+        assertTrue(schemaJson.contains("\"interruptible\":true"), "导出的能力应暴露 interruptible 属性");
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {

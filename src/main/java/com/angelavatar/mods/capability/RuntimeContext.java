@@ -97,12 +97,16 @@ public final class RuntimeContext {
 
         Task conflict = findChannelConflict(capability.channel(), set.registry());
         if (conflict != null) {
-            if (!capability.interruptible()) {
+            if (!task.preempt()) {
                 enqueue(task);
                 return CapabilityResult.accepted(task.uuid(),
-                        "通道 " + capability.channel() + " 忙碌，任务已入队等待。");
+                        "通道 " + capability.channel() + " 忙碌，任务已按顺序入队等待。");
             }
             cancelRunningTask(conflict, set, ctx, "被同通道新任务抢占");
+        } else if (!task.preempt() && hasQueuedChannelTask(capability.channel(), set.registry())) {
+            enqueue(task);
+            return CapabilityResult.accepted(task.uuid(),
+                    "通道 " + capability.channel() + " 已有排队任务，已按顺序入队等待。");
         }
 
         return startTaskNow(capability, task, set, ctx);
@@ -178,7 +182,7 @@ public final class RuntimeContext {
             }
             Task conflict = findChannelConflict(cap.channel(), set.registry());
             if (conflict != null) {
-                if (!cap.interruptible()) {
+                if (!task.preempt()) {
                     continue;
                 }
                 cancelRunningTask(conflict, set, ctx, "被队列中的可打断任务抢占");
@@ -305,6 +309,19 @@ public final class RuntimeContext {
             }
         }
         return null;
+    }
+
+    private boolean hasQueuedChannelTask(CapabilityChannel channel, CapabilityRegistry registry) {
+        if (channel == CapabilityChannel.NONE) {
+            return false;
+        }
+        for (Task pending : taskQ) {
+            Optional<Capability> cap = registry.findById(pending.capabilityId());
+            if (cap.isPresent() && cap.get().channel() == channel) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void cancelRunningTask(Task task, CapabilitySet set, AvatarRuntimeContext ctx, String reason) {
