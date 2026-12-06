@@ -276,6 +276,23 @@ public final class FakeAvatarSpawner {
                 createFullSkinClientInfo(), model.playerId(), model.displayName());
         player.setHome(home);
 
+        // MC 26.1.2 中 PlayerList#placeNewPlayer 不再自动读盘，必须按原版 PrepareSpawnTask 流程显式加载 .dat 存档（恢复背包/装备/经验/状态）
+        boolean loadedExisting = false;
+        try (net.minecraft.util.ProblemReporter.ScopedCollector reporter =
+                     new net.minecraft.util.ProblemReporter.ScopedCollector(player.problemPath(), LOGGER)) {
+            var input = server.getPlayerList()
+                    .loadPlayerData(new net.minecraft.server.players.NameAndId(profile))
+                    .map(tag -> net.minecraft.world.level.storage.TagValueInput.create(reporter, server.registryAccess(), tag));
+            if (input.isPresent()) {
+                player.load(input.get());
+                loadedExisting = true;
+            }
+            net.neoforged.neoforge.event.EventHooks.firePlayerLoadingEvent(
+                    player, server.getPlayerList(), player.getStringUUID());
+        } catch (RuntimeException e) {
+            LOGGER.warn("加载假人 {} 历史玩家存档失败，将以初始状态上线：{}", model.playerId(), e.toString());
+        }
+
         FakeClientConnection fakeConn = new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
         fakeConn.bindOwner(player);
         server.getPlayerList()
@@ -304,7 +321,11 @@ public final class FakeAvatarSpawner {
         player.setGameMode(GameType.SURVIVAL);
         player.setInvulnerable(com.angelavatar.mods.config.AvatarConfig.settings.invulnerable());
         player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
-        player.setHealth(healthLimit);
+        if (!loadedExisting || player.getHealth() <= 0.0F) {
+            player.setHealth(healthLimit);
+        } else if (player.getHealth() > healthLimit) {
+            player.setHealth(healthLimit);
+        }
         cleanupLegacyNametagTeam(server);
         com.angelavatar.mods.compat.model.ModelLoaderBridges.active().onInitialSpawn(player, model);
         AvatarManager.register(player);
