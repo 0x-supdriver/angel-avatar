@@ -709,12 +709,12 @@ public final class CapabilityFrameworkTest {
                 var common = new com.angelavatar.mods.config.ModSettings(40, false, true, 15, "tok_xyz", true);
                 com.angelavatar.mods.config.AvatarConfig.saveCommon(common);
 
-                // 3. 保存并重载 behavior.yml（覆盖全部 21 项含权限、睡觉豁免、5 项待机子开关）
+                // 3. 保存并重载 behavior.yml（覆盖全部 19 项含权限、睡觉豁免、3 项待机子开关）
                 var beh = new com.angelavatar.mods.config.BehaviorConfig(
                         false, 0.50D, false, 9.0D, false, 4000, 2, 0.4D,
                         true, 5.0D, 12.0D, 0.80D, 0.6D, 2.5D,
                         com.angelavatar.mods.config.BehaviorConfig.INV_READ_ONLY, false,
-                        true, false, true, false, true
+                        true, false, true
                 );
                 com.angelavatar.mods.config.AvatarConfig.saveBehavior(beh);
 
@@ -728,10 +728,12 @@ public final class CapabilityFrameworkTest {
                 var m1 = new com.angelavatar.mods.config.ModelEntry("测试机", "bot_001", "default", "Notch", "ws://127.0.0.1:6199", "b1", "t1");
                 com.angelavatar.mods.config.AvatarConfig.saveModels(List.of(m1));
 
-                // 6. 保存单实例稀疏覆盖（仅覆写 2 项）
+                // 6. 保存单实例稀疏覆盖（覆写权限、翻箱开关、A* 扩展数与待机最小间隔）
                 var ov = new com.angelavatar.mods.config.AvatarBehaviorOverride();
                 ov.playerInventoryAccess = com.angelavatar.mods.config.BehaviorConfig.INV_OP_ONLY;
                 ov.idlePeekContainer = Boolean.FALSE;
+                ov.pathfindingMaxExpansions = 6000;
+                ov.idleFidgetIntervalMinSeconds = 10.0D;
                 com.angelavatar.mods.config.AvatarConfig.saveOverride("bot_001", ov);
 
                 // 重新从磁盘全量 load 验证往返一致
@@ -755,6 +757,8 @@ public final class CapabilityFrameworkTest {
                 var eff = com.angelavatar.mods.config.AvatarConfig.effectiveBehavior("bot_001");
                 assertEq(com.angelavatar.mods.config.BehaviorConfig.INV_OP_ONLY, eff.playerInventoryAccess(), "单实例覆写背包权限应生效");
                 assertEq(false, eff.idlePeekContainer(), "单实例覆写翻箱开关应生效");
+                assertEq(6000, eff.pathfindingMaxExpansions(), "单实例覆写 A* 最大扩展数应生效");
+                assertEq(10.0D, eff.idleFidgetIntervalMinSeconds(), "单实例覆写待机最小间隔应生效");
                 assertEq(true, eff.idleFidgetBag(), "单实例未覆写项应继承全局");
 
                 // 清空覆盖后自动移除条目并完全恢复继承全局

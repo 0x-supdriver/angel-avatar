@@ -52,20 +52,20 @@ public final class AvatarInventoryScreen extends AbstractContainerScreen<AvatarM
                     .sprite(ICON_GEAR, 16, 16)
                     .build();
             localBtn.setPosition(this.leftPos + 124, this.topPos + 16);
-            localBtn.setTooltip(Tooltip.create(Component.literal("配置当前假人（单实例覆盖）")));
+            localBtn.setTooltip(Tooltip.create(Component.literal("配置当前假人")));
             this.addRenderableWidget(localBtn);
 
             // 按钮 2：地球仪+齿轮图标 -> 修改全局配置
             SpriteIconButton globalBtn = SpriteIconButton.builder(
                             Component.literal("修改全局配置"),
                             btn -> ClientPacketDistributor.sendToServer(
-                                    new AngelNetwork.RequestConfigPayload(0, this.menu.avatarPlayerId())),
+                                    new AngelNetwork.RequestConfigPayload(0, "")),
                             true)
                     .width(20)
                     .sprite(ICON_GLOBAL_GEAR, 16, 16)
                     .build();
             globalBtn.setPosition(this.leftPos + 148, this.topPos + 16);
-            globalBtn.setTooltip(Tooltip.create(Component.literal("修改全局配置（OP2）")));
+            globalBtn.setTooltip(Tooltip.create(Component.literal("修改全局配置")));
             this.addRenderableWidget(globalBtn);
         }
     }

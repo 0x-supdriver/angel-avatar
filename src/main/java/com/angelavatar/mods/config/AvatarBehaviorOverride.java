@@ -16,7 +16,7 @@ import com.google.gson.reflect.TypeToken;
 import com.angelavatar.mods.AngelAvatarMod;
 
 /**
- * 单假人实例的稀疏行为覆盖配置（Override-Only）。
+ * 单假人实例的全量 19 项稀疏行为覆盖配置（Override-Only）。
  *
  * <p>所有字段均可为 {@code null}；{@code null} 代表继承全局 {@link BehaviorConfig} 默认值，
  * 持久化至 {@code config/angelavatar/overrides.json} 时仅写出非空覆盖项，避免配置文件膨胀。
@@ -31,16 +31,19 @@ public final class AvatarBehaviorOverride {
     public Boolean allowWorldModify;
     public Double reflexCooldownSeconds;
     public Boolean edgeAutoSneak;
+    public Integer pathfindingMaxExpansions;
     public Integer maxDropBonus;
     public Double kiteDistanceBias;
     public Boolean idleFidgetEnabled;
+    public Double idleFidgetIntervalMinSeconds;
+    public Double idleFidgetIntervalMaxSeconds;
     public Double idleFidgetChance;
+    public Double idleFidgetDurationMinSeconds;
+    public Double idleFidgetDurationMaxSeconds;
     public String playerInventoryAccess;
     public Boolean exemptFromSleepRatio;
     public Boolean idleFidgetBag;
     public Boolean idleLookAround;
-    public Boolean idleCrouchJump;
-    public Boolean idleAirSwing;
     public Boolean idlePeekContainer;
 
     public boolean isEmpty() {
@@ -49,44 +52,51 @@ public final class AvatarBehaviorOverride {
                 && allowWorldModify == null
                 && reflexCooldownSeconds == null
                 && edgeAutoSneak == null
+                && pathfindingMaxExpansions == null
                 && maxDropBonus == null
                 && kiteDistanceBias == null
                 && idleFidgetEnabled == null
+                && idleFidgetIntervalMinSeconds == null
+                && idleFidgetIntervalMaxSeconds == null
                 && idleFidgetChance == null
+                && idleFidgetDurationMinSeconds == null
+                && idleFidgetDurationMaxSeconds == null
                 && playerInventoryAccess == null
                 && exemptFromSleepRatio == null
                 && idleFidgetBag == null
                 && idleLookAround == null
-                && idleCrouchJump == null
-                && idleAirSwing == null
                 && idlePeekContainer == null;
     }
 
     /** 将本稀疏覆盖层合并到全局默认配置，生成该假人最终生效的 {@link BehaviorConfig}。 */
     public BehaviorConfig resolve(BehaviorConfig g) {
+        double intMin = idleFidgetIntervalMinSeconds != null ? idleFidgetIntervalMinSeconds : g.idleFidgetIntervalMinSeconds();
+        double intMax = idleFidgetIntervalMaxSeconds != null ? idleFidgetIntervalMaxSeconds : g.idleFidgetIntervalMaxSeconds();
+        if (intMax < intMin) intMax = intMin;
+        double durMin = idleFidgetDurationMinSeconds != null ? idleFidgetDurationMinSeconds : g.idleFidgetDurationMinSeconds();
+        double durMax = idleFidgetDurationMaxSeconds != null ? idleFidgetDurationMaxSeconds : g.idleFidgetDurationMaxSeconds();
+        if (durMax < durMin) durMax = durMin;
         return new BehaviorConfig(
                 survivalReflexEnabled != null ? survivalReflexEnabled : g.survivalReflexEnabled(),
                 lowHealthRatio != null ? lowHealthRatio : g.lowHealthRatio(),
                 allowWorldModify != null ? allowWorldModify : g.allowWorldModify(),
                 reflexCooldownSeconds != null ? reflexCooldownSeconds : g.reflexCooldownSeconds(),
                 edgeAutoSneak != null ? edgeAutoSneak : g.edgeAutoSneak(),
-                g.pathfindingMaxExpansions(),
+                pathfindingMaxExpansions != null ? pathfindingMaxExpansions : g.pathfindingMaxExpansions(),
                 maxDropBonus != null ? maxDropBonus : g.maxDropBonus(),
                 kiteDistanceBias != null ? kiteDistanceBias : g.kiteDistanceBias(),
                 idleFidgetEnabled != null ? idleFidgetEnabled : g.idleFidgetEnabled(),
-                g.idleFidgetIntervalMinSeconds(),
-                g.idleFidgetIntervalMaxSeconds(),
+                intMin,
+                intMax,
                 idleFidgetChance != null ? idleFidgetChance : g.idleFidgetChance(),
-                g.idleFidgetDurationMinSeconds(),
-                g.idleFidgetDurationMaxSeconds(),
+                durMin,
+                durMax,
                 playerInventoryAccess != null
                         ? BehaviorConfig.normalizeInventoryAccess(playerInventoryAccess, g.playerInventoryAccess())
                         : g.playerInventoryAccess(),
                 exemptFromSleepRatio != null ? exemptFromSleepRatio : g.exemptFromSleepRatio(),
                 idleFidgetBag != null ? idleFidgetBag : g.idleFidgetBag(),
                 idleLookAround != null ? idleLookAround : g.idleLookAround(),
-                idleCrouchJump != null ? idleCrouchJump : g.idleCrouchJump(),
-                idleAirSwing != null ? idleAirSwing : g.idleAirSwing(),
                 idlePeekContainer != null ? idlePeekContainer : g.idlePeekContainer()
         );
     }

@@ -34,8 +34,6 @@ public record BehaviorConfig(
         boolean exemptFromSleepRatio,
         boolean idleFidgetBag,
         boolean idleLookAround,
-        boolean idleCrouchJump,
-        boolean idleAirSwing,
         boolean idlePeekContainer
 ) {
     private static final Logger LOGGER = AngelAvatarMod.LOGGER;
@@ -50,7 +48,7 @@ public record BehaviorConfig(
             0.0D,
             true, 8.0D, 18.0D, 0.65D, 0.5D, 2.0D,
             INV_READ_WRITE, true,
-            true, true, true, true, true
+            true, true, true
     );
 
     public long reflexCooldownTicks() {
@@ -131,8 +129,6 @@ public record BehaviorConfig(
         double fidgetDurMax = DEFAULTS.idleFidgetDurationMaxSeconds;
         boolean fidgetBag = DEFAULTS.idleFidgetBag;
         boolean lookAround = DEFAULTS.idleLookAround;
-        boolean crouchJump = DEFAULTS.idleCrouchJump;
-        boolean airSwing = DEFAULTS.idleAirSwing;
         boolean peekContainer = DEFAULTS.idlePeekContainer;
         if (root.get("idle_fidget") instanceof Map<?, ?> ifRaw) {
             Map<String, Object> idf = (Map<String, Object>) ifRaw;
@@ -144,8 +140,6 @@ public record BehaviorConfig(
             fidgetDurMax = Math.max(fidgetDurMin, clamp(asDouble(idf.get("duration_max_seconds"), fidgetDurMax), 0.2D, 10.0D));
             fidgetBag = asBoolean(idf.get("allow_fidget_bag"), fidgetBag);
             lookAround = asBoolean(idf.get("allow_look_around"), lookAround);
-            crouchJump = asBoolean(idf.get("allow_crouch_jump"), crouchJump);
-            airSwing = asBoolean(idf.get("allow_air_swing"), airSwing);
             peekContainer = asBoolean(idf.get("allow_peek_container"), peekContainer);
         }
 
@@ -162,7 +156,7 @@ public record BehaviorConfig(
                 edgeSneak, maxExpansions, dropBonus, kiteBias,
                 fidgetEnabled, fidgetIntMin, fidgetIntMax, fidgetChance, fidgetDurMin, fidgetDurMax,
                 invAccess, sleepExempt,
-                fidgetBag, lookAround, crouchJump, airSwing, peekContainer
+                fidgetBag, lookAround, peekContainer
         );
     }
 
@@ -222,8 +216,6 @@ public record BehaviorConfig(
                   duration_max_seconds: %.1f
                   allow_fidget_bag: %s
                   allow_look_around: %s
-                  allow_crouch_jump: %s
-                  allow_air_swing: %s
                   allow_peek_container: %s
                 """,
                 survivalReflexEnabled, lowHealthRatio, allowWorldModify, reflexCooldownSeconds,
@@ -232,7 +224,7 @@ public record BehaviorConfig(
                 playerInventoryAccess, exemptFromSleepRatio,
                 idleFidgetEnabled, idleFidgetIntervalMinSeconds, idleFidgetIntervalMaxSeconds,
                 idleFidgetChance, idleFidgetDurationMinSeconds, idleFidgetDurationMaxSeconds,
-                idleFidgetBag, idleLookAround, idleCrouchJump, idleAirSwing, idlePeekContainer
+                idleFidgetBag, idleLookAround, idlePeekContainer
         );
     }
 

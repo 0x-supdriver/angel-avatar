@@ -68,7 +68,7 @@ public final class SocialCapabilities {
         registry.register(new Capability(
                 IDLE_FIDGET,
                 "idle_fidget",
-                "待机小动作（IDLE 最低优先级通道）：随机执行低头翻背包、四处张望、蹲起小跳、无害空挥或翻箱倒柜，随时可打断",
+                "待机小动作（IDLE 最低优先级通道）：随机执行低头翻背包、四处张望或翻箱倒柜，随时可打断",
                 CapabilityChannel.IDLE,
                 true,
                 true,
@@ -76,7 +76,7 @@ public final class SocialCapabilities {
                 List.of(
                         ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 0, "0..200"),
                         ParamSchema.optional("style", ParamSchema.ParamType.ENUM, "auto",
-                                "auto|fidget_bag|look_around|crouch_jump|air_swing|peek_container")
+                                "auto|fidget_bag|look_around|peek_container")
                 ),
                 new IdleFidgetHandler()
         ));
@@ -355,19 +355,6 @@ public final class SocialCapabilities {
                     task.putState(KEY_LOOK_YAW, targetLook[0]);
                     task.putState(KEY_LOOK_PITCH, targetLook[1]);
                 }
-                case "crouch_jump" -> {
-                    boolean doJump = player.onGround() && player.getRandom().nextDouble() < 0.35D;
-                    task.putState(KEY_SUB_MODE, doJump ? "jump" : "crouch");
-                    task.putState(KEY_COUNTER, doJump ? (1 + player.getRandom().nextInt(2)) : (4 + player.getRandom().nextInt(3)));
-                    task.putState(KEY_NEXT_STEP, ctx.gameTime());
-                    task.putState(KEY_END_TICK, ctx.gameTime() + 45L);
-                }
-                case "air_swing" -> {
-                    int swings = 1 + player.getRandom().nextInt(2);
-                    task.putState(KEY_COUNTER, swings);
-                    task.putState(KEY_NEXT_STEP, ctx.gameTime());
-                    task.putState(KEY_END_TICK, ctx.gameTime() + 30L);
-                }
                 case "peek_container" -> {
                     if (nearbyContainers.isEmpty()) {
                         return CapabilityResult.failed("附近 4 格内无可用容器。");
@@ -400,12 +387,6 @@ public final class SocialCapabilities {
             }
             if (beh.idleLookAround()) {
                 pool.add("look_around");
-            }
-            if (beh.idleCrouchJump()) {
-                pool.add("crouch_jump");
-            }
-            if (beh.idleAirSwing()) {
-                pool.add("air_swing");
             }
             if (hasContainers && beh.idlePeekContainer()) {
                 pool.add("peek_container");
@@ -443,8 +424,6 @@ public final class SocialCapabilities {
             return switch (style) {
                 case "fidget_bag" -> tickFidgetBag(ctx, task, player);
                 case "look_around" -> tickLookAround(ctx, task, player);
-                case "crouch_jump" -> tickCrouchJump(ctx, task, player);
-                case "air_swing" -> tickAirSwing(ctx, task, player);
                 case "peek_container" -> tickPeekContainer(ctx, task, player);
                 default -> true;
             };
@@ -496,49 +475,6 @@ public final class SocialCapabilities {
             if (lookYaw != null && lookPitch != null) {
                 GameInteractionHelper.smoothLookTowards(player, lookYaw, lookPitch, 14.0F, 12.0F);
             }
-            return false;
-        }
-
-        private boolean tickCrouchJump(AvatarRuntimeContext ctx, Task task, AngelFakePlayer player) {
-            Long endTick = task.getState(KEY_END_TICK, Long.class);
-            Integer rem = task.getState(KEY_COUNTER, Integer.class);
-            if (endTick == null || ctx.gameTime() >= endTick || rem == null || rem <= 0) {
-                player.setShiftKeyDown(false);
-                return true;
-            }
-            Long nextStep = task.getState(KEY_NEXT_STEP, Long.class);
-            if (nextStep != null && ctx.gameTime() < nextStep) {
-                return false;
-            }
-            String sub = task.getState(KEY_SUB_MODE, String.class);
-            if ("jump".equals(sub)) {
-                if (player.onGround()) {
-                    player.jumpFromGround();
-                    task.putState(KEY_COUNTER, rem - 1);
-                    task.putState(KEY_NEXT_STEP, ctx.gameTime() + 14L);
-                }
-            } else {
-                player.setShiftKeyDown(!player.isShiftKeyDown());
-                task.putState(KEY_COUNTER, rem - 1);
-                task.putState(KEY_NEXT_STEP, ctx.gameTime() + 4L);
-            }
-            return false;
-        }
-
-        private boolean tickAirSwing(AvatarRuntimeContext ctx, Task task, AngelFakePlayer player) {
-            Long endTick = task.getState(KEY_END_TICK, Long.class);
-            Integer rem = task.getState(KEY_COUNTER, Integer.class);
-            if (endTick == null || ctx.gameTime() >= endTick || rem == null || rem <= 0) {
-                return true;
-            }
-            Long nextStep = task.getState(KEY_NEXT_STEP, Long.class);
-            if (nextStep != null && ctx.gameTime() < nextStep) {
-                return false;
-            }
-            // 纯挥臂动画，绝不调用 attack / destroyBlock，零伤害零破坏
-            player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
-            task.putState(KEY_COUNTER, rem - 1);
-            task.putState(KEY_NEXT_STEP, ctx.gameTime() + 8L + player.getRandom().nextInt(6));
             return false;
         }
 
