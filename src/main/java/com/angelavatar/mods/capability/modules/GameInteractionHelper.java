@@ -114,6 +114,14 @@ public final class GameInteractionHelper {
      * @return {@code true} 表示本次推进成功移动；{@code false} 表示前方危险或被完全阻挡
      */
     public static boolean stepTowards(AngelFakePlayer player, Vec3 target, boolean sprint) {
+        return stepTowards(player, target, sprint, true);
+    }
+
+    /**
+     * 统一底层移动原语：{@code checkSafe=true} 时执行悬崖/深坑安全检查（非路径地形防掉落）；
+     * {@code checkSafe=false} 时跳过安全检查（用于目标路径跨沟跳跃、{@code leap_down}、{@code parkour}）。
+     */
+    public static boolean stepTowards(AngelFakePlayer player, Vec3 target, boolean sprint, boolean checkSafe) {
         ServerLevel level = player.level();
         Vec3 pos = player.position();
         double dx = target.x - pos.x;
@@ -132,8 +140,8 @@ public final class GameInteractionHelper {
         double nextX = pos.x + vx;
         double nextZ = pos.z + vz;
 
-        // 摔落规避检查
-        if (!isSafeStep(level, nextX, pos.y, nextZ, maxSafeFall)) {
+        // 摔落规避检查（仅在 checkSafe=true 时拦截）
+        if (checkSafe && !isSafeStep(level, nextX, pos.y, nextZ, maxSafeFall)) {
             player.setSprinting(false);
             return false;
         }

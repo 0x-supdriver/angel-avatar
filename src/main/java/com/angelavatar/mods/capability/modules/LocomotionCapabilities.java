@@ -360,10 +360,10 @@ public final class LocomotionCapabilities {
             player.setShiftKeyDown(shouldSneak);
 
             boolean sprint = !shouldSneak && Boolean.TRUE.equals(task.getState(KEY_SPRINT, Boolean.class));
-            // 寻路与跑酷跳跃联动：非潜行状态下前方悬空且距离路点 > 1.2 格时，自动触发边缘起跳
-            if (!forceSneak && !shouldSneak && player.onGround()
+            boolean gapJumpOnPath = !forceSneak && !shouldSneak && player.onGround()
                     && Math.hypot(stepTarget.x - player.getX(), stepTarget.z - player.getZ()) > 1.2D
-                    && JumpHandler.isBlockAheadAir(player, stepTarget)) {
+                    && JumpHandler.isBlockAheadAir(player, stepTarget);
+            if (gapJumpOnPath) {
                 player.jumpFromGround();
                 if (sprint) {
                     float yawRad = player.getYRot() * ((float) Math.PI / 180.0F);
@@ -371,7 +371,9 @@ public final class LocomotionCapabilities {
                             -Math.sin(yawRad) * 0.2D, 0.0D, Math.cos(yawRad) * 0.2D));
                 }
             }
-            boolean moved = GameInteractionHelper.stepTowards(player, stepTarget, sprint);
+            // 目标路径需要跳下或跨沟跳跃时走无 safe 检查的移动原语，其余走 safe 检查
+            boolean checkSafe = !needDropDown && !gapJumpOnPath;
+            boolean moved = GameInteractionHelper.stepTowards(player, stepTarget, sprint, checkSafe);
             Double lastX = task.getState("last_x", Double.class);
             Double lastY = task.getState("last_y", Double.class);
             Double lastZ = task.getState("last_z", Double.class);
@@ -911,17 +913,7 @@ public final class LocomotionCapabilities {
 
             Vec3 pos = player.position();
             faceTarget(player, target);
-            // 直接设置水平速度以绕过 GameInteractionHelper.stepTowards 的悬崖安全拦截
-            double dx = target.x - pos.x;
-            double dz = target.z - pos.z;
-            double horizDist = Math.hypot(dx, dz);
-            if (horizDist > 1.0E-4D) {
-                double speed = sprint ? 0.28D : 0.215D;
-                double step = Math.min(speed, horizDist);
-                var cur = player.getDeltaMovement();
-                player.setSprinting(sprint);
-                player.setDeltaMovement((dx / horizDist) * step, cur.y, (dz / horizDist) * step);
-            }
+            GameInteractionHelper.stepTowards(player, target, sprint, false);
 
             if (phase == Phase.APPROACH) {
                 double distToEdge = Math.hypot(edge.x - pos.x, edge.z - pos.z);
