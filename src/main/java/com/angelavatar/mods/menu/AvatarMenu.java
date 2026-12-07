@@ -202,17 +202,27 @@ public final class AvatarMenu extends AbstractContainerMenu {
             int panelW = cols * 18 + 12;
             int panelLeft = -panelW - 4;
             for (int i = 0; i < curioCount; i++) {
+                final int slotIdx = i;
+                final String slotType = this.curioSlotTypes.get(i);
+                final net.minecraft.resources.Identifier emptyIcon =
+                        net.minecraft.resources.Identifier.fromNamespaceAndPath("curios", "slot/empty_" + slotType + "_slot");
                 int col = i % cols;
                 int row = i / cols;
                 addSlot(new Slot(curiosContainer, i, panelLeft + 6 + col * 18, 22 + row * 18) {
                     @Override
                     public boolean mayPlace(ItemStack stack) {
-                        return canEdit;
+                        return canEdit && com.angelavatar.mods.compat.CuriosInventoryHelper
+                                .isContainerSlotValid(curiosContainer, slotIdx, stack);
                     }
 
                     @Override
                     public boolean mayPickup(Player player) {
                         return canEdit;
+                    }
+
+                    @Override
+                    public net.minecraft.resources.Identifier getNoItemIcon() {
+                        return emptyIcon;
                     }
                 });
             }

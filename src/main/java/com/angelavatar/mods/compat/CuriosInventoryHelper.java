@@ -110,6 +110,17 @@ public final class CuriosInventoryHelper {
         }
     }
 
+    public static boolean isContainerSlotValid(Container container, int slot, ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return true;
+        }
+        if (container instanceof CuriosContainer cc && slot >= 0 && slot < cc.handles.size()) {
+            CurioSlotHandle h = cc.handles.get(slot);
+            return isStackValidForCurio(h.owner(), h.slotType(), h.index(), stack);
+        }
+        return true;
+    }
+
     public static boolean isStackValidForCurio(LivingEntity entity, String slotType, int index, ItemStack stack) {
         if (stack == null || stack.isEmpty()) {
             return true;
