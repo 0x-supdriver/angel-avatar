@@ -42,6 +42,9 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Added optional `x`, `y`, `z` world-coordinate targeting parameters to `use_item` so avatars can throw Ender Pearls, Eggs, Snowballs, or Potions directly at a chosen landing spot without requiring an entity target.
 - **Voxel Overhead Chat Bubbles (`ChatBubblePayload`, `ChatBubbleRenderer`)**:
   - Added S2C `ChatBubblePayload` syncing avatar `say` messages to tracking players (or private whisper recipients) and a client-side 3D voxel speech-bubble renderer floating above the avatar's nametag: crisp black pixel-art rounded outline with a speech tail, white fill, black wrapped text, and 1 vanilla block pixel (`1/16` block) thickness with smooth fade-in/fade-out.
+- **Collapsible Primitive Task Queue Panel in Avatar Inventory UI (`AvatarInventoryScreen`, `AvatarMenu`)**:
+  - Added a live S2C `TaskQueueSnapshotPayload` synced on change while viewing an avatar's inventory.
+  - Added a collapsible toggle button (`▶ 任务队列 (N)`) beneath the right-hand status sidebar — **collapsed by default**, expanding into a scrollable panel showing all running (green `●`) and queued (amber `#1..#N`) primitive tasks with channel tags, parameter summaries, scrollbar, and full-line hover preview.
 
 ### 中文
 
@@ -79,6 +82,9 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
 - **假人头顶 3D 体像素聊天气泡（`ChatBubblePayload` / `ChatBubbleRenderer`）**：
   - 新增 S2C 气泡同步包，假人调用 `say` 发言时自动向追踪玩家（私聊仅向目标玩家）下发气泡文本。
   - 客户端在假人名牌上方渲染面向观察者的 3D 体像素聊天气泡：黑色像素圆角轮廓与底部小尖角、白底黑字自动换行、厚度严格为 1 原版方块像素（`1/16` 格），带淡入淡出过渡。
+- **假人背包界面可折叠原语任务队列面板（`AvatarInventoryScreen` / `AvatarMenu`）**：
+  - 新增 S2C `TaskQueueSnapshotPayload`，打开假人背包时按需增量同步该假人的运行中与排队中原语任务列表。
+  - 在右侧状态栏下方新增默认折叠的切换按钮（`▶ 任务队列 (N)`），点击展开后可滚轮浏览完整列表（绿色 `●` 标示运行中、琥珀色 `#1..#N` 标示排队中，带通道标签、参数摘要、滚动条与鼠标悬浮完整参数提示）。
 
 ---
 

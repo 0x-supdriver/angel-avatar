@@ -1,6 +1,10 @@
 package com.angelavatar.mods.client;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.SpriteIconButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -29,6 +33,20 @@ public final class AvatarInventoryScreen extends AbstractContainerScreen<AvatarM
             Identifier.fromNamespaceAndPath(AngelAvatarMod.MODID, "icon/gear");
     private static final Identifier ICON_GLOBAL_GEAR =
             Identifier.fromNamespaceAndPath(AngelAvatarMod.MODID, "icon/global_gear");
+
+    private static final int QUEUE_COLLAPSED_WIDTH = 88;
+    private static final int QUEUE_EXPANDED_WIDTH = 148;
+    private static final int QUEUE_PANEL_HEIGHT = 92;
+    private static final int QUEUE_ROW_HEIGHT = 11;
+    private static final int QUEUE_VISIBLE_ROWS = 6;
+
+    /** 原语任务队列面板默认折叠关闭，点击按钮展开查看完整列表。 */
+    private boolean queueExpanded = false;
+    private int queueScroll = 0;
+    private List<String> runningTasks = List.of();
+    private List<String> queuedTasks = List.of();
+    private Button queueToggleBtn;
+    private String hoveredQueueFullLine = null;
 
     public AvatarInventoryScreen(AvatarMenu menu, Inventory viewerInv, Component title) {
         super(menu, viewerInv, title, AvatarMenu.IMAGE_WIDTH, AvatarMenu.IMAGE_HEIGHT);
@@ -68,6 +86,81 @@ public final class AvatarInventoryScreen extends AbstractContainerScreen<AvatarM
             globalBtn.setTooltip(Tooltip.create(Component.literal("修改全局配置")));
             this.addRenderableWidget(globalBtn);
         }
+
+        // 右侧状态栏下方：可折叠原语任务队列切换按钮（默认折叠）
+        this.queueToggleBtn = Button.builder(
+                        buildQueueToggleLabel(),
+                        btn -> {
+                            this.queueExpanded = !this.queueExpanded;
+                            this.queueScroll = 0;
+                            refreshQueueToggleButton();
+                        })
+                .bounds(this.leftPos + this.imageWidth + 4, this.topPos + 108,
+                        this.queueExpanded ? QUEUE_EXPANDED_WIDTH : QUEUE_COLLAPSED_WIDTH, 20)
+                .build();
+        this.queueToggleBtn.setTooltip(Tooltip.create(Component.literal("展开或收起假人当前原语任务队列")));
+        this.addRenderableWidget(this.queueToggleBtn);
+    }
+
+    public void applyTaskQueueSnapshot(AngelNetwork.TaskQueueSnapshotPayload payload) {
+        if (payload == null) {
+            return;
+        }
+        this.runningTasks = payload.runningTasks() == null ? List.of() : payload.runningTasks();
+        this.queuedTasks = payload.queuedTasks() == null ? List.of() : payload.queuedTasks();
+        int totalRows = buildQueueDisplayRows().size();
+        int maxScroll = Math.max(0, totalRows - QUEUE_VISIBLE_ROWS);
+        if (this.queueScroll > maxScroll) {
+            this.queueScroll = maxScroll;
+        }
+        refreshQueueToggleButton();
+    }
+
+    private Component buildQueueToggleLabel() {
+        int total = this.runningTasks.size() + this.queuedTasks.size();
+        String arrow = this.queueExpanded ? "▼ " : "▶ ";
+        return Component.literal(arrow + "任务队列 (" + total + ")");
+    }
+
+    private void refreshQueueToggleButton() {
+        if (this.queueToggleBtn != null) {
+            this.queueToggleBtn.setMessage(buildQueueToggleLabel());
+            this.queueToggleBtn.setWidth(this.queueExpanded ? QUEUE_EXPANDED_WIDTH : QUEUE_COLLAPSED_WIDTH);
+        }
+    }
+
+    private record QueueRow(boolean running, String displayText, String fullText) {
+    }
+
+    private List<QueueRow> buildQueueDisplayRows() {
+        List<QueueRow> rows = new ArrayList<>(this.runningTasks.size() + this.queuedTasks.size());
+        for (String line : this.runningTasks) {
+            rows.add(new QueueRow(true, "● " + line, "运行中: " + line));
+        }
+        for (int i = 0; i < this.queuedTasks.size(); i++) {
+            String line = this.queuedTasks.get(i);
+            rows.add(new QueueRow(false, "#" + (i + 1) + " " + line, "排队 #" + (i + 1) + ": " + line));
+        }
+        return rows;
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollDeltaY) {
+        if (this.queueExpanded) {
+            int px = this.leftPos + this.imageWidth + 4;
+            int py = this.topPos + 130;
+            if (mouseX >= px && mouseX <= px + QUEUE_EXPANDED_WIDTH
+                    && mouseY >= py && mouseY <= py + QUEUE_PANEL_HEIGHT) {
+                int totalRows = buildQueueDisplayRows().size();
+                int maxScroll = Math.max(0, totalRows - QUEUE_VISIBLE_ROWS);
+                if (maxScroll > 0) {
+                    int delta = scrollDeltaY > 0 ? -1 : 1;
+                    this.queueScroll = Math.max(0, Math.min(maxScroll, this.queueScroll + delta));
+                    return true;
+                }
+            }
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollDeltaY);
     }
 
     @Override
@@ -99,6 +192,92 @@ public final class AvatarInventoryScreen extends AbstractContainerScreen<AvatarM
 
         // 右侧实时状态栏：显示假人血量、盔甲值与饱食度
         drawStatusSidebar(graphics, x + w + 4, y);
+
+        // 展开态时绘制假人原语任务队列完整列表面板（支持滚轮滚动与悬浮完整参数预览）
+        this.hoveredQueueFullLine = null;
+        if (this.queueExpanded) {
+            drawTaskQueuePanel(graphics, x + w + 4, y + 130, mouseX, mouseY);
+        }
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        if (this.queueExpanded && this.hoveredQueueFullLine != null && !this.hoveredQueueFullLine.isEmpty()) {
+            String tip = this.hoveredQueueFullLine;
+            int tw = this.font.width(tip) + 8;
+            int th = 14;
+            int tx = Math.min(mouseX + 10, this.width - tw - 4);
+            int ty = Math.max(4, mouseY - 16);
+            graphics.fill(tx - 1, ty - 1, tx + tw + 1, ty + th + 1, 0xFF100010);
+            graphics.fill(tx, ty, tx + tw, ty + th, 0xF0181822);
+            graphics.text(this.font, Component.literal(tip), tx + 4, ty + 3, 0xFFF0F0F0, false);
+        }
+    }
+
+    private void drawTaskQueuePanel(GuiGraphicsExtractor graphics, int px, int py, int mouseX, int mouseY) {
+        int pw = QUEUE_EXPANDED_WIDTH;
+        int ph = QUEUE_PANEL_HEIGHT;
+        // 经典 MC 浅灰立体面板
+        graphics.fill(px, py, px + pw, py + ph, 0xFFC6C6C6);
+        graphics.fill(px, py, px + pw - 1, py + 2, 0xFFFFFFFF);
+        graphics.fill(px, py, px + 2, py + ph - 1, 0xFFFFFFFF);
+        graphics.fill(px + 1, py + ph - 2, px + pw, py + ph, 0xFF555555);
+        graphics.fill(px + pw - 2, py + 1, px + pw, py + ph, 0xFF555555);
+
+        String header = "运行 " + this.runningTasks.size() + " · 排队 " + this.queuedTasks.size();
+        graphics.text(this.font, Component.literal(header), px + 6, py + 5, 0xFF303030, false);
+        graphics.fill(px + 5, py + 16, px + pw - 5, py + 17, 0xFF8B8B8B);
+
+        // 内嵌暗色列表底框
+        int listX = px + 5;
+        int listY = py + 19;
+        int listW = pw - 10;
+        int listH = ph - 24;
+        graphics.fill(listX, listY, listX + listW, listY + listH, 0xFF2B2B2B);
+
+        List<QueueRow> rows = buildQueueDisplayRows();
+        if (rows.isEmpty()) {
+            graphics.text(this.font, Component.literal("当前空闲（无任务）"), listX + 6, listY + 6, 0xFF9E9E9E, false);
+            return;
+        }
+
+        int maxScroll = Math.max(0, rows.size() - QUEUE_VISIBLE_ROWS);
+        if (this.queueScroll > maxScroll) {
+            this.queueScroll = maxScroll;
+        }
+        boolean hasScrollbar = maxScroll > 0;
+        int textMaxW = listW - (hasScrollbar ? 12 : 6);
+
+        int end = Math.min(rows.size(), this.queueScroll + QUEUE_VISIBLE_ROWS);
+        for (int i = this.queueScroll; i < end; i++) {
+            int visualIdx = i - this.queueScroll;
+            int ry = listY + 2 + visualIdx * QUEUE_ROW_HEIGHT;
+            QueueRow row = rows.get(i);
+            boolean hovered = mouseX >= listX && mouseX <= listX + textMaxW + 4
+                    && mouseY >= ry && mouseY < ry + QUEUE_ROW_HEIGHT;
+            if (hovered) {
+                graphics.fill(listX + 1, ry - 1, listX + listW - (hasScrollbar ? 6 : 1), ry + QUEUE_ROW_HEIGHT - 1, 0xFF3D3D4A);
+                this.hoveredQueueFullLine = row.fullText();
+            }
+            String clipped = this.font.plainSubstrByWidth(row.displayText(), textMaxW);
+            if (clipped.length() < row.displayText().length() && clipped.length() > 1) {
+                clipped = clipped.substring(0, clipped.length() - 1) + "…";
+            }
+            int color = row.running() ? 0xFF7CFC7C : 0xFFFFD27D;
+            graphics.text(this.font, Component.literal(clipped), listX + 3, ry, color, false);
+        }
+
+        // 列表超出可视行数时绘制右侧滚动条
+        if (hasScrollbar) {
+            int sbX = listX + listW - 5;
+            int sbY = listY + 2;
+            int sbH = listH - 4;
+            graphics.fill(sbX, sbY, sbX + 3, sbY + sbH, 0xFF1A1A1A);
+            int thumbH = Math.max(10, Math.round((float) sbH * QUEUE_VISIBLE_ROWS / rows.size()));
+            int thumbY = sbY + Math.round((float) (sbH - thumbH) * this.queueScroll / maxScroll);
+            graphics.fill(sbX, thumbY, sbX + 3, thumbY + thumbH, 0xFFB0B0B0);
+        }
     }
 
     private void drawStatusSidebar(GuiGraphicsExtractor graphics, int sx, int sy) {

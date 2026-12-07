@@ -42,6 +42,9 @@ public final class AngelNetwork {
     /** 客户端注册的聊天气泡接收回调（隔离客户端渲染类，防止专用服务端加载客户端类）。 */
     private static volatile Consumer<ChatBubblePayload> clientChatBubbleHandler;
 
+    /** 客户端注册的假人背包任务队列快照接收回调。 */
+    private static volatile Consumer<TaskQueueSnapshotPayload> clientTaskQueueHandler;
+
     private AngelNetwork() {
     }
 
@@ -51,6 +54,10 @@ public final class AngelNetwork {
 
     public static void setClientChatBubbleHandler(Consumer<ChatBubblePayload> handler) {
         clientChatBubbleHandler = handler;
+    }
+
+    public static void setClientTaskQueueHandler(Consumer<TaskQueueSnapshotPayload> handler) {
+        clientTaskQueueHandler = handler;
     }
 
     /** 统一 OP2（GameMaster）权限校验。 */
@@ -184,6 +191,58 @@ public final class AngelNetwork {
         }
     }
 
+    // ==================== S2C：假人背包原语任务队列快照 ====================
+
+    public record TaskQueueSnapshotPayload(
+            int containerId,
+            String avatarPlayerId,
+            List<String> runningTasks,
+            List<String> queuedTasks
+    ) implements CustomPacketPayload {
+
+        public static final Type<TaskQueueSnapshotPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath(AngelAvatarMod.MODID, "task_queue_snapshot"));
+
+        public static final StreamCodec<FriendlyByteBuf, TaskQueueSnapshotPayload> STREAM_CODEC =
+                StreamCodec.of(
+                        (buf, p) -> {
+                            buf.writeVarInt(p.containerId());
+                            buf.writeUtf(p.avatarPlayerId(), 64);
+                            writeStringList(buf, p.runningTasks());
+                            writeStringList(buf, p.queuedTasks());
+                        },
+                        buf -> new TaskQueueSnapshotPayload(
+                                buf.readVarInt(),
+                                buf.readUtf(64),
+                                readStringList(buf),
+                                readStringList(buf)
+                        )
+                );
+
+        private static void writeStringList(FriendlyByteBuf buf, List<String> list) {
+            int n = Math.min(list.size(), 64);
+            buf.writeVarInt(n);
+            for (int i = 0; i < n; i++) {
+                String s = list.get(i);
+                buf.writeUtf(s == null ? "" : (s.length() > 160 ? s.substring(0, 159) + "…" : s), 160);
+            }
+        }
+
+        private static List<String> readStringList(FriendlyByteBuf buf) {
+            int n = Math.max(0, Math.min(buf.readVarInt(), 64));
+            List<String> out = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) {
+                out.add(buf.readUtf(160));
+            }
+            return List.copyOf(out);
+        }
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
     // ==================== 注册与路由 ====================
 
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -197,6 +256,11 @@ public final class AngelNetwork {
                 ChatBubblePayload.TYPE,
                 ChatBubblePayload.STREAM_CODEC,
                 AngelNetwork::handleChatBubbleClient
+        );
+        registrar.playToClient(
+                TaskQueueSnapshotPayload.TYPE,
+                TaskQueueSnapshotPayload.STREAM_CODEC,
+                AngelNetwork::handleTaskQueueClient
         );
         registrar.playToServer(
                 RequestConfigPayload.TYPE,
@@ -264,9 +328,40 @@ public final class AngelNetwork {
         });
     }
 
+    /** 服务端向打开假人背包界面的观察者玩家同步该假人当前运行中与排队中的原语任务列表。 */
+    public static void sendTaskQueueSnapshot(
+            ServerPlayer viewer,
+            int containerId,
+            String avatarPlayerId,
+            List<String> runningTasks,
+            List<String> queuedTasks
+    ) {
+        if (viewer == null) {
+            return;
+        }
+        try {
+            PacketDistributor.sendToPlayer(viewer, new TaskQueueSnapshotPayload(
+                    containerId,
+                    avatarPlayerId == null ? "" : avatarPlayerId,
+                    runningTasks == null ? List.of() : runningTasks,
+                    queuedTasks == null ? List.of() : queuedTasks
+            ));
+        } catch (RuntimeException ignored) {
+        }
+    }
+
     private static void handleChatBubbleClient(ChatBubblePayload payload, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             Consumer<ChatBubblePayload> handler = clientChatBubbleHandler;
+            if (handler != null) {
+                handler.accept(payload);
+            }
+        });
+    }
+
+    private static void handleTaskQueueClient(TaskQueueSnapshotPayload payload, IPayloadContext ctx) {
+        ctx.enqueueWork(() -> {
+            Consumer<TaskQueueSnapshotPayload> handler = clientTaskQueueHandler;
             if (handler != null) {
                 handler.accept(payload);
             }

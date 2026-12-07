@@ -49,6 +49,9 @@ public final class AvatarMenu extends AbstractContainerMenu {
     private final boolean canEdit;
     private final boolean isOp2;
     private final ContainerData statsData;
+    private final net.minecraft.server.level.ServerPlayer viewerServerPlayer;
+    private String lastSyncedQueueSignature = null;
+    private int queueSyncTicks = 0;
 
     /** 客户端反序列化构造函数（由 {@code IMenuTypeExtension} 调用）。 */
     public AvatarMenu(int syncId, Inventory viewerInv, FriendlyByteBuf extraData) {
@@ -75,6 +78,7 @@ public final class AvatarMenu extends AbstractContainerMenu {
         this.canEdit = canEdit;
         this.isOp2 = isOp2;
         this.statsData = statsData;
+        this.viewerServerPlayer = viewerInv.player instanceof net.minecraft.server.level.ServerPlayer sp ? sp : null;
         addDataSlots(statsData);
 
         // 1. 顶部 4 个护甲槽（容器槽 0..3，x=8,26,44,62, y=18，复用原版护甲槽底图图标）
@@ -246,6 +250,83 @@ public final class AvatarMenu extends AbstractContainerMenu {
 
     public int armorValue() {
         return statsData.get(3);
+    }
+
+    @Override
+    public void broadcastChanges() {
+        super.broadcastChanges();
+        if (this.viewerServerPlayer == null) {
+            return;
+        }
+        // 首次打开立刻推送，之后每 4 tick 检查一次队列变化并仅在变更时下发
+        if (this.lastSyncedQueueSignature != null && (++this.queueSyncTicks % 4) != 0) {
+            return;
+        }
+        var fakeOpt = com.angelavatar.mods.entity.AvatarManager.findByPlayerId(this.avatarPlayerId);
+        java.util.List<String> running = new java.util.ArrayList<>();
+        java.util.List<String> queued = new java.util.ArrayList<>();
+        if (fakeOpt.isPresent()) {
+            var capSet = fakeOpt.get().getCapabilitySet();
+            var registry = capSet.registry();
+            var rt = capSet.runtime();
+            for (var task : rt.currentTasks()) {
+                running.add(formatTaskSummary(task, registry));
+            }
+            for (var task : rt.taskQueue()) {
+                queued.add(formatTaskSummary(task, registry));
+            }
+        }
+        String sig = running.toString() + "|" + queued.toString();
+        if (!sig.equals(this.lastSyncedQueueSignature)) {
+            this.lastSyncedQueueSignature = sig;
+            com.angelavatar.mods.network.AngelNetwork.sendTaskQueueSnapshot(
+                    this.viewerServerPlayer, this.containerId, this.avatarPlayerId, running, queued);
+        }
+    }
+
+    private static String formatTaskSummary(
+            com.angelavatar.mods.capability.Task task,
+            com.angelavatar.mods.capability.CapabilityRegistry registry
+    ) {
+        var capOpt = registry.findById(task.capabilityId());
+        String name = capOpt.map(com.angelavatar.mods.capability.Capability::name)
+                .orElse(com.angelavatar.mods.capability.CapabilityId.formatHex(task.capabilityId()));
+        String channelLabel = capOpt.map(c -> switch (c.channel()) {
+            case LOCOMOTION -> "移动";
+            case HAND -> "手部";
+            case HEAD -> "视角";
+            case SPEECH -> "语音";
+            case ANIMATION -> "动作";
+            case IDLE -> "待机";
+            default -> c.channel().name().toLowerCase(java.util.Locale.ROOT);
+        }).orElse("");
+        StringBuilder sb = new StringBuilder();
+        sb.append(name);
+        if (!channelLabel.isEmpty()) {
+            sb.append(" [").append(channelLabel).append(']');
+        }
+        var args = task.args();
+        if (args != null && !args.isEmpty()) {
+            sb.append(' ');
+            int shown = 0;
+            for (var e : args.entrySet()) {
+                if (e.getValue() == null) {
+                    continue;
+                }
+                String v = String.valueOf(e.getValue()).trim();
+                if (v.isEmpty()) {
+                    continue;
+                }
+                if (shown > 0) {
+                    sb.append(", ");
+                }
+                sb.append(e.getKey()).append('=').append(v.length() > 16 ? v.substring(0, 15) + "…" : v);
+                if (++shown >= 3) {
+                    break;
+                }
+            }
+        }
+        return sb.toString();
     }
 
     @Override
