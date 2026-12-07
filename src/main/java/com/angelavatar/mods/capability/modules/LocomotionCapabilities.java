@@ -342,7 +342,23 @@ public final class LocomotionCapabilities {
 
             boolean sprint = !shouldSneak && Boolean.TRUE.equals(task.getState(KEY_SPRINT, Boolean.class));
             boolean moved = GameInteractionHelper.stepTowards(player, stepTarget, sprint);
-            if (!moved) {
+            Double lastX = task.getState("last_x", Double.class);
+            Double lastY = task.getState("last_y", Double.class);
+            Double lastZ = task.getState("last_z", Double.class);
+            double curX = player.getX();
+            double curY = player.getY();
+            double curZ = player.getZ();
+            boolean progressed = true;
+            if (lastX != null && lastY != null && lastZ != null) {
+                double dx = curX - lastX;
+                double dy = curY - lastY;
+                double dz = curZ - lastZ;
+                progressed = (dx * dx + dy * dy + dz * dz) >= 0.0004D;
+            }
+            task.putState("last_x", curX);
+            task.putState("last_y", curY);
+            task.putState("last_z", curZ);
+            if (!moved || !progressed) {
                 int stuck = Optional.ofNullable(task.getState(KEY_STUCK, Integer.class)).orElse(0) + 1;
                 task.putState(KEY_STUCK, stuck);
                 int replans = Optional.ofNullable(task.getState(KEY_REPLAN_COUNT, Integer.class)).orElse(0);
