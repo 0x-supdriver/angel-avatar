@@ -88,7 +88,7 @@ public final class InteractionCapabilities {
         registry.register(new Capability(
                 ID_USE_ITEM,
                 "use_item",
-                "右键使用主手或副手物品（支持 slot 切槽、target=目标名 自动绕障找视野瞄准、shots=1..16 连续发射；弩会自动完成「装填+发射」全流程并适配快速装填附魔与副手烟花火箭！）",
+                "右键使用主手或副手物品（支持 slot 切槽、target=目标名 自动绕障找视野并按投掷物/弓弩精确抛物线瞄准、或传 x/y/z 坐标精确抛物线投掷末影珍珠/鸡蛋/雪球/药水、shots=1..16 连续发射；弩自动完成「装填+发射」全流程）",
                 CapabilityChannel.HAND,
                 true,
                 true,
@@ -98,6 +98,9 @@ public final class InteractionCapabilities {
                         ParamSchema.optional("hold_ticks", ParamSchema.ParamType.INT, 0, "0..200"),
                         ParamSchema.optional("slot", ParamSchema.ParamType.INT, -1, "-1..35"),
                         ParamSchema.optional("target", ParamSchema.ParamType.STRING, "", "len:0..64"),
+                        ParamSchema.optional("x", ParamSchema.ParamType.FLOAT, null, "可选抛物线瞄准目标 X 坐标"),
+                        ParamSchema.optional("y", ParamSchema.ParamType.FLOAT, null, "可选抛物线瞄准目标 Y 坐标"),
+                        ParamSchema.optional("z", ParamSchema.ParamType.FLOAT, null, "可选抛物线瞄准目标 Z 坐标"),
                         ParamSchema.optional("shots", ParamSchema.ParamType.INT, 1, "1..16")
                 ),
                 new UseItemHandler()
@@ -436,6 +439,7 @@ public final class InteractionCapabilities {
         private static final String KEY_REQ_HOLD = "use_req_hold";
         private static final String KEY_STARTED = "use_started";
         private static final String KEY_TARGET_NAME = "use_target_name";
+        private static final String KEY_TARGET_POS = "use_target_pos";
         private static final String KEY_LOS_DEADLINE = "use_los_deadline";
         private static final String KEY_PATH_FOLLOWER = "use_path_follower";
         private static final String KEY_CROSSBOW_FIRE_NEXT = "use_crossbow_fire_next";
@@ -457,11 +461,15 @@ public final class InteractionCapabilities {
             int reqHoldTicks = args.get("hold_ticks") instanceof Number n ? Math.max(0, n.intValue()) : 0;
             int reqSlot = args.get("slot") instanceof Number n ? n.intValue() : -1;
             String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
+            Vec3 targetPos = (args.get("x") instanceof Number nx && args.get("y") instanceof Number ny && args.get("z") instanceof Number nz)
+                    ? new Vec3(nx.doubleValue(), ny.doubleValue(), nz.doubleValue())
+                    : null;
             int shots = args.get("shots") instanceof Number n ? Math.max(1, Math.min(16, n.intValue())) : 1;
 
             task.putState(KEY_HAND, hand);
             task.putState(KEY_REQ_HOLD, reqHoldTicks);
             task.putState(KEY_TARGET_NAME, targetName);
+            task.putState(KEY_TARGET_POS, targetPos);
             task.putState(KEY_SHOTS_LEFT, shots);
             task.putState(KEY_CROSSBOW_FIRE_NEXT, Boolean.FALSE);
 
@@ -501,18 +509,23 @@ public final class InteractionCapabilities {
                     return CapabilityResult.accepted(task.uuid(),
                             "目标 " + rangedTarget.getName().getString() + " 被障碍遮挡，正在绕障寻找清晰射击视野...");
                 }
-                aimAtRangedTarget(player, rangedTarget);
+                aimAtRangedTarget(player, rangedTarget, hand, reqHoldTicks);
+            } else if (targetPos != null) {
+                aimAtRangedPos(player, targetPos, hand, reqHoldTicks);
             }
 
             return beginUseNow(ctx, task, player, hand, reqHoldTicks);
         }
 
-        private static void aimAtRangedTarget(AngelFakePlayer player, LivingEntity target) {
-            Vec3 eye = player.getEyePosition();
-            double dist = eye.distanceTo(target.getEyePosition());
-            // 远程抛物线轻微抬高补偿（约 0.035 * 距离，兼容三叉戟与弓箭）
-            Vec3 aimPoint = target.getEyePosition().add(0.0D, Math.min(2.5D, dist * 0.035D), 0.0D);
-            float[] angles = GameInteractionHelper.computeLookAngles(eye, aimPoint);
+        private static void aimAtRangedTarget(AngelFakePlayer player, LivingEntity target, InteractionHand hand, int reqHoldTicks) {
+            Vec3 aimTarget = new Vec3(target.getX(), target.getY() + target.getBbHeight() * 0.55D, target.getZ());
+            aimAtRangedPos(player, aimTarget, hand, reqHoldTicks);
+        }
+
+        private static void aimAtRangedPos(AngelFakePlayer player, Vec3 targetPos, InteractionHand hand, int reqHoldTicks) {
+            var stack = player.getItemInHand(hand != null ? hand : InteractionHand.MAIN_HAND);
+            var profile = ProjectileBallistics.profileForItem(stack, reqHoldTicks);
+            float[] angles = ProjectileBallistics.computeAimAngles(player.getEyePosition(), targetPos, profile);
             GameInteractionHelper.applyLook(player, angles[0], angles[1]);
         }
 
@@ -583,6 +596,13 @@ public final class InteractionCapabilities {
                 return true;
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
+            Vec3 targetPos = task.getState(KEY_TARGET_POS, Vec3.class);
+            InteractionHand curHand = task.getState(KEY_HAND, InteractionHand.class);
+            if (curHand == null) {
+                curHand = InteractionHand.MAIN_HAND;
+            }
+            Integer curReqHoldObj = task.getState(KEY_REQ_HOLD, Integer.class);
+            int curReqHold = curReqHoldObj != null ? curReqHoldObj : 0;
             LivingEntity rangedTarget = (targetName != null && !targetName.isEmpty())
                     ? findTarget(player, RANGED_SEARCH_RANGE, targetName)
                     : null;
@@ -591,7 +611,9 @@ public final class InteractionCapabilities {
                 Long nextShotTick = task.getState(KEY_NEXT_SHOT_TICK, Long.class);
                 if (nextShotTick != null && ctx.gameTime() < nextShotTick) {
                     if (rangedTarget != null) {
-                        aimAtRangedTarget(player, rangedTarget);
+                        aimAtRangedTarget(player, rangedTarget, curHand, curReqHold);
+                    } else if (targetPos != null) {
+                        aimAtRangedPos(player, targetPos, curHand, curReqHold);
                     }
                     return false;
                 }
@@ -621,7 +643,9 @@ public final class InteractionCapabilities {
                         task.putState(KEY_WAIT_TRIDENT_UNTIL, null);
                     } else if (ctx.gameTime() < waitTridentUntil) {
                         if (rangedTarget != null) {
-                            aimAtRangedTarget(player, rangedTarget);
+                            aimAtRangedTarget(player, rangedTarget, curHand, curReqHold);
+                        } else if (targetPos != null) {
+                            aimAtRangedPos(player, targetPos, curHand, curReqHold);
                         }
                         return false;
                     } else {
@@ -653,19 +677,19 @@ public final class InteractionCapabilities {
                         return false;
                     }
                     player.setSprinting(false);
-                    aimAtRangedTarget(player, rangedTarget);
+                    aimAtRangedTarget(player, rangedTarget, curHand, curReqHold);
+                } else if (targetPos != null) {
+                    aimAtRangedPos(player, targetPos, curHand, curReqHold);
                 }
-                InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
-                Integer reqHold = task.getState(KEY_REQ_HOLD, Integer.class);
-                CapabilityResult res = beginUseNow(ctx, task, player,
-                        hand != null ? hand : InteractionHand.MAIN_HAND,
-                        reqHold != null ? reqHold : 0);
+                CapabilityResult res = beginUseNow(ctx, task, player, curHand, curReqHold);
                 // 瞬时完成或失败则结束任务；若进入蓄力 ACCEPTED 则继续 tick 等待释放
                 return res.status() != CapabilityResult.Status.ACCEPTED;
             }
             // 蓄力过程中持续锁定远程目标，防止目标移动导致偏靶
             if (rangedTarget != null) {
-                aimAtRangedTarget(player, rangedTarget);
+                aimAtRangedTarget(player, rangedTarget, curHand, curReqHold);
+            } else if (targetPos != null) {
+                aimAtRangedPos(player, targetPos, curHand, curReqHold);
             }
             Long releaseTick = task.getState(KEY_RELEASE_TICK, Long.class);
             if (releaseTick == null || ctx.gameTime() >= releaseTick) {
@@ -683,7 +707,9 @@ public final class InteractionCapabilities {
                     if (stack.is(net.minecraft.world.item.Items.CROSSBOW)
                             && net.minecraft.world.item.CrossbowItem.isCharged(stack)) {
                         if (rangedTarget != null) {
-                            aimAtRangedTarget(player, rangedTarget);
+                            aimAtRangedTarget(player, rangedTarget, hand, curReqHold);
+                        } else if (targetPos != null) {
+                            aimAtRangedPos(player, targetPos, hand, curReqHold);
                         }
                         player.swing(hand, true);
                         player.gameMode.useItem(player, player.level(), stack, hand);

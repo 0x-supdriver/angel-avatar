@@ -229,9 +229,11 @@ public final class SocialCapabilities {
                 ServerPlayer target = server.getPlayerList().getPlayerByName(targetPlayer);
                 if (target != null) {
                     target.sendSystemMessage(Component.literal("[" + speaker + " -> 你] " + text));
+                    com.angelavatar.mods.network.AngelNetwork.broadcastChatBubble(player, target, text);
                 }
             } else {
                 server.getPlayerList().broadcastSystemMessage(Component.literal("<" + speaker + "> " + text), false);
+                com.angelavatar.mods.network.AngelNetwork.broadcastChatBubble(player, null, text);
             }
         }
     }

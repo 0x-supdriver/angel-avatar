@@ -41,6 +41,10 @@ public final class AngelAvatarClient {
                 mc.setScreen(AngelConfigScreen.fromSnapshot(mc.screen, payload));
             }
         });
+
+        // 绑定 S2C 假人头顶体像素聊天气泡同步与渲染事件
+        AngelNetwork.setClientChatBubbleHandler(ChatBubbleRenderer::onBubblePacket);
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(ChatBubbleRenderer::onRenderNameTag);
     }
 
     private static void onRegisterMenuScreens(RegisterMenuScreensEvent event) {

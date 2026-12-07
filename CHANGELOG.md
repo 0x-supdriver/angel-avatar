@@ -37,6 +37,11 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - **Boat Physics Alignment**: Removed duplicate water/land drag and duplicate `boat.move()` calls from `LocomotionCapabilities.MoveHandler`, letting server-side `AbstractBoat.tick()` handle buoyancy, drag, and single authoritative movement.
   - **Unopened Natural Loot Chests**: Calls `RandomizableContainer.unpackLootTable(player)` before storing items in `WorldCapabilities.StoreItemsHandler`, ensuring unopened dungeon/village loot chests generate loot instead of behaving like empty containers.
   - Verified 6/6 live in an isolated pure-vanilla (zero third-party mods) server environment.
+- **Exact Parabolic Projectile Ballistics & Coordinate Targeting (`ProjectileBallistics`, `use_item`)**:
+  - Replaced the flat linear pitch offset with a tick-accurate discrete parabolic trajectory solver (`ProjectileBallistics`) accounting for each item's real vanilla speed, gravity, air drag (`0.99`), and launch pitch offset (Ender Pearls, Eggs, Snowballs, Splash/Lingering Potions, Experience Bottles, Bows, Crossbows, Tridents, Wind Charges).
+  - Added optional `x`, `y`, `z` world-coordinate targeting parameters to `use_item` so avatars can throw Ender Pearls, Eggs, Snowballs, or Potions directly at a chosen landing spot without requiring an entity target.
+- **Voxel Overhead Chat Bubbles (`ChatBubblePayload`, `ChatBubbleRenderer`)**:
+  - Added S2C `ChatBubblePayload` syncing avatar `say` messages to tracking players (or private whisper recipients) and a client-side 3D voxel speech-bubble renderer floating above the avatar's nametag: crisp black pixel-art rounded outline with a speech tail, white fill, black wrapped text, and 1 vanilla block pixel (`1/16` block) thickness with smooth fade-in/fade-out.
 
 ### 中文
 
@@ -68,6 +73,12 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - **划船物理去重**：移除 `LocomotionCapabilities.MoveHandler` 中重复施加的水阻与同 tick 二次 `boat.move()`，由服务端 `AbstractBoat.tick()` 统一执行浮力、阻力与单次权威移动。
   - **天然战利品箱自动解包**：在 `WorldCapabilities.StoreItemsHandler` 存入前对 `RandomizableContainer` 调用 `unpackLootTable(player)`，确保首次交互未开启过的地牢/村庄战利品箱时正确生成战利品。
   - 已在隔离的纯净原版服务端（零第三方模组 + 独立原版世界）完成 6/6 全项实机验证。
+- **投掷物精确抛物线弹道解算与坐标定点投掷（`ProjectileBallistics` / `use_item`）**：
+  - 将原先简易线性抬高升级为按原版逐 tick 重力与空气阻力（`0.99`）积分的精确低弹道二分求解器，按物品真实初速、重力与自带仰角偏移分别解算（覆盖末影珍珠、鸡蛋、雪球、喷溅/滞留药水、附魔之瓶、弓、弩、三叉戟、风弹）。
+  - 为 `use_item` 新增可选目标坐标 `x` / `y` / `z`，支持假人无需锁定实体即可按抛物线向指定落点投掷末影珍珠、鸡蛋、雪球或药水。
+- **假人头顶 3D 体像素聊天气泡（`ChatBubblePayload` / `ChatBubbleRenderer`）**：
+  - 新增 S2C 气泡同步包，假人调用 `say` 发言时自动向追踪玩家（私聊仅向目标玩家）下发气泡文本。
+  - 客户端在假人名牌上方渲染面向观察者的 3D 体像素聊天气泡：黑色像素圆角轮廓与底部小尖角、白底黑字自动换行、厚度严格为 1 原版方块像素（`1/16` 格），带淡入淡出过渡。
 
 ---
 

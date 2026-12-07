@@ -39,11 +39,18 @@ public final class AngelNetwork {
     /** 客户端注册的快照接收回调（隔离客户端 Screen 类，防止专用服务端加载客户端类）。 */
     private static volatile Consumer<ConfigSnapshotPayload> clientSnapshotHandler;
 
+    /** 客户端注册的聊天气泡接收回调（隔离客户端渲染类，防止专用服务端加载客户端类）。 */
+    private static volatile Consumer<ChatBubblePayload> clientChatBubbleHandler;
+
     private AngelNetwork() {
     }
 
     public static void setClientSnapshotHandler(Consumer<ConfigSnapshotPayload> handler) {
         clientSnapshotHandler = handler;
+    }
+
+    public static void setClientChatBubbleHandler(Consumer<ChatBubblePayload> handler) {
+        clientChatBubbleHandler = handler;
     }
 
     /** 统一 OP2（GameMaster）权限校验。 */
@@ -146,6 +153,37 @@ public final class AngelNetwork {
         }
     }
 
+    // ==================== S2C：假人头顶体像素聊天气泡 ====================
+
+    public record ChatBubblePayload(
+            int entityId,
+            String text,
+            int durationTicks
+    ) implements CustomPacketPayload {
+
+        public static final Type<ChatBubblePayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath(AngelAvatarMod.MODID, "chat_bubble"));
+
+        public static final StreamCodec<FriendlyByteBuf, ChatBubblePayload> STREAM_CODEC =
+                StreamCodec.of(
+                        (buf, p) -> {
+                            buf.writeVarInt(p.entityId());
+                            buf.writeUtf(p.text(), 256);
+                            buf.writeVarInt(p.durationTicks());
+                        },
+                        buf -> new ChatBubblePayload(
+                                buf.readVarInt(),
+                                buf.readUtf(256),
+                                buf.readVarInt()
+                        )
+                );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
     // ==================== 注册与路由 ====================
 
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -154,6 +192,11 @@ public final class AngelNetwork {
                 ConfigSnapshotPayload.TYPE,
                 ConfigSnapshotPayload.STREAM_CODEC,
                 AngelNetwork::handleConfigSnapshotClient
+        );
+        registrar.playToClient(
+                ChatBubblePayload.TYPE,
+                ChatBubblePayload.STREAM_CODEC,
+                AngelNetwork::handleChatBubbleClient
         );
         registrar.playToServer(
                 RequestConfigPayload.TYPE,
@@ -165,6 +208,28 @@ public final class AngelNetwork {
                 SaveConfigPayload.STREAM_CODEC,
                 AngelNetwork::handleSaveConfigServer
         );
+    }
+
+    /** 服务端在假人发言时向追踪该假人的玩家（或私聊目标）下发头顶聊天气泡。 */
+    public static void broadcastChatBubble(ServerPlayer speaker, ServerPlayer privateTarget, String text) {
+        if (speaker == null || text == null || text.isBlank()) {
+            return;
+        }
+        String trimmed = text.trim();
+        if (trimmed.length() > 160) {
+            trimmed = trimmed.substring(0, 159) + "…";
+        }
+        int durationTicks = Math.max(80, Math.min(200, 60 + trimmed.length() * 3));
+        ChatBubblePayload payload = new ChatBubblePayload(speaker.getId(), trimmed, durationTicks);
+        try {
+            if (privateTarget != null) {
+                PacketDistributor.sendToPlayer(privateTarget, payload);
+            } else {
+                PacketDistributor.sendToPlayersTrackingEntity(speaker, payload);
+            }
+        } catch (RuntimeException ignored) {
+            // 离线单元测试环境无网络上下文时安全跳过
+        }
     }
 
     /** 服务端向指定 OP2 玩家下发最新配置快照以打开或刷新 GUI。 */
@@ -193,6 +258,15 @@ public final class AngelNetwork {
     private static void handleConfigSnapshotClient(ConfigSnapshotPayload payload, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             Consumer<ConfigSnapshotPayload> handler = clientSnapshotHandler;
+            if (handler != null) {
+                handler.accept(payload);
+            }
+        });
+    }
+
+    private static void handleChatBubbleClient(ChatBubblePayload payload, IPayloadContext ctx) {
+        ctx.enqueueWork(() -> {
+            Consumer<ChatBubblePayload> handler = clientChatBubbleHandler;
             if (handler != null) {
                 handler.accept(payload);
             }
