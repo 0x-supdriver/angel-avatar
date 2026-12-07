@@ -95,6 +95,11 @@ public final class AvatarCoopCoordinator {
                 || !AvatarConfig.effectiveBehavior(speaker.getPlayerId()).avatarChatEnabled()) {
             return;
         }
+        synchronized (LOCK) {
+            if (leaderPlayerId == null || leaderPlayerId.isBlank()) {
+                return;
+            }
+        }
 
         List<AngelFakePlayer> recipients = collectRecipients(server, speaker, targetPlayer);
         if (recipients.isEmpty()) {
