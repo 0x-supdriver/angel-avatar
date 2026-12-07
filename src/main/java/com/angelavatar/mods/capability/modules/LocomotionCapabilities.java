@@ -842,6 +842,7 @@ public final class LocomotionCapabilities {
         private static final String KEY_SPRINT = "jump_sprint";
         private static final String KEY_PHASE = "jump_phase";
         private static final String KEY_TICKS = "jump_ticks";
+        private static final String KEY_AIRBORNE_START = "jump_airborne_start";
         private static final int MAX_JUMP_TICKS = 100;
 
         private enum Phase { APPROACH, AIRBORNE }
@@ -884,8 +885,9 @@ public final class LocomotionCapabilities {
             task.putState(KEY_SPRINT, sprint);
             task.putState(KEY_PHASE, Phase.APPROACH);
             task.putState(KEY_TICKS, 0);
+            task.putState(KEY_AIRBORNE_START, -1);
             player.setShiftKeyDown(false);
-            return CapabilityResult.success("开始执行 " + mode + " 跳跃，目标 ("
+            return CapabilityResult.accepted(task.uuid(), "开始执行 " + mode + " 跳跃，目标 ("
                     + String.format("%.1f, %.1f, %.1f", tx, ty, tz) + ")，疾跑=" + sprint);
         }
 
@@ -917,28 +919,32 @@ public final class LocomotionCapabilities {
 
             if (phase == Phase.APPROACH) {
                 double distToEdge = Math.hypot(edge.x - pos.x, edge.z - pos.z);
-                double takeoffThreshold = sprint ? 0.40D : 0.30D;
+                double takeoffThreshold = sprint ? 0.25D : 0.20D;
                 boolean blockAheadAir = isBlockAheadAir(player, target);
                 if (player.onGround() && (distToEdge <= takeoffThreshold || blockAheadAir)) {
+                    faceTarget(player, target);
+                    player.setSprinting(sprint);
                     player.jumpFromGround();
-                    if (sprint) {
-                        // 原版疾跑起跳额外水平动量增强
-                        float yawRad = player.getYRot() * ((float) Math.PI / 180.0F);
-                        player.setDeltaMovement(player.getDeltaMovement().add(
-                                -Math.sin(yawRad) * 0.2D, 0.0D, Math.cos(yawRad) * 0.2D));
-                    }
+                    player.setOnGround(false);
                     task.putState(KEY_PHASE, Phase.AIRBORNE);
+                    task.putState(KEY_AIRBORNE_START, ticks);
+                } else if (!player.onGround()) {
+                    // 已经走下悬崖边缘，自动转入空中阶段
+                    task.putState(KEY_PHASE, Phase.AIRBORNE);
+                    task.putState(KEY_AIRBORNE_START, ticks);
                 }
                 return false;
             }
 
             // AIRBORNE：落地或抵达目标附近即结束
+            Integer airborneStartVal = task.getState(KEY_AIRBORNE_START, Integer.class);
+            int airborneTicks = ticks - (airborneStartVal != null && airborneStartVal >= 0 ? airborneStartVal : ticks);
             double distToTarget = pos.distanceTo(target);
-            if (distToTarget <= 0.85D) {
+            if (distToTarget <= 0.85D && player.onGround()) {
                 stopMotion(player);
                 return true;
             }
-            if (ticks > 4 && player.onGround()) {
+            if (airborneTicks >= 3 && player.onGround()) {
                 stopMotion(player);
                 return true;
             }
@@ -987,7 +993,7 @@ public final class LocomotionCapabilities {
                 return false;
             }
             var ahead = net.minecraft.core.BlockPos.containing(
-                    pos.x + (dx / len) * 0.45D, pos.y - 0.5D, pos.z + (dz / len) * 0.45D);
+                    pos.x + (dx / len) * 0.25D, pos.y - 0.5D, pos.z + (dz / len) * 0.25D);
             return player.level().getBlockState(ahead).isAir();
         }
 
@@ -1003,6 +1009,8 @@ public final class LocomotionCapabilities {
             player.zza = 0.0F;
             player.xxa = 0.0F;
             player.setSprinting(false);
+            Vec3 cur = player.getDeltaMovement();
+            player.setDeltaMovement(0.0D, cur.y, 0.0D);
         }
     }
 }
