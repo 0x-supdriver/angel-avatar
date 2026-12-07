@@ -12,10 +12,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import com.mojang.datafixers.util.Pair;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -23,6 +26,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -38,6 +42,7 @@ import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
 import net.minecraft.world.item.crafting.SmithingRecipe;
 import net.minecraft.world.item.crafting.SmithingRecipeInput;
+import net.minecraft.world.item.crafting.SmithingTrimRecipe;
 import net.minecraft.world.item.crafting.StonecutterRecipe;
 import net.minecraft.world.item.crafting.display.RecipeDisplay;
 import net.minecraft.world.item.crafting.display.SlotDisplay;
@@ -51,7 +56,9 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.EventHooks;
 
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
+import com.angelavatar.mods.capability.CapabilityHandler;
 import com.angelavatar.mods.capability.CapabilityResult;
+import com.angelavatar.mods.capability.Task;
 import com.angelavatar.mods.config.AvatarConfig;
 import com.angelavatar.mods.entity.AngelFakePlayer;
 
@@ -77,7 +84,21 @@ public final class CraftingEngine {
     private static final int MAX_PLAN_STEPS = 24;
     private static final int WORKSTATION_SCAN_RADIUS = 5;
 
+    /** 拟真合成演出节拍（tick）：打开工作站停顿 + 原料逐一过手展示 + 合成后手持成品。 */
+    private static final int OPEN_STATION_TICKS = 8;
+    private static final int OPEN_HAND_TICKS = 4;
+    private static final int PREVIEW_PER_INGREDIENT_TICKS = 5;
+    private static final int MAX_PREVIEW_INGREDIENTS = 4;
+    private static final String STATE_SESSION = "craft_session";
+
     private CraftingEngine() {
+    }
+
+    /**
+     * 创建支持拟真多 tick 演出（打开工作台时差 + 原料手里过一遍 + 合成完手持成品）的 {@link CapabilityHandler}。
+     */
+    public static CapabilityHandler createHandler() {
+        return new CraftHandler();
     }
 
     public enum StationType {
@@ -157,10 +178,132 @@ public final class CraftingEngine {
     private record CraftStep(RecipeEntry entry, int batches) {
     }
 
+    /** 多 tick 拟真合成会话状态：打开工作站停顿 -> 原料手里逐一过一遍 -> 真正合成并手持成品。 */
+    private static final class CraftSession {
+        final RecipeEntry mainTarget;
+        final int mainBatches;
+        final List<CraftStep> plan;
+        final Map<StationType, BlockPos> stations;
+        final boolean allowRecursion;
+        final List<ItemStack> previewIngredients;
+        final int openTicks;
+        final BlockPos primaryStationPos;
+
+        int elapsedTicks = 0;
+        int lastShownIndex = -1;
+        boolean visualOverridden = false;
+
+        CraftSession(
+                RecipeEntry mainTarget,
+                int mainBatches,
+                List<CraftStep> plan,
+                Map<StationType, BlockPos> stations,
+                boolean allowRecursion,
+                List<ItemStack> previewIngredients
+        ) {
+            this.mainTarget = mainTarget;
+            this.mainBatches = mainBatches;
+            this.plan = plan;
+            this.stations = stations;
+            this.allowRecursion = allowRecursion;
+            this.previewIngredients = previewIngredients;
+            this.primaryStationPos = findPrimaryStationPos(mainTarget, plan, stations);
+            this.openTicks = this.primaryStationPos != null ? OPEN_STATION_TICKS : OPEN_HAND_TICKS;
+        }
+    }
+
+    /** 拟真多 tick 合成处理器。 */
+    private static final class CraftHandler implements CapabilityHandler {
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            return startInternal(ctx, task, args, true);
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            CraftSession session = task.getState(STATE_SESSION, CraftSession.class);
+            if (session == null) {
+                return true;
+            }
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive() || !(player.level() instanceof ServerLevel level)) {
+                return true;
+            }
+
+            // 持续校验工作站仍在交互范围内
+            if (session.primaryStationPos != null && !GameInteractionHelper.isWithinBlockReach(player, session.primaryStationPos)) {
+                restoreVisualMainHand(player, level, session);
+                return true;
+            }
+
+            // 保持看向工作站（或手搓时略微低头看手）
+            if (session.primaryStationPos != null) {
+                float[] angles = GameInteractionHelper.computeLookAngles(
+                        player.getEyePosition(), Vec3.atCenterOf(session.primaryStationPos));
+                GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 32.0F, 3.0F);
+            } else {
+                GameInteractionHelper.smoothLookTowards(player, player.getYRot(), 24.0F, 12.0F, 3.0F);
+            }
+
+            int t = session.elapsedTicks++;
+            int previewTotalTicks = session.previewIngredients.size() * PREVIEW_PER_INGREDIENT_TICKS;
+
+            // 阶段 1：打开工作站 / 背包后的自然停顿（真人打开界面的时差）
+            if (t < session.openTicks) {
+                return false;
+            }
+
+            // 阶段 2：将本次合成涉及的原料依次在主手里过一遍（纯视觉包，零背包竞态风险）
+            int previewElapsed = t - session.openTicks;
+            if (previewElapsed < previewTotalTicks) {
+                int idx = previewElapsed / PREVIEW_PER_INGREDIENT_TICKS;
+                if (idx != session.lastShownIndex && idx < session.previewIngredients.size()) {
+                    session.lastShownIndex = idx;
+                    ItemStack sample = session.previewIngredients.get(idx);
+                    broadcastVisualMainHand(player, level, sample);
+                    session.visualOverridden = true;
+                    player.swing(InteractionHand.MAIN_HAND, true);
+                }
+                return false;
+            }
+
+            // 阶段 3：真正执行合成，并将成品切到主手拿稳
+            session.visualOverridden = false;
+            CapabilityResult res = executePlan(
+                    player, level, session.mainTarget, session.mainBatches,
+                    session.plan, session.stations, session.allowRecursion
+            );
+            if (!res.isOk()) {
+                // 若等待期间背包材料被外力拿走导致失败，确保恢复真实主手视觉
+                broadcastVisualMainHand(player, level, player.getMainHandItem().copy());
+            }
+            return true;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            CraftSession session = task.getState(STATE_SESSION, CraftSession.class);
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (session != null && player != null && player.level() instanceof ServerLevel level) {
+                restoreVisualMainHand(player, level, session);
+            }
+        }
+    }
+
     /**
-     * 执行 {@code craft} 原语主入口。
+     * 执行 {@code craft} 原语主入口（同步立即执行版，保留给测试或内部直接调用）。
      */
     public static CapabilityResult execute(AvatarRuntimeContext ctx, Map<String, Object> args) {
+        return startInternal(ctx, null, args, false);
+    }
+
+    private static CapabilityResult startInternal(
+            AvatarRuntimeContext ctx,
+            Task task,
+            Map<String, Object> args,
+            boolean realisticAsync
+    ) {
         AngelFakePlayer player = ctx.fakePlayer();
         if (player == null || !player.isAlive() || !(player.level() instanceof ServerLevel level)) {
             return CapabilityResult.failed("假人实体离线或未就绪，无法合成");
@@ -245,6 +388,33 @@ public final class CraftingEngine {
         }
 
         if (bestRunnable != null && bestPlan != null) {
+            if (realisticAsync && task != null) {
+                List<ItemStack> previews = collectPreviewIngredients(bestPlan, currentInv);
+                CraftSession session = new CraftSession(
+                        bestRunnable, batches, bestPlan, stations, allowRecursion, previews
+                );
+                task.putState(STATE_SESSION, session);
+                // 模拟真人右键打开工作站（转头瞄准 + 挥手）或低头手搓
+                if (session.primaryStationPos != null) {
+                    float[] angles = GameInteractionHelper.computeLookAngles(
+                            player.getEyePosition(), Vec3.atCenterOf(session.primaryStationPos));
+                    GameInteractionHelper.applyLook(player, angles[0], angles[1]);
+                    player.swing(InteractionHand.MAIN_HAND, true);
+                } else {
+                    GameInteractionHelper.applyLook(player, player.getYRot(), 24.0F);
+                }
+                String outName = (bestRunnable.holder().value() instanceof SmithingTrimRecipe || bestRunnable.outputId().isEmpty())
+                        ? bestRunnable.recipeId()
+                        : bestRunnable.outputId();
+                StringBuilder msg = new StringBuilder();
+                msg.append("开始在 ").append(bestRunnable.station().id())
+                        .append(" 合成 ").append(outName)
+                        .append(" x").append(bestRunnable.outputCount() * batches);
+                if (bestPlan.size() > 1) {
+                    msg.append("（含 ").append(bestPlan.size() - 1).append(" 步自动前置合成）");
+                }
+                return CapabilityResult.accepted(task.uuid(), msg.toString());
+            }
             return executePlan(player, level, bestRunnable, batches, bestPlan, stations, allowRecursion);
         }
 
@@ -334,6 +504,7 @@ public final class CraftingEngine {
         List<Map<String, Object>> executedSteps = new ArrayList<>();
         int mainProducedTotal = 0;
         String mainProducedId = mainTarget.outputId();
+        Item mainProducedItem = mainTarget.previewOutput().isEmpty() ? null : mainTarget.previewOutput().getItem();
         int droppedOverflow = 0;
 
         for (CraftStep step : plan) {
@@ -350,6 +521,7 @@ public final class CraftingEngine {
 
             int stepProduced = 0;
             String stepOutputId = entry.outputId();
+            Item stepOutputItem = entry.previewOutput().isEmpty() ? null : entry.previewOutput().getItem();
 
             for (int b = 0; b < step.batches(); b++) {
                 SingleBatchResult batchRes = executeSingleBatch(player, level, entry, stationPos);
@@ -362,6 +534,9 @@ public final class CraftingEngine {
                 stepProduced += batchRes.producedCount();
                 if (!batchRes.producedItemId().isEmpty()) {
                     stepOutputId = batchRes.producedItemId();
+                }
+                if (batchRes.producedItem() != null) {
+                    stepOutputItem = batchRes.producedItem();
                 }
                 droppedOverflow += batchRes.droppedCount();
             }
@@ -379,10 +554,19 @@ public final class CraftingEngine {
                 if (!stepOutputId.isEmpty()) {
                     mainProducedId = stepOutputId;
                 }
+                if (stepOutputItem != null) {
+                    mainProducedItem = stepOutputItem;
+                }
             }
         }
 
-        player.getInventory().setChanged();
+        // 合成完成后将成品拿到主手上并同步视觉
+        if (mainProducedItem != null) {
+            equipResultToMainHand(player, level, mainProducedItem);
+        } else {
+            player.getInventory().setChanged();
+            broadcastVisualMainHand(player, level, player.getMainHandItem().copy());
+        }
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("recipe_id", mainTarget.recipeId());
@@ -409,13 +593,20 @@ public final class CraftingEngine {
         return CapabilityResult.success(msg.toString(), data);
     }
 
-    private record SingleBatchResult(boolean success, String producedItemId, int producedCount, int droppedCount, String error) {
-        static SingleBatchResult ok(String id, int count, int dropped) {
-            return new SingleBatchResult(true, id, count, dropped, "");
+    private record SingleBatchResult(
+            boolean success,
+            Item producedItem,
+            String producedItemId,
+            int producedCount,
+            int droppedCount,
+            String error
+    ) {
+        static SingleBatchResult ok(Item item, String id, int count, int dropped) {
+            return new SingleBatchResult(true, item, id, count, dropped, "");
         }
 
         static SingleBatchResult fail(String err) {
-            return new SingleBatchResult(false, "", 0, 0, err);
+            return new SingleBatchResult(false, null, "", 0, 0, err);
         }
     }
 
@@ -516,7 +707,8 @@ public final class CraftingEngine {
         SimpleContainer craftMatrix = new SimpleContainer(gridItems.toArray(ItemStack[]::new));
         EventHooks.firePlayerCraftingEvent(player, result, craftMatrix);
 
-        String producedId = BuiltInRegistries.ITEM.getKey(result.getItem()).toString();
+        Item producedItem = result.getItem();
+        String producedId = BuiltInRegistries.ITEM.getKey(producedItem).toString();
         int producedCount = result.getCount();
         int dropped = giveOrDrop(player, result);
 
@@ -527,7 +719,7 @@ public final class CraftingEngine {
             }
         }
 
-        return SingleBatchResult.ok(producedId, producedCount, dropped);
+        return SingleBatchResult.ok(producedItem, producedId, producedCount, dropped);
     }
 
     private static SingleBatchResult executeStonecutterBatch(
@@ -560,10 +752,11 @@ public final class CraftingEngine {
             level.playSound(null, stationPos, SoundEvents.UI_STONECUTTER_TAKE_RESULT, SoundSource.BLOCKS, 1.0F, 1.0F);
         }
 
-        String producedId = BuiltInRegistries.ITEM.getKey(result.getItem()).toString();
+        Item producedItem = result.getItem();
+        String producedId = BuiltInRegistries.ITEM.getKey(producedItem).toString();
         int producedCount = result.getCount();
         int dropped = giveOrDrop(player, result);
-        return SingleBatchResult.ok(producedId, producedCount, dropped);
+        return SingleBatchResult.ok(producedItem, producedId, producedCount, dropped);
     }
 
     private static SingleBatchResult executeSmithingBatch(
@@ -627,10 +820,11 @@ public final class CraftingEngine {
             level.levelEvent(1044, stationPos, 0);
         }
 
-        String producedId = BuiltInRegistries.ITEM.getKey(result.getItem()).toString();
+        Item producedItem = result.getItem();
+        String producedId = BuiltInRegistries.ITEM.getKey(producedItem).toString();
         int producedCount = result.getCount();
         int dropped = giveOrDrop(player, result);
-        return SingleBatchResult.ok(producedId, producedCount, dropped);
+        return SingleBatchResult.ok(producedItem, producedId, producedCount, dropped);
     }
 
     /**
@@ -1132,6 +1326,119 @@ public final class CraftingEngine {
             player.drop(stack, false);
         }
         return dropped;
+    }
+
+    private static BlockPos findPrimaryStationPos(
+            RecipeEntry mainTarget,
+            List<CraftStep> plan,
+            Map<StationType, BlockPos> stations
+    ) {
+        if (mainTarget.station() != StationType.HAND) {
+            BlockPos pos = stations.get(mainTarget.station());
+            if (pos != null) {
+                return pos;
+            }
+        }
+        for (CraftStep step : plan) {
+            if (step.entry().station() != StationType.HAND) {
+                BlockPos pos = stations.get(step.entry().station());
+                if (pos != null) {
+                    return pos;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 收集本次合成演出要“在手里过一遍”的去重原料样本（优先取真实背包中的物品，递归中间产物也纳入展示，最多 4 种）。
+     */
+    private static List<ItemStack> collectPreviewIngredients(List<CraftStep> plan, List<ItemStack> currentInv) {
+        List<ItemStack> previews = new ArrayList<>();
+        Set<Item> seen = new HashSet<>();
+
+        for (CraftStep step : plan) {
+            for (Ingredient ing : step.entry().ingredients()) {
+                for (ItemStack invStack : currentInv) {
+                    if (!invStack.isEmpty() && ing.test(invStack) && seen.add(invStack.getItem())) {
+                        previews.add(invStack.copyWithCount(1));
+                        break;
+                    }
+                }
+                if (previews.size() >= MAX_PREVIEW_INGREDIENTS) {
+                    return previews;
+                }
+            }
+            // 如果是递归前置步骤，也展示一下刚合出来的中间产物（例如木板 / 木棍）
+            if (step != plan.getLast() && !step.entry().previewOutput().isEmpty()) {
+                Item mid = step.entry().previewOutput().getItem();
+                if (seen.add(mid) && previews.size() < MAX_PREVIEW_INGREDIENTS) {
+                    previews.add(step.entry().previewOutput().copyWithCount(1));
+                }
+            }
+        }
+        return previews;
+    }
+
+    private static void broadcastVisualMainHand(AngelFakePlayer player, ServerLevel level, ItemStack stack) {
+        ClientboundSetEquipmentPacket pkt = new ClientboundSetEquipmentPacket(
+                player.getId(),
+                List.of(Pair.of(EquipmentSlot.MAINHAND, stack == null ? ItemStack.EMPTY : stack.copy()))
+        );
+        level.getChunkSource().sendToTrackingPlayers(player, pkt);
+    }
+
+    private static void restoreVisualMainHand(AngelFakePlayer player, ServerLevel level, CraftSession session) {
+        if (session.visualOverridden) {
+            session.visualOverridden = false;
+            broadcastVisualMainHand(player, level, player.getMainHandItem().copy());
+        }
+    }
+
+    /**
+     * 将最终合成产物真正切到假人主手上并同步给周围玩家（快捷栏已有则直接选中；在背包主区则优先换入空快捷栏或当前主手槽）。
+     */
+    private static void equipResultToMainHand(AngelFakePlayer player, ServerLevel level, Item targetItem) {
+        Inventory inv = player.getInventory();
+        int hotbarMatch = -1;
+        for (int i = 0; i < 9; i++) {
+            ItemStack s = inv.getItem(i);
+            if (!s.isEmpty() && s.is(targetItem)) {
+                hotbarMatch = i;
+                break;
+            }
+        }
+        if (hotbarMatch >= 0) {
+            inv.setSelectedSlot(hotbarMatch);
+        } else {
+            int mainMatch = -1;
+            for (int i = 9; i < 36; i++) {
+                ItemStack s = inv.getItem(i);
+                if (!s.isEmpty() && s.is(targetItem)) {
+                    mainMatch = i;
+                    break;
+                }
+            }
+            if (mainMatch >= 0) {
+                int targetHotbar = inv.getSelectedSlot();
+                if (targetHotbar < 0 || targetHotbar >= 9) {
+                    targetHotbar = 0;
+                }
+                for (int i = 0; i < 9; i++) {
+                    if (inv.getItem(i).isEmpty()) {
+                        targetHotbar = i;
+                        break;
+                    }
+                }
+                ItemStack prevHotbar = inv.getItem(targetHotbar).copy();
+                ItemStack crafted = inv.getItem(mainMatch).copy();
+                inv.setItem(targetHotbar, crafted);
+                inv.setItem(mainMatch, prevHotbar);
+                inv.setSelectedSlot(targetHotbar);
+            }
+        }
+        inv.setChanged();
+        broadcastVisualMainHand(player, level, player.getMainHandItem().copy());
     }
 
     private static String normalizeId(String raw) {

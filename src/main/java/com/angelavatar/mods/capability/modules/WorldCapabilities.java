@@ -143,7 +143,7 @@ public final class WorldCapabilities {
                         ParamSchema.optional("y", ParamSchema.ParamType.INT, null, "-64..320"),
                         ParamSchema.optional("z", ParamSchema.ParamType.INT, null, "-30000000..30000000")
                 ),
-                (ctx, task, args) -> CraftingEngine.execute(ctx, args)
+                CraftingEngine.createHandler()
         ));
     }
 
