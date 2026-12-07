@@ -127,6 +127,7 @@ public final class FakeAvatarSpawner {
         AngelFakePlayer fresh = new AngelFakePlayer(server, targetLevel, profile,
                 createFullSkinClientInfo(), model.playerId(), model.displayName());
         fresh.setHome(home);
+        loadPersistedPlayerData(server, fresh, profile);
         fresh.copyRespawnPosition(old);
 
         FakeClientConnection fakeConn = new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
@@ -206,6 +207,7 @@ public final class FakeAvatarSpawner {
         AngelFakePlayer fresh = new AngelFakePlayer(server, respawnLevel, profile,
                 createFullSkinClientInfo(), model.playerId(), model.displayName());
         fresh.setHome(home);
+        loadPersistedPlayerData(server, fresh, profile);
         if (usedPersonalRespawn) {
             fresh.setRespawnPosition(prevRespawn, false);
         }
@@ -219,6 +221,8 @@ public final class FakeAvatarSpawner {
         } finally {
             SUPPRESS_JOIN_BROADCAST.set(Boolean.FALSE);
         }
+        // 必须在 placeNewPlayer 建立 connection 后再清除残余药水效果，避免 onEffectsRemoved 访问 null connection
+        fresh.removeAllEffects();
 
         if (fresh.level() != respawnLevel) {
             fresh.teleportTo(respawnLevel, respawnPos.x, respawnPos.y, respawnPos.z,
@@ -276,22 +280,8 @@ public final class FakeAvatarSpawner {
                 createFullSkinClientInfo(), model.playerId(), model.displayName());
         player.setHome(home);
 
-        // MC 26.1.2 中 PlayerList#placeNewPlayer 不再自动读盘，必须按原版 PrepareSpawnTask 流程显式加载 .dat 存档（恢复背包/装备/经验/状态）
-        boolean loadedExisting = false;
-        try (net.minecraft.util.ProblemReporter.ScopedCollector reporter =
-                     new net.minecraft.util.ProblemReporter.ScopedCollector(player.problemPath(), LOGGER)) {
-            var input = server.getPlayerList()
-                    .loadPlayerData(new net.minecraft.server.players.NameAndId(profile))
-                    .map(tag -> net.minecraft.world.level.storage.TagValueInput.create(reporter, server.registryAccess(), tag));
-            if (input.isPresent()) {
-                player.load(input.get());
-                loadedExisting = true;
-            }
-            net.neoforged.neoforge.event.EventHooks.firePlayerLoadingEvent(
-                    player, server.getPlayerList(), player.getStringUUID());
-        } catch (RuntimeException e) {
-            LOGGER.warn("加载假人 {} 历史玩家存档失败，将以初始状态上线：{}", model.playerId(), e.toString());
-        }
+        // MC 26.1.2 中 PlayerList#placeNewPlayer 不再自动读盘，必须按原版 PrepareSpawnTask 流程显式加载 .dat 存档（恢复背包/装备/饰品/经验/状态）
+        boolean loadedExisting = loadPersistedPlayerData(server, player, profile);
 
         FakeClientConnection fakeConn = new FakeClientConnection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
         fakeConn.bindOwner(player);
@@ -335,6 +325,29 @@ public final class FakeAvatarSpawner {
                 Math.round(player.getX() * 10.0D) / 10.0D,
                 Math.round(player.getY() * 10.0D) / 10.0D,
                 Math.round(player.getZ() * 10.0D) / 10.0D);
+    }
+
+    /**
+     * 按 MC 26.1.2 原版 {@code PrepareSpawnTask} 流程加载玩家 {@code .dat} 存档并触发 {@code PlayerLoadingEvent}，
+     * 恢复原版物品栏与所有模组数据附件（如 Curios 饰品栏、Traveler's Backpack 等）。
+     */
+    private static boolean loadPersistedPlayerData(MinecraftServer server, AngelFakePlayer player, GameProfile profile) {
+        boolean loadedExisting = false;
+        try (net.minecraft.util.ProblemReporter.ScopedCollector reporter =
+                     new net.minecraft.util.ProblemReporter.ScopedCollector(player.problemPath(), LOGGER)) {
+            var input = server.getPlayerList()
+                    .loadPlayerData(new net.minecraft.server.players.NameAndId(profile))
+                    .map(tag -> net.minecraft.world.level.storage.TagValueInput.create(reporter, server.registryAccess(), tag));
+            if (input.isPresent()) {
+                player.load(input.get());
+                loadedExisting = true;
+            }
+            net.neoforged.neoforge.event.EventHooks.firePlayerLoadingEvent(
+                    player, server.getPlayerList(), player.getStringUUID());
+        } catch (RuntimeException e) {
+            LOGGER.warn("加载假人 {} 历史玩家存档失败，将以初始状态上线：{}", player.getPlayerId(), e.toString());
+        }
+        return loadedExisting;
     }
 
     /** 构造开启全部 7 处皮肤外层（0x7F：帽子/外套/袖子/裤腿/披风）的客户端信息，确保 2D 皮肤第二层正常渲染。 */

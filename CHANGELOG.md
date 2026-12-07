@@ -5,6 +5,42 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
 
 ---
 
+## [1.1.1-beta] - 2026-12-07
+
+### English
+
+> Third public beta release (modpack & third-party mod compatibility hardening, verified live alongside 41 server mods).
+
+#### Mod Compatibility & Fixes
+- **Universal NeoForge Custom-Payload Compatibility (`FakeClientConnection`)**:
+  - Called NeoForge's `NetworkRegistry.configureMockConnection(this)` when initializing `FakeClientConnection` so fake players declare full `NEOFORGE` connection support and all server-registered custom payload channels.
+  - Fixes a critical crash (`UnsupportedOperationException: Payload moonlight:s2c_finalize_fluids may not be sent to the client!`) when **Moonlight Lib** (`4.3.9`) or any other mod sends S2C custom payloads during `OnDatapackSyncEvent` / `PlayerLoggedInEvent`.
+- **Curios API 15.0.0+26.1.2 & Attachment Persistence on Death/Refresh**:
+  - Updated `CuriosKeepCompat` to resolve `top.theillusivec4.curios.api.common.DropRule` (Curios 15+ for MC 26.1.2) with fallback to legacy `ICurio$DropRule`.
+  - Unified `.dat` player-data loading (`loadPersistedPlayerData`) across `place()`, `silentRefreshInPlace()`, and `respawnAfterDeath()` so NeoForge data attachments (Curios slots, Traveler's Backpack, Lightman's Currency, etc.) survive death respawn and model hot-refresh.
+  - Moved `fresh.removeAllEffects()` in `respawnAfterDeath()` to run after `placeNewPlayer()`, preventing a `NullPointerException` in `ServerPlayer.onEffectsRemoved` when respawning with lingering potion effects.
+- **WarpUtils 0.5.4 & TPA Anywhere 1.0.0**:
+  - Added optional `<player>` target argument support for WarpUtils `/tpaaccept` and `/tpadeny` in `tpa_respond`.
+  - Verified live auto-enabling and execution of `tpa_request`, `tpa_respond`, and `warp_teleport` (`spawn` / `warp` / `back`) alongside **TPA Anywhere 1.0.0** and **WarpUtils 0.5.4**.
+
+### 中文
+
+> 第三个公测版本（面向大型整合包与第三方模组生态的兼容性加固，已在 41 个服务端模组同屏环境下完成实机自动化验证）。
+
+#### 第三方模组兼容与修复
+- **全模组 NeoForge 自定义网络通道兼容（`FakeClientConnection`）**：
+  - 在 `FakeClientConnection` 构造时调用 NeoForge 内置 `NetworkRegistry.configureMockConnection(this)`，为假人声明 `NEOFORGE` 连接类型及全部服务端已注册的自定义负载通道。
+  - 彻底修复安装 **Moonlight Lib（4.3.9）** 或其他在 `OnDatapackSyncEvent` / `PlayerLoggedInEvent` 下发 S2C 自定义包的模组时，触发 `UnsupportedOperationException: Payload ... may not be sent to the client!` 导致假人上线中断的问题。
+- **Curios API 15.0.0+26.1.2 适配与死亡/热刷新附件持久化**：
+  - 更新 `CuriosKeepCompat` 反射解析，优先适配 Curios 15+（MC 26.1.2）的 `top.theillusivec4.curios.api.common.DropRule`，并保留旧版 `ICurio$DropRule` 兜底。
+  - 将 `.dat` 玩家存档加载（`loadPersistedPlayerData`）统一接入 `place()`、`silentRefreshInPlace()` 与 `respawnAfterDeath()`，确保 Curios 饰品栏、Traveler's Backpack 等 NeoForge 数据附件在死亡复活和模型热刷新后完整保留。
+  - 修复 `respawnAfterDeath()` 中 `fresh.removeAllEffects()` 早于 `placeNewPlayer()` 调用导致带药水死亡复活触发 `this.connection == null` NPE 的问题。
+- **WarpUtils 0.5.4 与 TPA Anywhere 1.0.0**：
+  - `tpa_respond` 在 WarpUtils 分支补充支持可选 `<player>` 目标参数（`/tpaaccept <player>` / `/tpadeny <player>`）。
+  - 已在实服同时挂载 **TPA Anywhere 1.0.0**、**WarpUtils 0.5.4**、**Curios 15.0.0**、**Corpse 1.1.21**、**Traveler's Backpack 11.2.8**、**Moonlight 4.3.9**、**FTB Teams 26.1.2.5**、**BlueMap 5.29**、**Lithium 0.24.7**、**Touhou Little Maid 2.0.0** 等 41 个模组下完成自动化验证（12/12 兼容专项全过）。
+
+---
+
 ## [1.1.0-beta] - 2026-12-06
 
 ### English

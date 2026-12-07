@@ -114,7 +114,7 @@ public final class CompatCapabilities {
         if (hasTpaAnywhere) {
             cmd = (accept ? "tpaccept" : "tpdeny") + (target.isEmpty() ? "" : " " + target);
         } else {
-            cmd = accept ? "tpaaccept" : "tpadeny";
+            cmd = (accept ? "tpaaccept" : "tpadeny") + (target.isEmpty() ? "" : " " + target);
         }
         player.level().getServer().getCommands().performPrefixedCommand(player.createCommandSourceStack(), cmd);
         return CapabilityResult.success("已响应传送请求：/" + cmd);

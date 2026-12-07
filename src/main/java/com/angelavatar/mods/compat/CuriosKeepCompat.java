@@ -25,7 +25,11 @@ public final class CuriosKeepCompat {
 
     private static final String MOD_ID = "curios";
     private static final String DROP_RULES_EVENT_CLASS = "top.theillusivec4.curios.api.event.DropRulesEvent";
-    private static final String DROP_RULE_ENUM_CLASS = "top.theillusivec4.curios.api.type.capability.ICurio$DropRule";
+    /** Curios 15+ (MC 26.1.x) 将 DropRule 迁移至 api.common.DropRule，旧版位于 ICurio$DropRule。 */
+    private static final String[] DROP_RULE_ENUM_CANDIDATES = {
+            "top.theillusivec4.curios.api.common.DropRule",
+            "top.theillusivec4.curios.api.type.capability.ICurio$DropRule"
+    };
 
     private CuriosKeepCompat() {
     }
@@ -37,7 +41,7 @@ public final class CuriosKeepCompat {
                 return;
             }
             Class<? extends Event> eventClass = (Class<? extends Event>) Class.forName(DROP_RULES_EVENT_CLASS);
-            Class<? extends Enum> dropRuleClass = (Class<? extends Enum>) Class.forName(DROP_RULE_ENUM_CLASS);
+            Class<? extends Enum> dropRuleClass = resolveDropRuleClass();
             Object alwaysKeep = Enum.valueOf(dropRuleClass, "ALWAYS_KEEP");
 
             Method getEntity = eventClass.getMethod("getEntity");
@@ -61,5 +65,18 @@ public final class CuriosKeepCompat {
         } catch (Throwable e) {
             AngelAvatarMod.LOGGER.warn("尝试挂载 Curios 软兼容失败，已自动跳过：{}", e.toString());
         }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Class<? extends Enum> resolveDropRuleClass() throws ClassNotFoundException {
+        ClassNotFoundException last = null;
+        for (String name : DROP_RULE_ENUM_CANDIDATES) {
+            try {
+                return (Class<? extends Enum>) Class.forName(name);
+            } catch (ClassNotFoundException e) {
+                last = e;
+            }
+        }
+        throw last != null ? last : new ClassNotFoundException(DROP_RULE_ENUM_CANDIDATES[0]);
     }
 }

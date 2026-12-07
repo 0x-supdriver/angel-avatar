@@ -21,6 +21,14 @@ public class FakeClientConnection extends Connection {
 
     public FakeClientConnection(PacketFlow receiving) {
         super(receiving);
+        // 注册全部服务端已声明的 NeoForge 自定义负载通道与 NEOFORGE 连接类型，
+        // 避免 Moonlight Lib 等模组在 OnDatapackSyncEvent / PlayerLoggedInEvent 中向假人下发自定义包时
+        // 触发 NetworkRegistry.checkPacket() 的 UnsupportedOperationException 导致假人上线中断。
+        try {
+            net.neoforged.neoforge.network.registration.NetworkRegistry.configureMockConnection(this);
+        } catch (Throwable ignored) {
+            // 离线单元测试环境未初始化 NeoForge 网络注册表时安全跳过
+        }
     }
 
     public void bindOwner(AngelFakePlayer owner) {
