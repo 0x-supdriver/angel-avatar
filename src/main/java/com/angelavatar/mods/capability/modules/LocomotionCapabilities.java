@@ -911,7 +911,17 @@ public final class LocomotionCapabilities {
 
             Vec3 pos = player.position();
             faceTarget(player, target);
-            GameInteractionHelper.stepTowards(player, target, sprint);
+            // 直接设置水平速度以绕过 GameInteractionHelper.stepTowards 的悬崖安全拦截
+            double dx = target.x - pos.x;
+            double dz = target.z - pos.z;
+            double horizDist = Math.hypot(dx, dz);
+            if (horizDist > 1.0E-4D) {
+                double speed = sprint ? 0.28D : 0.215D;
+                double step = Math.min(speed, horizDist);
+                var cur = player.getDeltaMovement();
+                player.setSprinting(sprint);
+                player.setDeltaMovement((dx / horizDist) * step, cur.y, (dz / horizDist) * step);
+            }
 
             if (phase == Phase.APPROACH) {
                 double distToEdge = Math.hypot(edge.x - pos.x, edge.z - pos.z);
