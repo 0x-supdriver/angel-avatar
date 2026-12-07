@@ -24,6 +24,8 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
 public final class CuriosInventoryHelper {
 
     private static final String MOD_ID = "curios";
+    private static final java.util.Map<String, net.minecraft.resources.Identifier> SLOT_ICON_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     public record CuriosContainerResult(Container container, List<String> slotTypes) {
         public static final CuriosContainerResult EMPTY = new CuriosContainerResult(new SimpleContainer(0), List.of());
@@ -151,23 +153,28 @@ public final class CuriosInventoryHelper {
 
     /** 从 CuriosApi.getSlot(slotType, true) 读取真实的空槽位图标，避免部分模组槽位路径非 empty_<type>_slot 导致黑紫方块。 */
     public static net.minecraft.resources.Identifier getSlotIcon(String slotType) {
-        if (slotType != null && !slotType.isBlank() && isLoaded()) {
-            try {
-                Class<?> curiosApiClass = Class.forName("top.theillusivec4.curios.api.CuriosApi");
-                Method getSlot = curiosApiClass.getMethod("getSlot", String.class, boolean.class);
-                Object optObj = getSlot.invoke(null, slotType, true);
-                if (optObj instanceof java.util.Optional<?> opt && opt.isPresent()) {
-                    Object slotTypeObj = opt.get();
-                    Method getIcon = slotTypeObj.getClass().getMethod("getIcon");
-                    Object iconObj = getIcon.invoke(slotTypeObj);
-                    if (iconObj instanceof net.minecraft.resources.Identifier id) {
-                        return id;
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
+        if (slotType == null || slotType.isBlank()) {
+            return net.minecraft.resources.Identifier.fromNamespaceAndPath("curios", "slot/empty_curio_slot");
         }
-        return net.minecraft.resources.Identifier.fromNamespaceAndPath("curios", "slot/empty_" + slotType + "_slot");
+        return SLOT_ICON_CACHE.computeIfAbsent(slotType, type -> {
+            if (isLoaded()) {
+                try {
+                    Class<?> curiosApiClass = Class.forName("top.theillusivec4.curios.api.CuriosApi");
+                    Method getSlot = curiosApiClass.getMethod("getSlot", String.class, boolean.class);
+                    Object optObj = getSlot.invoke(null, type, true);
+                    if (optObj instanceof java.util.Optional<?> opt && opt.isPresent()) {
+                        Object slotTypeObj = opt.get();
+                        Method getIcon = slotTypeObj.getClass().getMethod("getIcon");
+                        Object iconObj = getIcon.invoke(slotTypeObj);
+                        if (iconObj instanceof net.minecraft.resources.Identifier id) {
+                            return id;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return net.minecraft.resources.Identifier.fromNamespaceAndPath("curios", "slot/empty_" + type + "_slot");
+        });
     }
 
     public static boolean isStackValidForCurio(LivingEntity entity, String slotType, int index, ItemStack stack) {

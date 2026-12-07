@@ -363,17 +363,14 @@ public final class LocomotionCapabilities {
             boolean gapJumpOnPath = !forceSneak && !shouldSneak && player.onGround()
                     && Math.hypot(stepTarget.x - player.getX(), stepTarget.z - player.getZ()) > 1.2D
                     && JumpHandler.isBlockAheadAir(player, stepTarget);
-            if (gapJumpOnPath) {
-                player.jumpFromGround();
-                if (sprint) {
-                    float yawRad = player.getYRot() * ((float) Math.PI / 180.0F);
-                    player.setDeltaMovement(player.getDeltaMovement().add(
-                            -Math.sin(yawRad) * 0.2D, 0.0D, Math.cos(yawRad) * 0.2D));
-                }
-            }
             // 目标路径需要跳下或跨沟跳跃时走无 safe 检查的移动原语，其余走 safe 检查
             boolean checkSafe = !needDropDown && !gapJumpOnPath;
             boolean moved = GameInteractionHelper.stepTowards(player, stepTarget, sprint, checkSafe);
+            if (gapJumpOnPath && player.onGround()) {
+                player.setSprinting(sprint);
+                player.jumpFromGround();
+                player.setOnGround(false);
+            }
             Double lastX = task.getState("last_x", Double.class);
             Double lastY = task.getState("last_y", Double.class);
             Double lastZ = task.getState("last_z", Double.class);

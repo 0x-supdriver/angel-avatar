@@ -56,6 +56,14 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Added optional multi-step recursive dependency crafting (`auto_craft_deps`, dry-run planned with cycle protection, **off by default**), exposed in `behavior.yml` (`interaction.craft_auto_deps`), per-avatar overrides (`overrides.json`), and `AngelConfigScreen`.
   - Added a realistic multi-tick crafting sequence (`CraftHandler`): opening-station pause (8 ticks for workstations / 4 ticks for 2×2 hand), cycling up to 4 unique crafting ingredients visually through the avatar's main hand via `ClientboundSetEquipmentPacket` (zero inventory slot mutation risk), and automatically equipping the crafted output into the avatar's main hand upon completion (overflowing cleanly onto the ground when all 36 inventory slots are full).
   - Verified 9/9 live in the isolated pure-vanilla server environment (hand crafting with realistic delay & mainhand equip, full-recipe failure report, recursion off/on, cake bucket remainder, stonecutter, netherite upgrade, armor trim, 2-stack log -> 4-stack stick bulk recursion, and full-inventory ground drop overflow).
+- **Jump Primitive & Unified Safe/Unsafe Locomotion (`LocomotionCapabilities`, `GameInteractionHelper`)**:
+  - Added a dedicated `jump` locomotion capability (`vertical`, `leap_down`, `parkour`) with cliff-edge detection, automatic sprint-runup selection, and proper `CapabilityResult.accepted()` task scheduling.
+  - Refactored `GameInteractionHelper.stepTowards(player, target, sprint, checkSafe)` so `checkSafe=true` auto-sneaks near ledges instead of blocking movement outright, while intentional drops (`leap_down`), `parkour` jumps, and pathfinding gap-jumps/drop-downs run with `checkSafe=false`.
+- **Config UI, Offline 2D Skins, Curios Icons & Team-Scoped Avatar Chat (`AngelConfigScreen`, `AngelNetwork`, `FakeAvatarSpawner`, `SkinManagerMixin`, `CuriosInventoryHelper`, `AvatarCoopCoordinator`)**:
+  - Split "Save Config" and "Bring Online" buttons in `AngelConfigScreen`, added "Refresh Skin" (auto-saving current form edits), fixed button layout spacing, and closed `AvatarMenu` on the server before opening `AngelConfigScreen` so taking an avatar offline no longer closes the config screen.
+  - Added Mojang API skin fallback (`FakeAvatarSpawner`, reusing a shared `HttpClient`) for offline-mode servers and relaxed `requireSecure` in `SkinManagerMixin` for fake avatars so valid Mojang textures render instead of falling back to Alex.
+  - Cached real Curios slot icons via `CuriosApi.getSlot(type, true)#getIcon()` and added client-side `CuriosApi.getItemStackSlots(stack, true)` validation in `AvatarMenu` so incompatible items are rejected immediately.
+  - Allowed directed private avatar messages (`targetPlayer`) outside active coop sessions while filtering avatar chat delivery by team (`isSameTeamOrNoTeam`).
 
 ### 中文
 
@@ -107,6 +115,14 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - 支持可选多层递归自动合成前置材料（`auto_craft_deps`，虚拟背包原子预演+防环路，**默认关闭**），并已暴露至 `behavior.yml`（`interaction.craft_auto_deps`）、单假人覆写配置与 `AngelConfigScreen` 界面。
   - 新增多 tick 拟真合成演出（`CraftHandler`）：还原真人打开工作站/背包的自然停顿（工作站 8 tick / 手搓 4 tick）、期间通过纯视觉 `ClientboundSetEquipmentPacket` 将最多 4 种去重原料依次在主手里过一遍（不改动真实槽位，被打断零风险），合成完成后自动将成品真正切到假人主手（36 格背包全满时像正常玩家一样安全掉落到脚边）。
   - 已在纯净原版服务端完成 9/9 全项实机验证（2×2 手搓时差与主手持成品、缺料返回完整配方、递归默认关闭与显式开启、蛋糕空桶返还、切石机、锻造台升级与盔甲纹饰、2 组原木批量递归合成 4 组木棍、36 格满背包爆物品到地面）。
+- **跳跃原语 `jump` 与安全/无限制统一移动重构（`LocomotionCapabilities` / `GameInteractionHelper`）**：
+  - 新增 `jump` 移动原语，支持 `vertical`（原地跳）、`leap_down`（无视高度差强行跃下）与 `parkour`（边缘探测 + 自动疾跑助跑跑酷跳），并确保通过 `CapabilityResult.accepted()` 正常进入逐 tick 调度。
+  - 重构 `GameInteractionHelper.stepTowards(player, target, sprint, checkSafe)`：`checkSafe=true` 仅在非路径悬崖边缘自动潜行防滑落而不再强行拒绝移动；目标路径跳下、跨沟跑酷与 `leap_down`/`parkour` 统一走 `checkSafe=false` 无限制移动通道。
+- **配置界面、离线 2D 皮肤、Curios 图标校验与同队定向聊天修复（`AngelConfigScreen` / `AngelNetwork` / `FakeAvatarSpawner` / `SkinManagerMixin` / `CuriosInventoryHelper` / `AvatarCoopCoordinator`）**：
+  - 将 `AngelConfigScreen` 中的「保存配置」与「上线假人」拆分为独立按钮，新增「刷新皮肤」（自动保存当前表单），修正按钮排布间距；打开配置界面前先在服务端关闭 `AvatarMenu`，修复下线假人时连带关闭配置界面的问题。
+  - 为离线服新增 Mojang 公开接口皮肤拉取兜底（复用静态单例 `HttpClient`），并在 `SkinManagerMixin` 中为假人放宽 `requireSecure` 校验，修复离线服 2D 皮肤被客户端退回 Alex 的问题。
+  - 通过 `CuriosApi.getSlot(type, true)#getIcon()` 读取真实饰品空槽位图标并做 `ConcurrentHashMap` 缓存，同时在 `AvatarMenu` 客户端侧接入 `CuriosApi.getItemStackSlots(stack, true)` 校验，即时拦截不匹配的饰品放入。
+  - 允许未开启协作时仍可进行假人间定向私聊，同时通过 `isSameTeamOrNoTeam` 禁止跨队伍广播与互聊。
 
 ---
 

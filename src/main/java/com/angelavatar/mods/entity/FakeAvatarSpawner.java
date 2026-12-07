@@ -27,6 +27,11 @@ public final class FakeAvatarSpawner {
     /** 2D 皮肤账号解析超时；超时按内置占位皮肤处理，不阻断假人生成。 */
     private static final long SKIN_FETCH_TIMEOUT_SECONDS = 10L;
 
+    /** 复用单个 HttpClient 实例请求 Mojang 公开皮肤接口，避免每次拉取皮肤都新建线程池。 */
+    private static final java.net.http.HttpClient MOJANG_HTTP_CLIENT = java.net.http.HttpClient.newBuilder()
+            .connectTimeout(java.time.Duration.ofSeconds(4))
+            .build();
+
     private static final ThreadLocal<Boolean> SUPPRESS_JOIN_BROADCAST = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     private FakeAvatarSpawner() {
@@ -285,15 +290,12 @@ public final class FakeAvatarSpawner {
             return false;
         }
         try {
-            var client = java.net.http.HttpClient.newBuilder()
-                    .connectTimeout(java.time.Duration.ofSeconds(4))
-                    .build();
             var uuidReq = java.net.http.HttpRequest.newBuilder()
                     .uri(java.net.URI.create("https://api.mojang.com/users/profiles/minecraft/"
                             + java.net.URLEncoder.encode(username.trim(), java.nio.charset.StandardCharsets.UTF_8)))
                     .timeout(java.time.Duration.ofSeconds(4))
                     .GET().build();
-            var uuidResp = client.send(uuidReq, java.net.http.HttpResponse.BodyHandlers.ofString());
+            var uuidResp = MOJANG_HTTP_CLIENT.send(uuidReq, java.net.http.HttpResponse.BodyHandlers.ofString());
             if (uuidResp.statusCode() != 200) {
                 return false;
             }
@@ -307,7 +309,7 @@ public final class FakeAvatarSpawner {
                             + mojangId + "?unsigned=false"))
                     .timeout(java.time.Duration.ofSeconds(4))
                     .GET().build();
-            var profileResp = client.send(profileReq, java.net.http.HttpResponse.BodyHandlers.ofString());
+            var profileResp = MOJANG_HTTP_CLIENT.send(profileReq, java.net.http.HttpResponse.BodyHandlers.ofString());
             if (profileResp.statusCode() != 200) {
                 return false;
             }
