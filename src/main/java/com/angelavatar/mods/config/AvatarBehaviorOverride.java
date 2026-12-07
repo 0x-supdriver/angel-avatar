@@ -46,6 +46,7 @@ public final class AvatarBehaviorOverride {
     public Boolean idleLookAround;
     public Boolean idlePeekContainer;
     public Boolean craftAutoDeps;
+    public Boolean avatarChatEnabled;
     public Boolean keepInventoryOnDeath;
 
     public boolean isEmpty() {
@@ -69,6 +70,7 @@ public final class AvatarBehaviorOverride {
                 && idleLookAround == null
                 && idlePeekContainer == null
                 && craftAutoDeps == null
+                && avatarChatEnabled == null
                 && keepInventoryOnDeath == null;
     }
 
@@ -102,7 +104,9 @@ public final class AvatarBehaviorOverride {
                 idleFidgetBag != null ? idleFidgetBag : g.idleFidgetBag(),
                 idleLookAround != null ? idleLookAround : g.idleLookAround(),
                 idlePeekContainer != null ? idlePeekContainer : g.idlePeekContainer(),
-                craftAutoDeps != null ? craftAutoDeps : g.craftAutoDeps()
+                craftAutoDeps != null ? craftAutoDeps : g.craftAutoDeps(),
+                avatarChatEnabled != null ? avatarChatEnabled : g.avatarChatEnabled(),
+                g.avatarChatFenceLimit()
         );
     }
 

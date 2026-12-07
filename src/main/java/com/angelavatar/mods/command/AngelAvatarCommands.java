@@ -301,9 +301,11 @@ public final class AngelAvatarCommands {
         var server = context.getSource().getServer();
         server.getPlayerList().broadcastSystemMessage(Component.literal("<" + sender + "> " + message), false);
 
+        com.angelavatar.mods.capability.modules.AvatarCoopCoordinator.onHumanChat();
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("sender_name", sender);
         data.put("sender_id", UUIDUtil.createOfflinePlayerUUID(sender).toString());
+        data.put("sender_is_avatar", false);
         data.put("text", message);
         data.put("channel", "global");
         BridgeManager.broadcastGameEvent("chat", data);

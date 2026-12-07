@@ -46,9 +46,11 @@ public final class GameEventForwarder {
         if (event.getPlayer() instanceof AngelFakePlayer) {
             return; // 过滤假人自身发言，避免回环
         }
+        com.angelavatar.mods.capability.modules.AvatarCoopCoordinator.onHumanChat();
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("sender_name", event.getPlayer().getGameProfile().name());
         data.put("sender_id", event.getPlayer().getUUID().toString());
+        data.put("sender_is_avatar", false);
         data.put("text", event.getRawText());
         data.put("channel", "global");
         BridgeManager.broadcastGameEvent("chat", data);

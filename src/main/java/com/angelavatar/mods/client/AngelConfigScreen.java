@@ -318,6 +318,9 @@ public final class AngelConfigScreen extends Screen {
         addScrollTriToggle(left, y, w, "合成自动递归前置", overrideDraft.craftAutoDeps, globalDraft.craftAutoDeps(),
                 v -> overrideDraft.craftAutoDeps = v);
         y += row;
+        addScrollTriToggle(left, y, w, "假人互听协作", overrideDraft.avatarChatEnabled, globalDraft.avatarChatEnabled(),
+                v -> overrideDraft.avatarChatEnabled = v);
+        y += row;
         addScrollTriToggle(left, y, w, "死亡不掉落", overrideDraft.keepInventoryOnDeath, commonDraft.keepInventoryOnDeath(),
                 v -> overrideDraft.keepInventoryOnDeath = v);
         y += row;
@@ -503,6 +506,14 @@ public final class AngelConfigScreen extends Screen {
         y += row;
         addScrollToggle(left, y, w, "合成自动递归前置", globalDraft.craftAutoDeps(),
                 v -> globalDraft = withCraftAutoDeps(v));
+        y += row;
+        addScrollToggle(left, y, w, "假人互听协作", globalDraft.avatarChatEnabled(),
+                v -> globalDraft = withAvatarChat(v, globalDraft.avatarChatFenceLimit()));
+        y += row;
+        addScrollNumeric(left, y, w, "互聊围栏上限",
+                globalDraft.avatarChatFenceLimit() + " 条",
+                () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), Math.max(2, globalDraft.avatarChatFenceLimit() - 1)),
+                () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), Math.min(20, globalDraft.avatarChatFenceLimit() + 1)));
         y += row;
         addScrollCycleBtn(left, y, w,
                 "普通玩家背包权限: " + accessLabel(globalDraft.playerInventoryAccess()),
@@ -911,7 +922,9 @@ public final class AngelConfigScreen extends Screen {
                 bag != null ? bag : g.idleFidgetBag(),
                 look != null ? look : g.idleLookAround(),
                 peek != null ? peek : g.idlePeekContainer(),
-                g.craftAutoDeps()
+                g.craftAutoDeps(),
+                g.avatarChatEnabled(),
+                g.avatarChatFenceLimit()
         );
     }
 
@@ -924,7 +937,22 @@ public final class AngelConfigScreen extends Screen {
                 g.idleFidgetChance(), g.idleFidgetDurationMinSeconds(), g.idleFidgetDurationMaxSeconds(),
                 g.playerInventoryAccess(), g.exemptFromSleepRatio(),
                 g.idleFidgetBag(), g.idleLookAround(), g.idlePeekContainer(),
-                craftAutoDeps
+                craftAutoDeps,
+                g.avatarChatEnabled(), g.avatarChatFenceLimit()
+        );
+    }
+
+    private BehaviorConfig withAvatarChat(boolean enabled, int fenceLimit) {
+        BehaviorConfig g = globalDraft;
+        return new BehaviorConfig(
+                g.survivalReflexEnabled(), g.lowHealthRatio(), g.allowWorldModify(), g.reflexCooldownSeconds(),
+                g.edgeAutoSneak(), g.pathfindingMaxExpansions(), g.maxDropBonus(), g.kiteDistanceBias(),
+                g.idleFidgetEnabled(), g.idleFidgetIntervalMinSeconds(), g.idleFidgetIntervalMaxSeconds(),
+                g.idleFidgetChance(), g.idleFidgetDurationMinSeconds(), g.idleFidgetDurationMaxSeconds(),
+                g.playerInventoryAccess(), g.exemptFromSleepRatio(),
+                g.idleFidgetBag(), g.idleLookAround(), g.idlePeekContainer(),
+                g.craftAutoDeps(),
+                enabled, Math.max(2, Math.min(20, fenceLimit))
         );
     }
 

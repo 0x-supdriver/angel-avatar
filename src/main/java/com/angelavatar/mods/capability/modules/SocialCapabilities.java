@@ -27,6 +27,7 @@ public final class SocialCapabilities {
     public static final int SAY = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x00);
     public static final int EMOTE = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x01);
     public static final int IDLE_FIDGET = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x02);
+    public static final int COOP = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x03);
 
     /** 单条聊天消息推荐最大字符数（超出后自动按段落/句末标点切块分条发送，避免刷屏）。 */
     public static final int DEFAULT_MAX_CHUNK_CHARS = 60;
@@ -79,6 +80,24 @@ public final class SocialCapabilities {
                                 "auto|fidget_bag|look_around|peek_container")
                 ),
                 new IdleFidgetHandler()
+        ));
+
+        registry.register(new Capability(
+                COOP,
+                "coop",
+                "多假人协作控制（start 发起协作并任命队长 / status 查看队长与互聊围栏状态 / reset_fence 队长判定未死循环后清除围栏计数放行 / end 队长结束协作并通知同伴沉默 / transfer_leader 移交队长）",
+                CapabilityChannel.SPEECH,
+                true,
+                true,
+                0,
+                List.of(
+                        ParamSchema.required("action", ParamSchema.ParamType.ENUM,
+                                "start|status|reset_fence|end|transfer_leader"),
+                        ParamSchema.optional("goal", ParamSchema.ParamType.STRING, ""),
+                        ParamSchema.optional("target", ParamSchema.ParamType.STRING, ""),
+                        ParamSchema.optional("reason", ParamSchema.ParamType.STRING, "")
+                ),
+                (ctx, task, args) -> AvatarCoopCoordinator.executeCoop(ctx, args)
         ));
     }
 
@@ -178,6 +197,8 @@ public final class SocialCapabilities {
 
             // 立即发出第 1 条
             sendSingleChunk(player, targetPlayer, chunks.get(0));
+            // 同步转发一次完整原文给附近其他在线假人（带 sender_is_avatar=true、队长任命与防死循环围栏）
+            AvatarCoopCoordinator.onAvatarSay(player, targetPlayer, rawText.trim());
             if (chunks.size() == 1) {
                 return CapabilityResult.success("已发送消息: " + chunks.get(0));
             }

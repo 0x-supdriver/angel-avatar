@@ -46,6 +46,10 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Added a live S2C `TaskQueueSnapshotPayload` synced on change while viewing an avatar's inventory.
   - Added a collapsible toggle button (`▶ 任务队列 (N)`) beneath the right-hand status sidebar — **collapsed by default**, expanding into a scrollable panel showing all running (green `●`) and queued (amber `#1..#N`) primitive tasks with channel tags, parameter summaries, scrollbar, and full-line hover preview.
   - Added an optional `@JeiPlugin` (`AngelAvatarJeiPlugin`, `compileOnly` JEI API with zero runtime dependency) that automatically hides JEI's ingredient list, bookmarks, and search overlay while `AvatarInventoryScreen` is open so nothing overlaps the status sidebar or task queue panel.
+- **Multi-Avatar Cooperation, Auto-Leader & Anti-Loop Chat Fence (`AvatarCoopCoordinator`, `coop`, `SocialCapabilities`)**:
+  - Added configurable avatar-to-avatar chat forwarding (`behavior.yml` `interaction.avatar_chat_enabled`, default `true`, plus per-avatar override & `AngelConfigScreen` toggle) that forwards complete `say` messages to nearby online avatars (32 blocks / whisper target) with `sender_is_avatar: true`, leader metadata, and current fence counters.
+  - Automatically appoints the first avatar that initiates cooperation (`coop action=start` or first avatar-to-avatar `say`) as the **Coop Leader** and notifies all online avatars.
+  - Added a configurable consecutive avatar-chat fence (`interaction.avatar_chat_fence_limit`, default `6`, range `2..20`, exposed in `AngelConfigScreen`) that automatically resets whenever any real human player speaks; when tripped, avatar-to-avatar forwarding pauses and notifies the leader to judge whether it is a loop and invoke the new `coop` primitive (`start|status|reset_fence|end|transfer_leader`, capped at 3 leader resets without human intervention).
 - **Dynamic Server-Side `craft` Primitive (`CraftingEngine`, `WorldCapabilities`)**:
   - Added a unified `craft` capability powered directly by MC `26.1.2`'s server-side `RecipeManager` (zero hardcoded recipe tables, zero client/JEI runtime dependency) covering **2×2 hand crafting**, **3×3 crafting tables**, **stonecutters**, and **smithing tables** (both upgrade transforms and armor trims), with automatic nearby workstation discovery, container remainder returns (e.g. empty buckets), and standard `ItemCraftedEvent` hooks.
   - When materials or a workstation are missing, returns both the missing item list and the target recipe's complete ingredient breakdown in one response without mutating inventory.
@@ -93,6 +97,10 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - 新增 S2C `TaskQueueSnapshotPayload`，打开假人背包时按需增量同步该假人的运行中与排队中原语任务列表。
   - 在右侧状态栏下方新增默认折叠的切换按钮（`▶ 任务队列 (N)`），点击展开后可滚轮浏览完整列表（绿色 `●` 标示运行中、琥珀色 `#1..#N` 标示排队中，带通道标签、参数摘要、滚动条与鼠标悬浮完整参数提示）。
   - 新增可选 JEI 软兼容插件 `AngelAvatarJeiPlugin`（仅 `compileOnly` 引入 JEI API，未安装 JEI 时零运行时依赖）：打开假人背包界面时自动隐藏 JEI 物品栏、书签与搜索框，彻底避免遮挡右侧状态栏与任务队列面板。
+- **多假人互听协作、自动任命队长与防死循环围栏（`AvatarCoopCoordinator` / `coop` / `SocialCapabilities`）**：
+  - 新增可配置的假人互听协作机制（`behavior.yml` 的 `interaction.avatar_chat_enabled`，默认开启，支持单假人覆写并在 `AngelConfigScreen` 暴露开关）：假人 `say` 完整发言自动转发给附近 32 格内（或私聊目标）其他在线假人，并附带 `sender_is_avatar: true`、队长信息与围栏计数。
+  - 率先发起假人协作（`coop action=start` 或率先向同伴发言）的假人自动任命为**协作队长**，并通知全体在线假人配合分工。
+  - 新增可配置防死循环互聊围栏（`interaction.avatar_chat_fence_limit`，默认 6 条、范围 2..20，已暴露至配置与 GUI）：任意人类玩家发言即自动清零；无人类插话达到上限时自动暂停互听转发，并专门通知队长通过新增 `coop` 原语（`start|status|reset_fence|end|transfer_leader`）裁决是否死循环（放行计数或结束协作，单轮无人类介入最多放行 3 次）。
 - **服务端动态合成原语 `craft`（`CraftingEngine` / `WorldCapabilities`）**：
   - 新增统一 `craft` 原语，直接动态读取 MC `26.1.2` 服务端 `RecipeManager`（零内置合成表、零客户端/JEI 依赖），首版一次性覆盖 **2×2 手搓**、**3×3 工作台**、**切石机**与**锻造台**（含下界合金升级与盔甲纹饰），自动探测附近可达工作站，完整支持残余物返还（如蛋糕返还空桶）及标准 NeoForge `ItemCraftedEvent` 事件。
   - 材料不足或缺少工作站时，单次失败返回即包含缺失清单与目标配方的完整原料结构（不改动真实背包），兼顾“查询 + 合成”且极省 Token。

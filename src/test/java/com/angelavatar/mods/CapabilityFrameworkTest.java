@@ -217,7 +217,8 @@ public final class CapabilityFrameworkTest {
     private static void testBuiltinCapabilitiesRegistration() {
         CapabilityRegistry registry = new CapabilityRegistry();
         BuiltinCapabilities.registerAll(registry);
-        assertEq(40, registry.size(), "v1.1.1 应注册 40 项内置能力（含 craft / idle_fidget / pickup_item / store_items / use_furnace / frenzy_attack / shield_creeper）");
+        assertEq(41, registry.size(), "v1.1.1 应注册 41 项内置能力（含 coop / craft / idle_fidget / pickup_item / store_items / use_furnace / frenzy_attack / shield_creeper）");
+        assertTrue(registry.findByName("coop").isPresent(), "应包含 coop");
         assertTrue(registry.findByName("craft").isPresent(), "应包含 craft");
         assertTrue(registry.findByName("frenzy_attack").isPresent(), "应包含 frenzy_attack");
         assertTrue(registry.findByName("shield_creeper").isPresent(), "应包含 shield_creeper");
@@ -488,7 +489,7 @@ public final class CapabilityFrameworkTest {
         Map<String, Object> manifest = set.exportEnabledJsonSchema();
         assertEq("angel_llm", manifest.get("player_id"), "player_id 匹配");
         List<Map<String, Object>> caps = (List<Map<String, Object>>) manifest.get("capabilities");
-        assertEq(34, caps.size(), "36 项默认启用能力禁用 1 项并解绑 1 项后应导出 34 项");
+        assertEq(35, caps.size(), "37 项默认启用能力禁用 1 项并解绑 1 项后应导出 35 项");
 
         String json = set.formatEnabledJsonSchema();
         assertTrue(!json.contains("\n"), "紧凑 JSON 不应包含换行缩进");
@@ -720,7 +721,8 @@ public final class CapabilityFrameworkTest {
                         true, 5.0D, 12.0D, 0.80D, 0.6D, 2.5D,
                         com.angelavatar.mods.config.BehaviorConfig.INV_READ_ONLY, false,
                         true, false, true,
-                        true
+                        true,
+                        false, 8
                 );
                 com.angelavatar.mods.config.AvatarConfig.saveBehavior(beh);
 
@@ -741,6 +743,7 @@ public final class CapabilityFrameworkTest {
                 ov.pathfindingMaxExpansions = 6000;
                 ov.idleFidgetIntervalMinSeconds = 10.0D;
                 ov.craftAutoDeps = Boolean.FALSE;
+                ov.avatarChatEnabled = Boolean.TRUE;
                 com.angelavatar.mods.config.AvatarConfig.saveOverride("bot_001", ov);
 
                 // 重新从磁盘全量 load 验证往返一致
@@ -754,6 +757,8 @@ public final class CapabilityFrameworkTest {
                 assertEq(false, com.angelavatar.mods.config.AvatarConfig.behavior.exemptFromSleepRatio(), "behavior 睡觉豁免往返");
                 assertEq(false, com.angelavatar.mods.config.AvatarConfig.behavior.idleLookAround(), "behavior 待机张望往返");
                 assertEq(true, com.angelavatar.mods.config.AvatarConfig.behavior.craftAutoDeps(), "behavior 合成递归前置往返");
+                assertEq(false, com.angelavatar.mods.config.AvatarConfig.behavior.avatarChatEnabled(), "behavior 假人互听协作往返");
+                assertEq(8, com.angelavatar.mods.config.AvatarConfig.behavior.avatarChatFenceLimit(), "behavior 互聊围栏上限往返");
 
                 assertEq(true, com.angelavatar.mods.config.AvatarConfig.telemetry.debug(), "telemetry debug 往返");
                 assertEq(3.0D, com.angelavatar.mods.config.AvatarConfig.telemetry.policy("pose").intervalSeconds(), "telemetry pose 周期往返");
@@ -769,6 +774,7 @@ public final class CapabilityFrameworkTest {
                 assertEq(10.0D, eff.idleFidgetIntervalMinSeconds(), "单实例覆写待机最小间隔应生效");
                 assertEq(true, eff.idleFidgetBag(), "单实例未覆写项应继承全局");
                 assertEq(false, eff.craftAutoDeps(), "单实例覆写合成递归前置应生效");
+                assertEq(true, eff.avatarChatEnabled(), "单实例覆写假人互听协作应生效");
 
                 // 清空覆盖后自动移除条目并完全恢复继承全局
                 com.angelavatar.mods.config.AvatarConfig.saveOverride("bot_001", new com.angelavatar.mods.config.AvatarBehaviorOverride());

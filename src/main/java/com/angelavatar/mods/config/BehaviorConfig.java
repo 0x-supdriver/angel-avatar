@@ -35,7 +35,9 @@ public record BehaviorConfig(
         boolean idleFidgetBag,
         boolean idleLookAround,
         boolean idlePeekContainer,
-        boolean craftAutoDeps
+        boolean craftAutoDeps,
+        boolean avatarChatEnabled,
+        int avatarChatFenceLimit
 ) {
     private static final Logger LOGGER = AngelAvatarMod.LOGGER;
 
@@ -50,7 +52,8 @@ public record BehaviorConfig(
             true, 8.0D, 18.0D, 0.65D, 0.5D, 2.0D,
             INV_READ_WRITE, true,
             true, true, true,
-            false
+            false,
+            true, 6
     );
 
     public long reflexCooldownTicks() {
@@ -148,11 +151,15 @@ public record BehaviorConfig(
         String invAccess = DEFAULTS.playerInventoryAccess;
         boolean sleepExempt = DEFAULTS.exemptFromSleepRatio;
         boolean craftAutoDeps = DEFAULTS.craftAutoDeps;
+        boolean avatarChatEnabled = DEFAULTS.avatarChatEnabled;
+        int avatarChatFenceLimit = DEFAULTS.avatarChatFenceLimit;
         if (root.get("interaction") instanceof Map<?, ?> itRaw) {
             Map<String, Object> it = (Map<String, Object>) itRaw;
             invAccess = normalizeInventoryAccess(it.get("player_inventory_access"), invAccess);
             sleepExempt = asBoolean(it.get("exempt_from_sleep_ratio"), sleepExempt);
             craftAutoDeps = asBoolean(it.get("craft_auto_deps"), craftAutoDeps);
+            avatarChatEnabled = asBoolean(it.get("avatar_chat_enabled"), avatarChatEnabled);
+            avatarChatFenceLimit = Math.max(2, Math.min(20, asInt(it.get("avatar_chat_fence_limit"), avatarChatFenceLimit)));
         }
 
         return new BehaviorConfig(
@@ -161,7 +168,8 @@ public record BehaviorConfig(
                 fidgetEnabled, fidgetIntMin, fidgetIntMax, fidgetChance, fidgetDurMin, fidgetDurMax,
                 invAccess, sleepExempt,
                 fidgetBag, lookAround, peekContainer,
-                craftAutoDeps
+                craftAutoDeps,
+                avatarChatEnabled, avatarChatFenceLimit
         );
     }
 
@@ -213,6 +221,10 @@ public record BehaviorConfig(
                   exempt_from_sleep_ratio: %s
                   # 合成原语默认是否自动递归合成缺失前置材料（false=默认关闭，AI 仍可单次显式传参开启）
                   craft_auto_deps: %s
+                  # 是否启用假人之间互听协作（含队长任命与防死循环围栏）
+                  avatar_chat_enabled: %s
+                  # 无人类玩家插话时，假人连续互聊触发围栏通知队长的消息条数上限（2..20）
+                  avatar_chat_fence_limit: %d
 
                 idle_fidget:
                   enabled: %s
@@ -228,7 +240,7 @@ public record BehaviorConfig(
                 survivalReflexEnabled, lowHealthRatio, allowWorldModify, reflexCooldownSeconds,
                 edgeAutoSneak, pathfindingMaxExpansions, maxDropBonus,
                 kiteDistanceBias,
-                playerInventoryAccess, exemptFromSleepRatio, craftAutoDeps,
+                playerInventoryAccess, exemptFromSleepRatio, craftAutoDeps, avatarChatEnabled, avatarChatFenceLimit,
                 idleFidgetEnabled, idleFidgetIntervalMinSeconds, idleFidgetIntervalMaxSeconds,
                 idleFidgetChance, idleFidgetDurationMinSeconds, idleFidgetDurationMaxSeconds,
                 idleFidgetBag, idleLookAround, idlePeekContainer
