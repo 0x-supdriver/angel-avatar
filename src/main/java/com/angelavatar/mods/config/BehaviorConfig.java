@@ -55,7 +55,7 @@ public record BehaviorConfig(
             INV_READ_WRITE, true,
             true, true, true,
             false,
-            true, 6, 15, 120
+            true, 10, 15, 120
     );
 
     public long reflexCooldownTicks() {
@@ -163,7 +163,7 @@ public record BehaviorConfig(
             sleepExempt = asBoolean(it.get("exempt_from_sleep_ratio"), sleepExempt);
             craftAutoDeps = asBoolean(it.get("craft_auto_deps"), craftAutoDeps);
             avatarChatEnabled = asBoolean(it.get("avatar_chat_enabled"), avatarChatEnabled);
-            avatarChatFenceLimit = Math.max(2, Math.min(20, asInt(it.get("avatar_chat_fence_limit"), avatarChatFenceLimit)));
+            avatarChatFenceLimit = Math.max(2, Math.min(30, asInt(it.get("avatar_chat_fence_limit"), avatarChatFenceLimit)));
             avatarChatFenceDecaySeconds = Math.max(1, Math.min(300, asInt(it.get("avatar_chat_fence_decay_seconds"), avatarChatFenceDecaySeconds)));
             avatarChatLeaderResetDecaySeconds = Math.max(5, Math.min(1800, asInt(it.get("avatar_chat_leader_reset_decay_seconds"), avatarChatLeaderResetDecaySeconds)));
         }
@@ -230,7 +230,7 @@ public record BehaviorConfig(
                   craft_auto_deps: %s
                   # 是否启用假人之间互听协作（含队长任命与防死循环围栏）
                   avatar_chat_enabled: %s
-                  # 无人类玩家插话时，假人连续互聊触发围栏通知队长的消息条数上限（2..20）
+                  # 无人类玩家插话时，单个假人连续互聊触发围栏通知队长的消息条数上限（2..30）
                   avatar_chat_fence_limit: %d
                   # 互聊围栏计数平滑恢复间隔（秒，1..300）：每经过该时间自动回落 1 次计数
                   avatar_chat_fence_decay_seconds: %d

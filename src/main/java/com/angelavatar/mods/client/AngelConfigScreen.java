@@ -515,7 +515,7 @@ public final class AngelConfigScreen extends Screen {
                 globalDraft.avatarChatFenceLimit() + " 条",
                 () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), Math.max(2, globalDraft.avatarChatFenceLimit() - 1),
                         globalDraft.avatarChatFenceDecaySeconds(), globalDraft.avatarChatLeaderResetDecaySeconds()),
-                () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), Math.min(20, globalDraft.avatarChatFenceLimit() + 1),
+                () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), Math.min(30, globalDraft.avatarChatFenceLimit() + 1),
                         globalDraft.avatarChatFenceDecaySeconds(), globalDraft.avatarChatLeaderResetDecaySeconds()));
         y += row;
         addScrollNumeric(left, y, w, "围栏平滑恢复",
@@ -972,7 +972,7 @@ public final class AngelConfigScreen extends Screen {
                 g.playerInventoryAccess(), g.exemptFromSleepRatio(),
                 g.idleFidgetBag(), g.idleLookAround(), g.idlePeekContainer(),
                 g.craftAutoDeps(),
-                enabled, Math.max(2, Math.min(20, fenceLimit)),
+                enabled, Math.max(2, Math.min(30, fenceLimit)),
                 Math.max(1, Math.min(300, fenceDecaySeconds)),
                 Math.max(5, Math.min(1800, leaderResetDecaySeconds))
         );

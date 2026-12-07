@@ -39,15 +39,23 @@ public final class AvatarCoopCoordinator {
     /** 队长放行额度平滑恢复间隔：每 2 分钟自然恢复 1 次放行额度（直到回满）。 */
     public static final long LEADER_RESET_DECAY_INTERVAL_MS = 120_000L;
 
+    private static final class AvatarFenceState {
+        int count = 0;
+        boolean tripped = false;
+        long lastDecayMs = 0L;
+    }
+
+    private static final class LeaderResetState {
+        int count = 0;
+        long lastDecayMs = 0L;
+    }
+
     private static final Object LOCK = new Object();
     private static String leaderPlayerId = null;
     private static String leaderDisplayName = null;
     private static String currentGoal = "";
-    private static int consecutiveAvatarChats = 0;
-    private static boolean fenceTripped = false;
-    private static int leaderResetCount = 0;
-    private static long lastFenceDecayMs = 0L;
-    private static long lastLeaderResetDecayMs = 0L;
+    private static final Map<String, AvatarFenceState> avatarFenceStates = new LinkedHashMap<>();
+    private static final Map<String, LeaderResetState> leaderResetStates = new LinkedHashMap<>();
 
     private AvatarCoopCoordinator() {
     }
@@ -55,11 +63,8 @@ public final class AvatarCoopCoordinator {
     /** 任意真实人类玩家发言时调用：重置假人互聊围栏计数与队长放行次数。 */
     public static void onHumanChat() {
         synchronized (LOCK) {
-            consecutiveAvatarChats = 0;
-            fenceTripped = false;
-            leaderResetCount = 0;
-            lastFenceDecayMs = 0L;
-            lastLeaderResetDecayMs = 0L;
+            avatarFenceStates.clear();
+            leaderResetStates.clear();
         }
     }
 
@@ -69,11 +74,8 @@ public final class AvatarCoopCoordinator {
             leaderPlayerId = null;
             leaderDisplayName = null;
             currentGoal = "";
-            consecutiveAvatarChats = 0;
-            fenceTripped = false;
-            leaderResetCount = 0;
-            lastFenceDecayMs = 0L;
-            lastLeaderResetDecayMs = 0L;
+            avatarFenceStates.clear();
+            leaderResetStates.clear();
         }
     }
 
@@ -114,11 +116,7 @@ public final class AvatarCoopCoordinator {
                 leaderPlayerId = null;
                 leaderDisplayName = null;
                 currentGoal = "";
-                consecutiveAvatarChats = 0;
-                fenceTripped = false;
-                leaderResetCount = 0;
-                lastFenceDecayMs = 0L;
-                lastLeaderResetDecayMs = 0L;
+                avatarFenceStates.clear();
             }
 
             applyTimeDecayLocked(nowMs, fenceLimit);
@@ -129,25 +127,27 @@ public final class AvatarCoopCoordinator {
                 appointedNow = true;
             }
 
-            if (fenceTripped) {
+            AvatarFenceState state = avatarFenceStates.computeIfAbsent(speaker.getPlayerId(), k -> new AvatarFenceState());
+            if (state.tripped) {
                 AngelAvatarMod.LOGGER.debug(
-                        "假人互聊围栏处于触发状态，已拦截 {} 的同伴转发（等待队长 {} 裁决）",
+                        "假人 {} 互聊围栏处于触发状态，已拦截其同伴转发（等待队长 {} 裁决）",
                         speaker.getPlayerId(), leaderPlayerId
                 );
                 return;
             }
 
-            if (consecutiveAvatarChats == 0) {
-                lastFenceDecayMs = nowMs;
+            if (state.count == 0) {
+                state.lastDecayMs = nowMs;
             }
-            consecutiveAvatarChats++;
-            currentCount = consecutiveAvatarChats;
+            state.count++;
+            currentCount = state.count;
             activeLeaderId = leaderPlayerId;
             activeLeaderName = leaderDisplayName;
-            resetsUsed = leaderResetCount;
+            LeaderResetState leaderState = leaderResetStates.get(activeLeaderId);
+            resetsUsed = leaderState == null ? 0 : leaderState.count;
 
-            if (consecutiveAvatarChats >= fenceLimit) {
-                fenceTripped = true;
+            if (state.count >= fenceLimit) {
+                state.tripped = true;
                 tripNow = true;
             }
         }
@@ -228,9 +228,8 @@ public final class AvatarCoopCoordinator {
             if (leaderPlayerId == null) {
                 leaderPlayerId = self.getPlayerId();
                 leaderDisplayName = self.getDisplayName().getString();
-                consecutiveAvatarChats = 0;
-                fenceTripped = false;
-                leaderResetCount = 0;
+                avatarFenceStates.clear();
+                leaderResetStates.clear();
                 becameLeader = true;
             }
             if (!goal.isEmpty()) {
@@ -298,21 +297,45 @@ public final class AvatarCoopCoordinator {
                         buildStatusData(server, fenceLimit)
                 );
             }
-            if (leaderResetCount >= MAX_LEADER_RESETS) {
-                return CapabilityResult.failed(
-                        "本次协作队长连续放行次数已达上限 (" + MAX_LEADER_RESETS + " 次)，为防死循环拒绝继续放行；"
-                                + "请调用 coop(action=end) 结束协作，或等待真实玩家发言/时间窗口自动恢复。",
-                        buildStatusData(server, fenceLimit)
-                );
+            List<String> trippedIds = new ArrayList<>();
+            for (var entry : avatarFenceStates.entrySet()) {
+                if (entry.getValue().tripped) {
+                    trippedIds.add(entry.getKey());
+                }
             }
-            consecutiveAvatarChats = 0;
-            fenceTripped = false;
-            lastFenceDecayMs = 0L;
-            if (leaderResetCount == 0) {
-                lastLeaderResetDecayMs = nowMs;
+            if (trippedIds.isEmpty()) {
+                avatarFenceStates.clear();
+                remainingResets = MAX_LEADER_RESETS;
+            } else {
+                List<String> unlockedIds = new ArrayList<>();
+                int minRemaining = MAX_LEADER_RESETS;
+                for (String targetId : trippedIds) {
+                    LeaderResetState targetReset = leaderResetStates.computeIfAbsent(targetId, k -> new LeaderResetState());
+                    if (targetReset.count >= MAX_LEADER_RESETS) {
+                        continue;
+                    }
+                    if (targetReset.count == 0) {
+                        targetReset.lastDecayMs = nowMs;
+                    }
+                    targetReset.count++;
+                    minRemaining = Math.min(minRemaining, MAX_LEADER_RESETS - targetReset.count);
+                    AvatarFenceState fs = avatarFenceStates.get(targetId);
+                    if (fs != null) {
+                        fs.count = 0;
+                        fs.tripped = false;
+                        fs.lastDecayMs = 0L;
+                    }
+                    unlockedIds.add(targetId);
+                }
+                if (unlockedIds.isEmpty()) {
+                    return CapabilityResult.failed(
+                            "被禁言假人的破除额度均已达上限 (" + MAX_LEADER_RESETS + " 次)，为防死循环拒绝继续放行；"
+                                    + "请调用 coop(action=end) 结束协作，或等待真实玩家发言/时间窗口自动恢复。",
+                            buildStatusData(server, fenceLimit)
+                    );
+                }
+                remainingResets = minRemaining;
             }
-            leaderResetCount++;
-            remainingResets = MAX_LEADER_RESETS - leaderResetCount;
         }
 
         String notice = "[协作围栏已放行] 队长 " + self.getDisplayName().getString()
@@ -339,9 +362,8 @@ public final class AvatarCoopCoordinator {
             leaderPlayerId = null;
             leaderDisplayName = null;
             currentGoal = "";
-            consecutiveAvatarChats = 0;
-            fenceTripped = false;
-            leaderResetCount = 0;
+            avatarFenceStates.clear();
+            leaderResetStates.clear();
         }
 
         String notice = "[协作结束] 队长 " + self.getDisplayName().getString()
@@ -504,36 +526,48 @@ public final class AvatarCoopCoordinator {
     }
 
     /**
-     * 按时间窗口平滑恢复互聊围栏计数与队长放行额度（每次恢复 1 点，直到归零）。
+     * 按时间窗口平滑恢复各假人的互聊围栏计数与队长放行额度（每次恢复 1 点，直到归零）。
      * 调用方必须持有 {@link #LOCK}。
      */
     private static void applyTimeDecayLocked(long nowMs, int fenceLimit) {
         long fenceDecayMs = Math.max(1, AvatarConfig.behavior.avatarChatFenceDecaySeconds()) * 1000L;
         long leaderResetDecayMs = Math.max(5, AvatarConfig.behavior.avatarChatLeaderResetDecaySeconds()) * 1000L;
-        if (consecutiveAvatarChats > 0 && lastFenceDecayMs > 0L) {
-            long elapsed = nowMs - lastFenceDecayMs;
-            if (elapsed >= fenceDecayMs) {
-                int steps = (int) (elapsed / fenceDecayMs);
-                consecutiveAvatarChats = Math.max(0, consecutiveAvatarChats - steps);
-                if (consecutiveAvatarChats == 0) {
-                    lastFenceDecayMs = 0L;
-                } else {
-                    lastFenceDecayMs += steps * fenceDecayMs;
-                }
-                if (fenceTripped && consecutiveAvatarChats < fenceLimit) {
-                    fenceTripped = false;
+        var it = avatarFenceStates.entrySet().iterator();
+        while (it.hasNext()) {
+            AvatarFenceState state = it.next().getValue();
+            if (state.count > 0 && state.lastDecayMs > 0L) {
+                long elapsed = nowMs - state.lastDecayMs;
+                if (elapsed >= fenceDecayMs) {
+                    int steps = (int) (elapsed / fenceDecayMs);
+                    state.count = Math.max(0, state.count - steps);
+                    if (state.count == 0) {
+                        state.lastDecayMs = 0L;
+                        state.tripped = false;
+                        it.remove();
+                        continue;
+                    } else {
+                        state.lastDecayMs += steps * fenceDecayMs;
+                    }
+                    if (state.tripped && state.count < fenceLimit) {
+                        state.tripped = false;
+                    }
                 }
             }
         }
-        if (leaderResetCount > 0 && lastLeaderResetDecayMs > 0L) {
-            long elapsed = nowMs - lastLeaderResetDecayMs;
-            if (elapsed >= leaderResetDecayMs) {
-                int steps = (int) (elapsed / leaderResetDecayMs);
-                leaderResetCount = Math.max(0, leaderResetCount - steps);
-                if (leaderResetCount == 0) {
-                    lastLeaderResetDecayMs = 0L;
-                } else {
-                    lastLeaderResetDecayMs += steps * leaderResetDecayMs;
+        var resetIt = leaderResetStates.entrySet().iterator();
+        while (resetIt.hasNext()) {
+            LeaderResetState resetState = resetIt.next().getValue();
+            if (resetState.count > 0 && resetState.lastDecayMs > 0L) {
+                long elapsed = nowMs - resetState.lastDecayMs;
+                if (elapsed >= leaderResetDecayMs) {
+                    int steps = (int) (elapsed / leaderResetDecayMs);
+                    resetState.count = Math.max(0, resetState.count - steps);
+                    if (resetState.count == 0) {
+                        resetState.lastDecayMs = 0L;
+                        resetIt.remove();
+                    } else {
+                        resetState.lastDecayMs += steps * leaderResetDecayMs;
+                    }
                 }
             }
         }
@@ -544,13 +578,25 @@ public final class AvatarCoopCoordinator {
         long nowMs = System.currentTimeMillis();
         synchronized (LOCK) {
             applyTimeDecayLocked(nowMs, fenceLimit);
+            int maxFenceCount = 0;
+            boolean anyTripped = false;
+            for (AvatarFenceState s : avatarFenceStates.values()) {
+                if (s.count > maxFenceCount) {
+                    maxFenceCount = s.count;
+                }
+                if (s.tripped) {
+                    anyTripped = true;
+                }
+            }
+            LeaderResetState leaderState = leaderPlayerId == null ? null : leaderResetStates.get(leaderPlayerId);
+            int resetsUsed = leaderState == null ? 0 : leaderState.count;
             data.put("leader_id", leaderPlayerId == null ? "" : leaderPlayerId);
             data.put("leader_name", leaderDisplayName == null ? "" : leaderDisplayName);
             data.put("goal", currentGoal);
-            data.put("fence_count", consecutiveAvatarChats);
+            data.put("fence_count", maxFenceCount);
             data.put("fence_limit", fenceLimit);
-            data.put("fence_tripped", fenceTripped);
-            data.put("leader_resets_used", leaderResetCount);
+            data.put("fence_tripped", anyTripped);
+            data.put("leader_resets_used", resetsUsed);
             data.put("leader_resets_max", MAX_LEADER_RESETS);
         }
         List<String> onlinePeers = new ArrayList<>();
