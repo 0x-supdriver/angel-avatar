@@ -868,14 +868,14 @@ public final class LocomotionCapabilities {
             double tz = ((Number) args.get("z")).doubleValue();
             Vec3 target = new Vec3(tx, ty, tz);
             Vec3 start = player.position();
-            double horizDist = Math.hypot(tx - start.x, tz - start.z);
+            Vec3 edge = findCliffEdge(player, start, target);
+            double jumpSpan = Math.hypot(tx - edge.x, tz - edge.z);
             double dy = ty - start.y;
 
             boolean sprint = args.get("sprint") instanceof Boolean b
                     ? b
-                    : ("parkour".equals(mode) && (horizDist > 2.3D || dy > 0.5D));
+                    : shouldSprintForJump(jumpSpan, dy);
 
-            Vec3 edge = findCliffEdge(player, start, target);
             task.putState(KEY_MODE, mode);
             task.putState(KEY_TARGET, target);
             task.putState(KEY_EDGE, edge);
@@ -915,6 +915,10 @@ public final class LocomotionCapabilities {
             GameInteractionHelper.stepTowards(player, target, sprint, false);
 
             if (phase == Phase.APPROACH) {
+                if (edge.distanceToSqr(target) < 0.01D && pos.distanceTo(target) <= 0.75D && player.onGround()) {
+                    stopMotion(player);
+                    return true;
+                }
                 double distToEdge = Math.hypot(edge.x - pos.x, edge.z - pos.z);
                 double takeoffThreshold = sprint ? 0.25D : 0.20D;
                 boolean blockAheadAir = isBlockAheadAir(player, target);
@@ -956,6 +960,24 @@ public final class LocomotionCapabilities {
             }
         }
 
+        /**
+         * 根据起跳边缘到落点的实际水平跨度（{@code jumpSpan}）与高度差（{@code dy = targetY - startY}）
+         * 决定是否自动开启疾跑助跑：
+         * - 向上跳（dy > 0.5）：滞空有效距离短，跨度 > 1.6 格即需疾跑；
+         * - 平跳（-0.5 <= dy <= 0.5）：步行跳安全距离约 2.1 格，超出则疾跑；
+         * - 向下跳（dy < -0.5）：滞空时间拉长，步行跳可覆盖 2.1 + min(2.0, |dy| * 0.35)，仅在远距离跨沟时疾跑以防冲过落点。
+         */
+        private static boolean shouldSprintForJump(double jumpSpan, double dy) {
+            if (dy > 0.5D) {
+                return jumpSpan > 1.6D;
+            }
+            if (dy < -0.5D) {
+                double walkReach = 2.1D + Math.min(2.0D, -dy * 0.35D);
+                return jumpSpan > walkReach;
+            }
+            return jumpSpan > 2.1D;
+        }
+
         private static Vec3 findCliffEdge(AngelFakePlayer player, Vec3 start, Vec3 target) {
             double dx = target.x - start.x;
             double dz = target.z - start.z;
@@ -967,13 +989,13 @@ public final class LocomotionCapabilities {
             double uz = dz / len;
             var level = player.level();
             Vec3 lastSolid = start;
-            int steps = (int) Math.ceil(len / 0.25D);
+            int steps = (int) Math.ceil(len / 0.2D);
             for (int i = 1; i <= steps; i++) {
-                double d = Math.min(len, i * 0.25D);
+                double d = Math.min(len, i * 0.2D);
                 double sx = start.x + ux * d;
                 double sz = start.z + uz * d;
                 var below = net.minecraft.core.BlockPos.containing(sx, start.y - 0.5D, sz);
-                if (level.getBlockState(below).isAir()) {
+                if (level.getBlockState(below).getCollisionShape(level, below).isEmpty()) {
                     return lastSolid;
                 }
                 lastSolid = new Vec3(sx, start.y, sz);
@@ -989,9 +1011,10 @@ public final class LocomotionCapabilities {
             if (len < 1.0E-4D) {
                 return false;
             }
+            var level = player.level();
             var ahead = net.minecraft.core.BlockPos.containing(
                     pos.x + (dx / len) * 0.25D, pos.y - 0.5D, pos.z + (dz / len) * 0.25D);
-            return player.level().getBlockState(ahead).isAir();
+            return level.getBlockState(ahead).getCollisionShape(level, ahead).isEmpty();
         }
 
         private static void faceTarget(AngelFakePlayer player, Vec3 target) {
