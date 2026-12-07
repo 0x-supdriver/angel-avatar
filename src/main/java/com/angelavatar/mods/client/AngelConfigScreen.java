@@ -781,11 +781,19 @@ public final class AngelConfigScreen extends Screen {
 
         this.addRenderableWidget(Button.builder(Component.literal("§d刷新皮肤"), b -> {
             String pid = boxPlayerId.getValue().trim();
-            if (!pid.isEmpty()) {
-                ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
-                        AngelNetwork.SaveConfigPayload.KIND_MODEL_REFRESH_SKIN, pid, ""));
-                statusBanner = "§d正在刷新假人 " + pid + " 的皮肤...";
+            if (pid.isEmpty()) {
+                statusBanner = "§cPlayerID 不能为空！";
+                return;
             }
+            ModelEntry entry = new ModelEntry(
+                    boxDisplayName.getValue().trim().isEmpty() ? pid : boxDisplayName.getValue().trim(),
+                    pid, boxYsmModel.getValue().trim(), boxSkin2d.getValue().trim(),
+                    boxAstrbotUrl.getValue().trim(), boxAstrbotId.getValue().trim(), boxAstrbotToken.getValue().trim()
+            );
+            focusPlayerId = pid;
+            ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
+                    AngelNetwork.SaveConfigPayload.KIND_MODEL_REFRESH_SKIN, pid, AngelNetwork.GSON.toJson(entry)));
+            statusBanner = "§d正在刷新假人 " + pid + " 的皮肤...";
         }).bounds(left + 165, this.height - 26, 52, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("独立配置"), b -> {
