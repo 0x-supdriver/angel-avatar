@@ -32,6 +32,7 @@ public final class LocomotionCapabilities {
     public static final int POSTURE = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x03);
     public static final int FLEE = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x04);
     public static final int SNEAK_MOVE = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x05);
+    public static final int JUMP = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x06);
 
     private static final double ARRIVAL_EPSILON = 0.35D;
     private static final int MAX_STUCK_TICKS = 40;
@@ -136,6 +137,24 @@ public final class LocomotionCapabilities {
                         ParamSchema.required("z", ParamSchema.ParamType.FLOAT)
                 ),
                 new MoveHandler(true)
+        ));
+
+        registry.register(new Capability(
+                JUMP,
+                "jump",
+                "跳跃原语：支持原地跳跃(vertical)、无视高度差强行往下跳(leap_down)与跑酷跳跃(parkour，自动计算边缘起跳点与助跑速度)",
+                CapabilityChannel.LOCOMOTION,
+                true,
+                true,
+                0,
+                List.of(
+                        ParamSchema.optional("mode", ParamSchema.ParamType.ENUM, "vertical", "vertical|leap_down|parkour"),
+                        ParamSchema.optional("x", ParamSchema.ParamType.FLOAT, null, "目标 X（leap_down/parkour 必填）"),
+                        ParamSchema.optional("y", ParamSchema.ParamType.FLOAT, null, "目标 Y（leap_down/parkour 必填）"),
+                        ParamSchema.optional("z", ParamSchema.ParamType.FLOAT, null, "目标 Z（leap_down/parkour 必填）"),
+                        ParamSchema.optional("sprint", ParamSchema.ParamType.BOOL, null, "是否疾跑起跳（parkour 模式不传则按距离与高度差自动判定）")
+                ),
+                new JumpHandler()
         ));
     }
 
@@ -793,6 +812,186 @@ public final class LocomotionCapabilities {
         @Override
         public void onCancel(AvatarRuntimeContext ctx, Task task) {
             delegate.onCancel(ctx, task);
+        }
+    }
+
+    /**
+     * 跳跃原语处理器：
+     * - vertical：原地跳跃
+     * - leap_down：无视高度差强行向目标方向跃下（不检查掉落深度）
+     * - parkour：跑酷跳跃（沿射线探测悬崖边缘，按水平距离与高度差自动选择走路/疾跑助跑并在最佳边缘距起跳）
+     */
+    private static final class JumpHandler implements CapabilityHandler {
+
+        private static final String KEY_MODE = "jump_mode";
+        private static final String KEY_TARGET = "jump_target";
+        private static final String KEY_EDGE = "jump_edge";
+        private static final String KEY_SPRINT = "jump_sprint";
+        private static final String KEY_PHASE = "jump_phase";
+        private static final String KEY_TICKS = "jump_ticks";
+        private static final int MAX_JUMP_TICKS = 100;
+
+        private enum Phase { APPROACH, AIRBORNE }
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            String mode = String.valueOf(args.getOrDefault("mode", "vertical")).trim().toLowerCase();
+            if ("vertical".equals(mode)) {
+                if (player.onGround()) {
+                    player.jumpFromGround();
+                }
+                return CapabilityResult.success("已执行原地跳跃。");
+            }
+            if (!"leap_down".equals(mode) && !"parkour".equals(mode)) {
+                return CapabilityResult.failed("不支持的跳跃模式：" + mode);
+            }
+            if (args.get("x") == null || args.get("y") == null || args.get("z") == null) {
+                return CapabilityResult.failed(mode + " 模式必须提供目标坐标 x, y, z。");
+            }
+            double tx = ((Number) args.get("x")).doubleValue();
+            double ty = ((Number) args.get("y")).doubleValue();
+            double tz = ((Number) args.get("z")).doubleValue();
+            Vec3 target = new Vec3(tx, ty, tz);
+            Vec3 start = player.position();
+            double horizDist = Math.hypot(tx - start.x, tz - start.z);
+            double dy = ty - start.y;
+
+            boolean sprint = args.get("sprint") instanceof Boolean b
+                    ? b
+                    : ("parkour".equals(mode) && (horizDist > 2.3D || dy > 0.5D));
+
+            Vec3 edge = findCliffEdge(player, start, target);
+            task.putState(KEY_MODE, mode);
+            task.putState(KEY_TARGET, target);
+            task.putState(KEY_EDGE, edge);
+            task.putState(KEY_SPRINT, sprint);
+            task.putState(KEY_PHASE, Phase.APPROACH);
+            task.putState(KEY_TICKS, 0);
+            player.setShiftKeyDown(false);
+            return CapabilityResult.success("开始执行 " + mode + " 跳跃，目标 ("
+                    + String.format("%.1f, %.1f, %.1f", tx, ty, tz) + ")，疾跑=" + sprint);
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return true;
+            }
+            Integer prevTicks = task.getState(KEY_TICKS, Integer.class);
+            int ticks = (prevTicks != null ? prevTicks : 0) + 1;
+            task.putState(KEY_TICKS, ticks);
+            if (ticks > MAX_JUMP_TICKS) {
+                stopMotion(player);
+                return true;
+            }
+
+            Vec3 targetVal = task.getState(KEY_TARGET, Vec3.class);
+            Vec3 target = targetVal != null ? targetVal : player.position();
+            Vec3 edgeVal = task.getState(KEY_EDGE, Vec3.class);
+            Vec3 edge = edgeVal != null ? edgeVal : target;
+            boolean sprint = Boolean.TRUE.equals(task.getState(KEY_SPRINT, Boolean.class));
+            Phase phaseVal = task.getState(KEY_PHASE, Phase.class);
+            Phase phase = phaseVal != null ? phaseVal : Phase.APPROACH;
+
+            Vec3 pos = player.position();
+            faceTarget(player, target);
+            player.setSprinting(sprint);
+            player.zza = 1.0F;
+            player.xxa = 0.0F;
+
+            if (phase == Phase.APPROACH) {
+                double distToEdge = Math.hypot(edge.x - pos.x, edge.z - pos.z);
+                double takeoffThreshold = sprint ? 0.40D : 0.30D;
+                boolean blockAheadAir = isBlockAheadAir(player, target);
+                if (player.onGround() && (distToEdge <= takeoffThreshold || blockAheadAir)) {
+                    player.jumpFromGround();
+                    if (sprint) {
+                        // 原版疾跑起跳额外水平动量增强
+                        float yawRad = player.getYRot() * ((float) Math.PI / 180.0F);
+                        player.setDeltaMovement(player.getDeltaMovement().add(
+                                -Math.sin(yawRad) * 0.2D, 0.0D, Math.cos(yawRad) * 0.2D));
+                    }
+                    task.putState(KEY_PHASE, Phase.AIRBORNE);
+                }
+                return false;
+            }
+
+            // AIRBORNE：落地或抵达目标附近即结束
+            double distToTarget = pos.distanceTo(target);
+            if (distToTarget <= 0.85D) {
+                stopMotion(player);
+                return true;
+            }
+            if (ticks > 4 && player.onGround()) {
+                stopMotion(player);
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null) {
+                stopMotion(player);
+            }
+        }
+
+        private static Vec3 findCliffEdge(AngelFakePlayer player, Vec3 start, Vec3 target) {
+            double dx = target.x - start.x;
+            double dz = target.z - start.z;
+            double len = Math.hypot(dx, dz);
+            if (len < 1.0E-4D) {
+                return start;
+            }
+            double ux = dx / len;
+            double uz = dz / len;
+            var level = player.level();
+            Vec3 lastSolid = start;
+            int steps = (int) Math.ceil(len / 0.25D);
+            for (int i = 1; i <= steps; i++) {
+                double d = Math.min(len, i * 0.25D);
+                double sx = start.x + ux * d;
+                double sz = start.z + uz * d;
+                var below = net.minecraft.core.BlockPos.containing(sx, start.y - 0.5D, sz);
+                if (level.getBlockState(below).isAir()) {
+                    return lastSolid;
+                }
+                lastSolid = new Vec3(sx, start.y, sz);
+            }
+            return target;
+        }
+
+        private static boolean isBlockAheadAir(AngelFakePlayer player, Vec3 target) {
+            Vec3 pos = player.position();
+            double dx = target.x - pos.x;
+            double dz = target.z - pos.z;
+            double len = Math.hypot(dx, dz);
+            if (len < 1.0E-4D) {
+                return false;
+            }
+            var ahead = net.minecraft.core.BlockPos.containing(
+                    pos.x + (dx / len) * 0.45D, pos.y - 0.5D, pos.z + (dz / len) * 0.45D);
+            return player.level().getBlockState(ahead).isAir();
+        }
+
+        private static void faceTarget(AngelFakePlayer player, Vec3 target) {
+            double dx = target.x - player.getX();
+            double dz = target.z - player.getZ();
+            float yaw = (float) (Math.atan2(dz, dx) * (180.0D / Math.PI)) - 90.0F;
+            player.setYRot(yaw);
+            player.setYHeadRot(yaw);
+        }
+
+        private static void stopMotion(AngelFakePlayer player) {
+            player.zza = 0.0F;
+            player.xxa = 0.0F;
+            player.setSprinting(false);
         }
     }
 }
