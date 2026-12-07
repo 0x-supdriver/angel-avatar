@@ -198,10 +198,12 @@ public final class GameEventForwarder {
             }
         };
         viewer.stopUsingItem();
+        var curiosResult = com.angelavatar.mods.compat.CuriosInventoryHelper.createCuriosContainer(targetAvatar);
         viewer.openMenu(
                 new net.minecraft.world.SimpleMenuProvider(
                         (syncId, playerInv, p) -> new com.angelavatar.mods.menu.AvatarMenu(
-                                syncId, playerInv, container, pid, dname, canEdit, isOp2, statsData),
+                                syncId, playerInv, container, pid, dname, canEdit, isOp2, statsData,
+                                curiosResult.container(), curiosResult.slotTypes()),
                         title
                 ),
                 buf -> {
@@ -209,6 +211,10 @@ public final class GameEventForwarder {
                     buf.writeUtf(dname, 64);
                     buf.writeBoolean(canEdit);
                     buf.writeBoolean(isOp2);
+                    buf.writeVarInt(curiosResult.slotTypes().size());
+                    for (String st : curiosResult.slotTypes()) {
+                        buf.writeUtf(st, 64);
+                    }
                 }
         );
         event.setCanceled(true);
@@ -218,6 +224,7 @@ public final class GameEventForwarder {
     @SubscribeEvent
     public void onServerTickPost(ServerTickEvent.Post event) {
         tickCounter++;
+        com.angelavatar.mods.capability.modules.AvatarCoopCoordinator.tick(event.getServer());
         int idleMin = AvatarConfig.settings.idleDuraMinu();
         if (idleMin > 0 && !idleDespawned && !AvatarManager.all().isEmpty()) {
             long realPlayers = event.getServer().getPlayerList().getPlayers().stream()

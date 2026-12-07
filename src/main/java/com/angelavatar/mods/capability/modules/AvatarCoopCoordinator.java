@@ -60,6 +60,43 @@ public final class AvatarCoopCoordinator {
     private AvatarCoopCoordinator() {
     }
 
+    private static final long COOP_POLL_INTERVAL_MS = 30_000L;
+    private static long lastCoopPollMs = 0L;
+
+    /** 服务端 tick 轮询：组队期间每 30 秒提醒队长判定任务是否完成并及时退出组队广播。 */
+    public static void tick(MinecraftServer server) {
+        if (server == null) {
+            return;
+        }
+        long nowMs = System.currentTimeMillis();
+        String leaderId;
+        String goal;
+        synchronized (LOCK) {
+            if (leaderPlayerId == null || leaderPlayerId.isBlank()) {
+                lastCoopPollMs = 0L;
+                return;
+            }
+            if (nowMs - lastCoopPollMs < COOP_POLL_INTERVAL_MS) {
+                return;
+            }
+            lastCoopPollMs = nowMs;
+            leaderId = leaderPlayerId;
+            goal = currentGoal == null ? "" : currentGoal;
+        }
+        AngelFakePlayer leader = findOnlineAvatar(server, leaderId);
+        if (leader == null) {
+            return;
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("channel", "system_coop_poll");
+        data.put("sender_name", "系统");
+        data.put("message", "[协作状态轮询] 当前仍处于组队状态"
+                + (goal.isBlank() ? "" : "（目标：" + goal + "）")
+                + "。若任务已完成或不再需要协作，请及时调用 coop(action=end) 退出组队广播。");
+        data.put("is_avatar_chat", false);
+        BridgeManager.sendGameEvent(leaderId, "chat", data);
+    }
+
     /** 任意真实人类玩家发言时调用：重置假人互聊围栏计数与队长放行次数。 */
     public static void onHumanChat() {
         synchronized (LOCK) {

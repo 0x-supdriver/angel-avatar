@@ -182,6 +182,21 @@ public final class AvatarInventoryScreen extends AbstractContainerScreen<AvatarM
         graphics.fill(x + 6, y + 102, x + w - 6, y + 103, 0xFF9E9E9E);
         graphics.fill(x + 6, y + 125, x + w - 6, y + 126, 0xFF777777);
 
+        int curioCount = this.menu.curioSlotCount();
+        if (curioCount > 0) {
+            int cols = curioCount > 8 ? 2 : 1;
+            int rows = (curioCount + cols - 1) / cols;
+            int panelW = cols * 18 + 12;
+            int panelH = rows * 18 + 28;
+            int panelX = x - panelW - 4;
+            graphics.fill(panelX, y, panelX + panelW, y + panelH, 0xFFC6C6C6);
+            graphics.fill(panelX, y, panelX + panelW, y + 1, 0xFFFFFFFF);
+            graphics.fill(panelX, y, panelX + 1, y + panelH, 0xFFFFFFFF);
+            graphics.fill(panelX, y + panelH - 1, panelX + panelW, y + panelH, 0xFF555555);
+            graphics.fill(panelX + panelW - 1, y, panelX + panelW, y + panelH, 0xFF555555);
+            graphics.text(this.font, Component.literal("饰品"), panelX + 6, y + 8, 0xFF404040, false);
+        }
+
         // 绘制所有槽位凹陷底框（装备与副手空槽由原版 Slot.getNoItemIcon() 自动渲染精美底图）
         for (int i = 0; i < this.menu.slots.size(); i++) {
             Slot slot = this.menu.slots.get(i);

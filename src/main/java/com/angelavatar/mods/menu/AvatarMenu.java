@@ -1,6 +1,8 @@
 package com.angelavatar.mods.menu;
 
 import net.minecraft.core.component.DataComponents;
+import java.util.List;
+
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
@@ -49,6 +51,7 @@ public final class AvatarMenu extends AbstractContainerMenu {
     private final boolean canEdit;
     private final boolean isOp2;
     private final ContainerData statsData;
+    private final List<String> curioSlotTypes;
     private final net.minecraft.server.level.ServerPlayer viewerServerPlayer;
     private String lastSyncedQueueSignature = null;
     private int queueSyncTicks = 0;
@@ -63,14 +66,31 @@ public final class AvatarMenu extends AbstractContainerMenu {
                 extraData.readUtf(64),
                 extraData.readBoolean(),
                 extraData.readBoolean(),
-                new SimpleContainerData(4)
+                new SimpleContainerData(4),
+                readCurioSlotTypes(extraData)
         );
+    }
+
+    private AvatarMenu(int syncId, Inventory viewerInv, Container avatarContainer,
+                       String avatarPlayerId, String avatarDisplayName, boolean canEdit, boolean isOp2,
+                       ContainerData statsData, List<String> curioSlotTypes) {
+        this(syncId, viewerInv, avatarContainer, avatarPlayerId, avatarDisplayName, canEdit, isOp2,
+                statsData, new SimpleContainer(curioSlotTypes.size()), curioSlotTypes);
+    }
+
+    private static List<String> readCurioSlotTypes(FriendlyByteBuf buf) {
+        int count = Math.max(0, Math.min(64, buf.readVarInt()));
+        List<String> list = new java.util.ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            list.add(buf.readUtf(64));
+        }
+        return List.copyOf(list);
     }
 
     /** 服务端构造函数。 */
     public AvatarMenu(int syncId, Inventory viewerInv, Container avatarContainer,
                       String avatarPlayerId, String avatarDisplayName, boolean canEdit, boolean isOp2,
-                      ContainerData statsData) {
+                      ContainerData statsData, Container curiosContainer, List<String> curioSlotTypes) {
         super(AvatarMenus.AVATAR_INVENTORY.get(), syncId);
         this.avatarContainer = avatarContainer;
         this.avatarPlayerId = avatarPlayerId;
@@ -78,6 +98,7 @@ public final class AvatarMenu extends AbstractContainerMenu {
         this.canEdit = canEdit;
         this.isOp2 = isOp2;
         this.statsData = statsData;
+        this.curioSlotTypes = curioSlotTypes == null ? List.of() : List.copyOf(curioSlotTypes);
         this.viewerServerPlayer = viewerInv.player instanceof net.minecraft.server.level.ServerPlayer sp ? sp : null;
         addDataSlots(statsData);
 
@@ -173,6 +194,37 @@ public final class AvatarMenu extends AbstractContainerMenu {
         for (int col = 0; col < 9; col++) {
             addSlot(new Slot(viewerInv, col, 8 + col * 18, 196));
         }
+
+        // 7. Curios 饰品栏（左侧扩展面板，动态槽位）
+        int curioCount = this.curioSlotTypes.size();
+        if (curioCount > 0 && curiosContainer != null) {
+            int cols = curioCount > 8 ? 2 : 1;
+            int panelW = cols * 18 + 12;
+            int panelLeft = -panelW - 4;
+            for (int i = 0; i < curioCount; i++) {
+                int col = i % cols;
+                int row = i / cols;
+                addSlot(new Slot(curiosContainer, i, panelLeft + 6 + col * 18, 22 + row * 18) {
+                    @Override
+                    public boolean mayPlace(ItemStack stack) {
+                        return canEdit;
+                    }
+
+                    @Override
+                    public boolean mayPickup(Player player) {
+                        return canEdit;
+                    }
+                });
+            }
+        }
+    }
+
+    public int curioSlotCount() {
+        return curioSlotTypes.size();
+    }
+
+    public List<String> curioSlotTypes() {
+        return curioSlotTypes;
     }
 
     public String avatarPlayerId() {
