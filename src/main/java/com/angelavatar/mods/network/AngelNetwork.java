@@ -374,6 +374,9 @@ public final class AngelNetwork {
     private static void handleRequestConfigServer(RequestConfigPayload payload, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             if (ctx.player() instanceof ServerPlayer sp) {
+                if (sp.containerMenu instanceof com.angelavatar.mods.menu.AvatarMenu) {
+                    sp.doCloseContainer();
+                }
                 sendSnapshotTo(sp, payload.focusTab(), payload.focusPlayerId());
             }
         });
