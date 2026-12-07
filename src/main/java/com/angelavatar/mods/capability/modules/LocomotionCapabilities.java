@@ -252,17 +252,16 @@ public final class LocomotionCapabilities {
                     accel += 0.04F;
                 }
                 float rad = newYaw * ((float) Math.PI / 180.0F);
-                double drag = boat.isInWater() ? 0.9D : 0.45D;
-                Vec3 prevVel = boat.getDeltaMovement();
-                Vec3 nextVel = new Vec3(
-                        prevVel.x * drag + net.minecraft.util.Mth.sin(-rad) * accel,
-                        prevVel.y,
-                        prevVel.z * drag + net.minecraft.util.Mth.cos(rad) * accel
+                // 原版 AbstractBoat.tick() 在假人 isClientAuthoritative()==false 时已在服务端执行 floatBoat() 阻力与 move()，
+                // 这里只施加与 AbstractBoat.controlBoat() 一致的转向与加速度，避免重复阻力与同 tick 双重 move。
+                Vec3 nextVel = boat.getDeltaMovement().add(
+                        net.minecraft.util.Mth.sin(-rad) * accel,
+                        0.0D,
+                        net.minecraft.util.Mth.cos(rad) * accel
                 );
                 boat.setInput(inputLeft, inputRight, inputUp, false);
-                boat.setPaddleState(inputRight || inputUp, inputLeft || inputUp);
+                boat.setPaddleState((inputRight && !inputLeft) || inputUp, (inputLeft && !inputRight) || inputUp);
                 boat.setDeltaMovement(nextVel);
-                boat.move(net.minecraft.world.entity.MoverType.SELF, nextVel);
                 return false;
             }
 

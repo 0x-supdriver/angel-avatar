@@ -139,6 +139,9 @@ public final class FakeAvatarSpawner {
         } finally {
             SUPPRESS_JOIN_BROADCAST.set(Boolean.FALSE);
         }
+        if (fresh.connection != null) {
+            fresh.connection.markClientLoaded();
+        }
 
         fresh.snapTo(pos.x, pos.y, pos.z, yaw, pitch);
         fresh.setYHeadRot(yaw);
@@ -221,6 +224,9 @@ public final class FakeAvatarSpawner {
         } finally {
             SUPPRESS_JOIN_BROADCAST.set(Boolean.FALSE);
         }
+        if (fresh.connection != null) {
+            fresh.connection.markClientLoaded();
+        }
         // 必须在 placeNewPlayer 建立 connection 后再清除残余药水效果，避免 onEffectsRemoved 访问 null connection
         fresh.removeAllEffects();
 
@@ -288,6 +294,9 @@ public final class FakeAvatarSpawner {
         server.getPlayerList()
                 .placeNewPlayer(fakeConn, player,
                         CommonListenerCookie.createInitial(profile, false));
+        if (player.connection != null) {
+            player.connection.markClientLoaded();
+        }
 
         var savedOpt = AvatarStateStore.loadPose(server, model.playerId());
         if (savedOpt.isPresent()) {

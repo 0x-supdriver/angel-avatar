@@ -156,12 +156,36 @@ public class AngelFakePlayer extends ServerPlayer {
             // 否则 portalCooldown 永久冻结（无法再进传送门）且假人永久处于切维度无敌状态。
             this.hasChangedDimension();
         }
+        double preTickX = this.getX();
+        double preTickY = this.getY();
+        double preTickZ = this.getZ();
+        var preTickDim = this.level().dimension();
         try {
             super.tick();
             this.doTick();
         } catch (RuntimeException e) {
             // 假人没有真实客户端，容忍单人逻辑中的空指针。
             LOGGER.warn("假人 {} tick 异常：{}", this.getGameProfile().name(), e.toString());
+        }
+        // 原版仅在收到客户端移动包时更新 lastKnownClientMovement 并调用 checkMovementStatistics / checkRidingStatistics，
+        // 假人需按单 tick 实际位移补齐（过滤瞬移/切维度大跳变），以恢复疾跑/游泳饱食度消耗与投掷物速度继承。
+        if (this.level().dimension() == preTickDim) {
+            double dx = this.getX() - preTickX;
+            double dy = this.getY() - preTickY;
+            double dz = this.getZ() - preTickZ;
+            double distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq > 0.0D && distSq < 100.0D) {
+                this.setKnownMovement(new Vec3(dx, dy, dz));
+                if (this.isPassenger()) {
+                    this.checkRidingStatistics(dx, dy, dz);
+                } else {
+                    this.checkMovementStatistics(dx, dy, dz);
+                }
+            } else {
+                this.setKnownMovement(Vec3.ZERO);
+            }
+        } else {
+            this.setKnownMovement(Vec3.ZERO);
         }
         autoSaveInventoryIfNeeded();
     }

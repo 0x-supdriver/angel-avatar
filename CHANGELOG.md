@@ -29,6 +29,14 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Automatically clears `ServerPlayer#isChangingDimension` via `hasChangedDimension()` after dimension transitions (`teleport()` and `tick()` guard) so fake players do not get permanently stuck with a frozen `PortalCooldown` (unable to re-enter portals) or permanent dimension-change invulnerability.
   - Marked `seenCredits = true` and overrode `showEndCredits()` on `AngelFakePlayer` so avatars walking into the End exit portal return cleanly to the Overworld instead of stalling on the client credits screen.
   - Verified live under 41 mods: walking into Nether Portal, End Portal, and End exit portal, cross-dimension WarpUtils `/home`, `keep_inventory_on_death=false` with Corpse & Curios (no item duplication), full server restart persistence, FTB Teams + Friendly Fire, Tree Vein Miner, Touhou Little Maid, and Lightman's Currency.
+- **Vanilla Clientless Compatibility Fixes (`FakeClientConnection`, `AngelFakePlayer`, `FakeAvatarSpawner`, `LocomotionCapabilities`, `WorldCapabilities`)**:
+  - **Ender Pearls & Connection State**: Overrode `FakeClientConnection.isConnected()`, `isConnecting()`, `disconnect()`, and `flushChannel()` so `ServerGamePacketListenerImpl.isAcceptingMessages()` accurately reflects live status (fixing thrown Ender Pearls never teleporting fake players) while preventing null-channel NPEs.
+  - **Chunk Batch Acknowledgement**: Auto-acknowledges `ClientboundChunkBatchFinishedPacket` in `FakeClientConnection.send()` so `PlayerChunkSender` does not stall after batch 1 and `ChunkMap.isChunkTracked()` remains accurate as avatars move.
+  - **Eliminated 3-Second Post-Spawn Invulnerability**: Called `connection.markClientLoaded()` immediately after `placeNewPlayer()` across `place()`, `silentRefreshInPlace()`, and `respawnAfterDeath()` so fake players are immediately damageable after spawning/respawning instead of staying silently invulnerable for 60 ticks.
+  - **Movement Exhaustion & Velocity Inheritance**: Tracked per-tick normal displacement in `AngelFakePlayer.tick()` to update `setKnownMovement()` and invoke `checkMovementStatistics()` / `checkRidingStatistics()`, restoring vanilla sprinting/swimming hunger exhaustion and projectile velocity inheritance.
+  - **Boat Physics Alignment**: Removed duplicate water/land drag and duplicate `boat.move()` calls from `LocomotionCapabilities.MoveHandler`, letting server-side `AbstractBoat.tick()` handle buoyancy, drag, and single authoritative movement.
+  - **Unopened Natural Loot Chests**: Calls `RandomizableContainer.unpackLootTable(player)` before storing items in `WorldCapabilities.StoreItemsHandler`, ensuring unopened dungeon/village loot chests generate loot instead of behaving like empty containers.
+  - Verified 6/6 live in an isolated pure-vanilla (zero third-party mods) server environment.
 
 ### 中文
 
@@ -52,6 +60,14 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - 在 `teleport()` 与 `tick()` 中为切维度后的假人主动调用 `hasChangedDimension()` 清除 `isChangingDimension`，修复假人因无真实客户端回包导致跨维度后 `PortalCooldown` 永久冻结（无法再进任何传送门）且永久处于切维度无敌状态的问题。
   - 为 `AngelFakePlayer` 默认标记 `seenCredits = true` 并覆写 `showEndCredits()`，确保假人走入末地返回传送门时直接切回主世界，不再卡在终末之诗界面。
   - 已在 41 模组环境下实机通过：假人自主走入下界传送门、末地传送门及末地返回传送门、跨维度 WarpUtils `/home`、`keep_inventory_on_death=false` 搭配 Corpse/Curios 死亡掉落防刷物品、完整关服重启持久化、FTB Teams 与友伤、Tree Vein Miner、车万女仆及 Lightman's Currency 兼容实测。
+- **原版无客户端机制兼容修复（`FakeClientConnection` / `AngelFakePlayer` / `FakeAvatarSpawner` / `LocomotionCapabilities` / `WorldCapabilities`）**：
+  - **末影珍珠传送与连接状态**：覆写 `FakeClientConnection` 的 `isConnected()`、`isConnecting()`、`disconnect()` 与 `flushChannel()`，使 `ServerGamePacketListenerImpl.isAcceptingMessages()` 准确反映在线状态（彻底修复假人投掷末影珍珠落地不传送的问题），同时避免父类空通道引发 NPE。
+  - **区块批次自动确认**：在 `FakeClientConnection.send()` 拦截 `ClientboundChunkBatchFinishedPacket` 时自动回调 `chunkSender.onChunkBatchReceivedByClient()`，防止区块发送器卡死在第一批导致新区块 `ChunkMap.isChunkTracked()` 恒为 `false`。
+  - **消除出生/重生 3 秒静默无敌**：在 `place()`、`silentRefreshInPlace()`、`respawnAfterDeath()` 调用 `placeNewPlayer()` 后立即执行 `connection.markClientLoaded()`，消除假人上线或复活后 60 tick（3 秒）打不掉血的问题。
+  - **移动饱食度消耗与速度继承**：在 `AngelFakePlayer.tick()` 中按单 tick 正常位移更新 `setKnownMovement()` 并调用 `checkMovementStatistics()` / `checkRidingStatistics()`（过滤传送/切维度大跳变），恢复疾跑/游泳原版饥饿消耗与投掷物速度继承。
+  - **划船物理去重**：移除 `LocomotionCapabilities.MoveHandler` 中重复施加的水阻与同 tick 二次 `boat.move()`，由服务端 `AbstractBoat.tick()` 统一执行浮力、阻力与单次权威移动。
+  - **天然战利品箱自动解包**：在 `WorldCapabilities.StoreItemsHandler` 存入前对 `RandomizableContainer` 调用 `unpackLootTable(player)`，确保首次交互未开启过的地牢/村庄战利品箱时正确生成战利品。
+  - 已在隔离的纯净原版服务端（零第三方模组 + 独立原版世界）完成 6/6 全项实机验证。
 
 ---
 

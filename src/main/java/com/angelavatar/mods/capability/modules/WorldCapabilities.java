@@ -435,6 +435,10 @@ public final class WorldCapabilities {
                     || be instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity) {
                 return CapabilityResult.failed("目标位置不是可存入的箱子或木桶（熔炉请使用 use_furnace）。");
             }
+            if (be instanceof net.minecraft.world.RandomizableContainer lootContainer) {
+                // 首次交互未开启过的地牢/村庄等战利品箱时先触发战利品表生成，避免误判为空箱
+                lootContainer.unpackLootTable(player);
+            }
             String query = args.get("item") != null ? String.valueOf(args.get("item")).trim().toLowerCase() : "";
             int reqCount = args.get("count") instanceof Number n ? Math.max(0, n.intValue()) : 0;
 
