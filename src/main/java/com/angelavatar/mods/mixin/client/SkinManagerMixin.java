@@ -5,6 +5,7 @@ import java.util.function.Supplier;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.mojang.authlib.GameProfile;
@@ -23,6 +24,15 @@ import com.angelavatar.mods.client.ClientFakeSkin;
  */
 @Mixin(SkinManager.class)
 public abstract class SkinManagerMixin {
+
+    @ModifyVariable(method = "createLookup", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+    private boolean angelavatar$allowInsecureForFake(boolean requireSecure, GameProfile profile) {
+        if (profile != null && (profile.properties().containsKey("angelavatar_fake")
+                || ClientFakeSkin.isFake(profile.id()))) {
+            return false;
+        }
+        return requireSecure;
+    }
 
     @Inject(method = "createLookup", at = @At("HEAD"), cancellable = true)
     private void angelavatar$builtinSkin(GameProfile profile, boolean requireSecure,
