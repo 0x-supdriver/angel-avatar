@@ -25,6 +25,10 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Added optional `<player>` target argument support for WarpUtils `/tpaaccept` and `/tpadeny` in `tpa_respond`.
   - Overrode `AngelFakePlayer.sendSystemMessage()` to unwrap incoming TPA `TranslatableContents` (`tpa_anywhere.incoming.tpa` / `tpa_anywhere.incoming.here` and WarpUtils incoming prompts, filtering out chat/error/outcome noise) and forward them to the AI so avatars can autonomously respond to incoming TPA requests.
   - Verified live with real-coordinate assertions separately for **TPA Anywhere 1.0.0** (4/4), **WarpUtils 0.5.4** (5/5), and multi-persona AI gameplay.
+- **Vanilla Dimension Portals & Cross-Dimension State (`AngelFakePlayer`)**:
+  - Automatically clears `ServerPlayer#isChangingDimension` via `hasChangedDimension()` after dimension transitions (`teleport()` and `tick()` guard) so fake players do not get permanently stuck with a frozen `PortalCooldown` (unable to re-enter portals) or permanent dimension-change invulnerability.
+  - Marked `seenCredits = true` and overrode `showEndCredits()` on `AngelFakePlayer` so avatars walking into the End exit portal return cleanly to the Overworld instead of stalling on the client credits screen.
+  - Verified live under 41 mods: walking into Nether Portal, End Portal, and End exit portal, cross-dimension WarpUtils `/home`, `keep_inventory_on_death=false` with Corpse & Curios (no item duplication), full server restart persistence, FTB Teams + Friendly Fire, Tree Vein Miner, Touhou Little Maid, and Lightman's Currency.
 
 ### 中文
 
@@ -44,6 +48,10 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - `tpa_respond` 在 WarpUtils 分支补充支持可选 `<player>` 目标参数（`/tpaaccept <player>` / `/tpadeny <player>`）。
   - 在 `AngelFakePlayer.sendSystemMessage()` 中解析服务端未翻译的 TPA 来电 `TranslatableContents`（精确过滤公屏聊天、指令报错与过期/取消结果播报），自动转发给 AI 以支持假人自主决策同意或拒绝传送请求。
   - 已完成纯 **TPA Anywhere 1.0.0**（4/4 真坐标）、纯 **WarpUtils 0.5.4**（5/5 真坐标）拆分实测，以及三个人格假人的拟真 AI 自主调用实测。
+- **原版维度传送门与跨维度状态修复（`AngelFakePlayer`）**：
+  - 在 `teleport()` 与 `tick()` 中为切维度后的假人主动调用 `hasChangedDimension()` 清除 `isChangingDimension`，修复假人因无真实客户端回包导致跨维度后 `PortalCooldown` 永久冻结（无法再进任何传送门）且永久处于切维度无敌状态的问题。
+  - 为 `AngelFakePlayer` 默认标记 `seenCredits = true` 并覆写 `showEndCredits()`，确保假人走入末地返回传送门时直接切回主世界，不再卡在终末之诗界面。
+  - 已在 41 模组环境下实机通过：假人自主走入下界传送门、末地传送门及末地返回传送门、跨维度 WarpUtils `/home`、`keep_inventory_on_death=false` 搭配 Corpse/Curios 死亡掉落防刷物品、完整关服重启持久化、FTB Teams 与友伤、Tree Vein Miner、车万女仆及 Lightman's Currency 兼容实测。
 
 ---
 

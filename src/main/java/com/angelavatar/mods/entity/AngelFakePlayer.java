@@ -42,6 +42,7 @@ public class AngelFakePlayer extends ServerPlayer {
         this.playerId = playerId;
         this.displayName = (displayName == null || displayName.isBlank()) ? playerId : displayName;
         this.capabilitySet = new CapabilitySet(playerId, CapabilityRegistry.global());
+        this.seenCredits = true;
     }
 
     @Override
@@ -149,6 +150,11 @@ public class AngelFakePlayer extends ServerPlayer {
             }
         } catch (RuntimeException e) {
             LOGGER.warn("假人 {} 能力调度 tick 异常：{}", this.playerId, e.toString());
+        }
+        if (this.isChangingDimension()) {
+            // 假人无真实客户端回传移动/传送确认包，切维度后需主动清除 isChangingDimension，
+            // 否则 portalCooldown 永久冻结（无法再进传送门）且假人永久处于切维度无敌状态。
+            this.hasChangedDimension();
         }
         try {
             super.tick();
@@ -292,6 +298,21 @@ public class AngelFakePlayer extends ServerPlayer {
             }
         }
         return null;
+    }
+
+    @Override
+    public ServerPlayer teleport(net.minecraft.world.level.portal.TeleportTransition transition) {
+        ServerPlayer result = super.teleport(transition);
+        if (result instanceof AngelFakePlayer fp && fp.isChangingDimension()) {
+            fp.hasChangedDimension();
+        }
+        return result;
+    }
+
+    @Override
+    public void showEndCredits() {
+        // 假人无客户端界面，不进入终末之诗等待确认，直接标记已看并允许末地返回传送门切回主世界。
+        this.seenCredits = true;
     }
 
     @Override
