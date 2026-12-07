@@ -95,6 +95,7 @@ public final class GameEventForwarder {
         noRealPlayerTicks = 0L;
         if (idleDespawned && event.getEntity().level().getServer() != null) {
             idleDespawned = false;
+            AvatarConfig.load(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get());
             com.angelavatar.mods.entity.FakeAvatarSpawner.spawn(
                     event.getEntity().level().getServer(),
                     AvatarConfig.models,

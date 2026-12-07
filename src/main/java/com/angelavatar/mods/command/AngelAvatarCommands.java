@@ -340,6 +340,7 @@ public final class AngelAvatarCommands {
 
     private static int bringOnline(CommandContext<CommandSourceStack> context) {
         String playerId = StringArgumentType.getString(context, "player_id");
+        AvatarConfig.load(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get());
         ModelEntry model = AvatarConfig.findByPlayerId(playerId);
         if (model == null) {
             context.getSource().sendFailure(Component.literal("未找到 player_id=" + playerId + " 的假人配置。"));
