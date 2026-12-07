@@ -140,6 +140,9 @@ public final class AngelNetwork {
         public static final String KIND_TELEMETRY = "telemetry";
         public static final String KIND_OVERRIDE = "override";
         public static final String KIND_MODEL_UPSERT = "model_upsert";
+        public static final String KIND_MODEL_SAVE = "model_save";
+        public static final String KIND_MODEL_ONLINE = "model_online";
+        public static final String KIND_MODEL_REFRESH_SKIN = "model_refresh_skin";
         public static final String KIND_MODEL_DELETE = "model_delete";
         public static final String KIND_MODEL_OFFLINE = "model_offline";
 
@@ -427,7 +430,7 @@ public final class AngelNetwork {
                                 : "§a[AngelAvatar] 假人 " + pid + " 的单实例覆盖配置已保存并热生效。"));
                         sendSnapshotTo(sp, 4, pid);
                     }
-                    case SaveConfigPayload.KIND_MODEL_UPSERT -> {
+                    case SaveConfigPayload.KIND_MODEL_UPSERT, SaveConfigPayload.KIND_MODEL_SAVE -> {
                         ModelEntry entry = GSON.fromJson(payload.jsonPayload(), ModelEntry.class);
                         if (entry == null || entry.playerId() == null || entry.playerId().isBlank()) {
                             sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 保存失败：player_id 不能为空。"));
@@ -447,13 +450,48 @@ public final class AngelNetwork {
                             list.add(entry);
                         }
                         AvatarConfig.saveModels(list);
+                        boolean bringOnline = SaveConfigPayload.KIND_MODEL_UPSERT.equals(payload.kind());
+                        if (bringOnline && server != null) {
+                            FakeAvatarSpawner.spawn(server, List.of(entry), AvatarConfig.settings.healthLimit());
+                            BridgeManager.startAll(server, List.of(entry), "1.1.0");
+                        }
+                        sp.sendSystemMessage(Component.literal(bringOnline
+                                ? "§a[AngelAvatar] 假人 " + entry.displayName() + " (" + entry.playerId() + ") 已保存并即时生效。"
+                                : "§a[AngelAvatar] 假人 " + entry.displayName() + " (" + entry.playerId() + ") 配置已保存。"));
+                        sendSnapshotTo(sp, 3, entry.playerId());
+                    }
+                    case SaveConfigPayload.KIND_MODEL_ONLINE -> {
+                        String pid = payload.targetPlayerId();
+                        ModelEntry entry = AvatarConfig.models.stream()
+                                .filter(m -> m.playerId().equals(pid))
+                                .findFirst().orElse(null);
+                        if (entry == null) {
+                            sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 未找到假人 " + pid + " 的配置，请先保存。"));
+                            return;
+                        }
                         if (server != null) {
                             FakeAvatarSpawner.spawn(server, List.of(entry), AvatarConfig.settings.healthLimit());
                             BridgeManager.startAll(server, List.of(entry), "1.1.0");
                         }
-                        sp.sendSystemMessage(Component.literal("§a[AngelAvatar] 假人 " + entry.displayName()
-                                + " (" + entry.playerId() + ") 已保存并即时生效。"));
-                        sendSnapshotTo(sp, 3, entry.playerId());
+                        sp.sendSystemMessage(Component.literal("§b[AngelAvatar] 假人 " + entry.displayName() + " (" + pid + ") 正在上线。"));
+                        sendSnapshotTo(sp, 3, pid);
+                    }
+                    case SaveConfigPayload.KIND_MODEL_REFRESH_SKIN -> {
+                        String pid = payload.targetPlayerId();
+                        ModelEntry entry = AvatarConfig.models.stream()
+                                .filter(m -> m.playerId().equals(pid))
+                                .findFirst().orElse(null);
+                        if (entry == null) {
+                            sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 未找到假人 " + pid + " 的配置。"));
+                            return;
+                        }
+                        if (server != null && FakeAvatarSpawner.despawn(server, pid)) {
+                            FakeAvatarSpawner.spawn(server, List.of(entry), AvatarConfig.settings.healthLimit());
+                            sp.sendSystemMessage(Component.literal("§d[AngelAvatar] 正在为假人 " + entry.displayName() + " 重新拉取皮肤并刷新实体..."));
+                        } else {
+                            sp.sendSystemMessage(Component.literal("§7[AngelAvatar] 假人 " + entry.displayName() + " 当前未在线，下次上线时将重新拉取皮肤。"));
+                        }
+                        sendSnapshotTo(sp, 3, pid);
                     }
                     case SaveConfigPayload.KIND_MODEL_DELETE -> {
                         String pid = payload.targetPlayerId();

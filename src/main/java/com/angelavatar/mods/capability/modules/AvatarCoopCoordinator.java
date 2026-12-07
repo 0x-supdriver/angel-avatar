@@ -97,6 +97,15 @@ public final class AvatarCoopCoordinator {
         BridgeManager.sendGameEvent(leaderId, "chat", data);
     }
 
+    private static boolean isSameTeamOrNoTeam(AngelFakePlayer a, AngelFakePlayer b) {
+        var teamA = a.getTeam();
+        var teamB = b.getTeam();
+        if (teamA == null && teamB == null) {
+            return true;
+        }
+        return teamA != null && teamA.equals(teamB);
+    }
+
     /** 任意真实人类玩家发言时调用：重置假人互聊围栏计数与队长放行次数。 */
     public static void onHumanChat() {
         synchronized (LOCK) {
@@ -132,13 +141,17 @@ public final class AvatarCoopCoordinator {
                 || !AvatarConfig.effectiveBehavior(speaker.getPlayerId()).avatarChatEnabled()) {
             return;
         }
+        boolean hasTarget = targetPlayer != null && !targetPlayer.isBlank();
         synchronized (LOCK) {
-            if (leaderPlayerId == null || leaderPlayerId.isBlank()) {
+            // 未组队时禁止广播，但允许同队内的定向私聊
+            if (!hasTarget && (leaderPlayerId == null || leaderPlayerId.isBlank())) {
                 return;
             }
         }
 
-        List<AngelFakePlayer> recipients = collectRecipients(server, speaker, targetPlayer);
+        List<AngelFakePlayer> recipients = collectRecipients(server, speaker, targetPlayer).stream()
+                .filter(r -> isSameTeamOrNoTeam(speaker, r))
+                .toList();
         if (recipients.isEmpty()) {
             return;
         }

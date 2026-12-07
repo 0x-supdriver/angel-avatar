@@ -261,14 +261,79 @@ public final class FakeAvatarSpawner {
     private static GameProfile resolveSkin(MinecraftServer server, ModelEntry model, UUID uuid) {
         var builder = com.google.common.collect.ImmutableMultimap.<String, com.mojang.authlib.properties.Property>builder();
         builder.put("angelavatar_fake", new com.mojang.authlib.properties.Property("angelavatar_fake", "1"));
+        boolean appliedTextures = false;
         var resolved = server.services().profileResolver().fetchByName(model.skinId());
-        if (resolved.isPresent()) {
+        if (resolved.isPresent() && resolved.get().properties().containsKey("textures")) {
             builder.putAll(resolved.get().properties());
+            appliedTextures = true;
             LOGGER.info("已为假人 {} 应用账号 {} 的皮肤。", model.displayName(), model.skinId());
-        } else {
+        } else if (fetchMojangSkinProperties(model.skinId(), builder)) {
+            appliedTextures = true;
+            LOGGER.info("已通过 Mojang API 为离线服假人 {} 应用账号 {} 的皮肤。", model.displayName(), model.skinId());
+        }
+        if (!appliedTextures) {
             LOGGER.warn("无法拉取账号 {} 的皮肤，假人 {} 改用内置占位皮肤。", model.skinId(), model.displayName());
         }
         return new GameProfile(uuid, model.playerId(), new com.mojang.authlib.properties.PropertyMap(builder.build()));
+    }
+
+    /** 离线服兜底：直接请求 Mojang 公开接口拉取正版用户名对应的 textures 签名属性。 */
+    private static boolean fetchMojangSkinProperties(
+            String username,
+            com.google.common.collect.ImmutableMultimap.Builder<String, com.mojang.authlib.properties.Property> builder) {
+        if (username == null || username.isBlank()) {
+            return false;
+        }
+        try {
+            var client = java.net.http.HttpClient.newBuilder()
+                    .connectTimeout(java.time.Duration.ofSeconds(4))
+                    .build();
+            var uuidReq = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create("https://api.mojang.com/users/profiles/minecraft/"
+                            + java.net.URLEncoder.encode(username.trim(), java.nio.charset.StandardCharsets.UTF_8)))
+                    .timeout(java.time.Duration.ofSeconds(4))
+                    .GET().build();
+            var uuidResp = client.send(uuidReq, java.net.http.HttpResponse.BodyHandlers.ofString());
+            if (uuidResp.statusCode() != 200) {
+                return false;
+            }
+            var uuidJson = com.google.gson.JsonParser.parseString(uuidResp.body()).getAsJsonObject();
+            if (!uuidJson.has("id")) {
+                return false;
+            }
+            String mojangId = uuidJson.get("id").getAsString();
+            var profileReq = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create("https://sessionserver.mojang.com/session/minecraft/profile/"
+                            + mojangId + "?unsigned=false"))
+                    .timeout(java.time.Duration.ofSeconds(4))
+                    .GET().build();
+            var profileResp = client.send(profileReq, java.net.http.HttpResponse.BodyHandlers.ofString());
+            if (profileResp.statusCode() != 200) {
+                return false;
+            }
+            var profileJson = com.google.gson.JsonParser.parseString(profileResp.body()).getAsJsonObject();
+            if (!profileJson.has("properties") || !profileJson.get("properties").isJsonArray()) {
+                return false;
+            }
+            boolean found = false;
+            for (var el : profileJson.getAsJsonArray("properties")) {
+                var obj = el.getAsJsonObject();
+                String name = obj.has("name") ? obj.get("name").getAsString() : "";
+                String value = obj.has("value") ? obj.get("value").getAsString() : "";
+                String sig = obj.has("signature") && !obj.get("signature").isJsonNull()
+                        ? obj.get("signature").getAsString() : null;
+                if (!name.isEmpty() && !value.isEmpty()) {
+                    builder.put(name, new com.mojang.authlib.properties.Property(name, value, sig));
+                    if ("textures".equals(name)) {
+                        found = true;
+                    }
+                }
+            }
+            return found;
+        } catch (Exception e) {
+            LOGGER.debug("Mojang API 拉取 {} 皮肤失败：{}", username, e.toString());
+            return false;
+        }
     }
 
     private static GameProfile createTaggedProfile(UUID uuid, String playerId) {
