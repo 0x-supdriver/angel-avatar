@@ -360,6 +360,17 @@ public final class LocomotionCapabilities {
             player.setShiftKeyDown(shouldSneak);
 
             boolean sprint = !shouldSneak && Boolean.TRUE.equals(task.getState(KEY_SPRINT, Boolean.class));
+            // 寻路与跑酷跳跃联动：非潜行状态下前方悬空且距离路点 > 1.2 格时，自动触发边缘起跳
+            if (!forceSneak && !shouldSneak && player.onGround()
+                    && Math.hypot(stepTarget.x - player.getX(), stepTarget.z - player.getZ()) > 1.2D
+                    && JumpHandler.isBlockAheadAir(player, stepTarget)) {
+                player.jumpFromGround();
+                if (sprint) {
+                    float yawRad = player.getYRot() * ((float) Math.PI / 180.0F);
+                    player.setDeltaMovement(player.getDeltaMovement().add(
+                            -Math.sin(yawRad) * 0.2D, 0.0D, Math.cos(yawRad) * 0.2D));
+                }
+            }
             boolean moved = GameInteractionHelper.stepTowards(player, stepTarget, sprint);
             Double lastX = task.getState("last_x", Double.class);
             Double lastY = task.getState("last_y", Double.class);
