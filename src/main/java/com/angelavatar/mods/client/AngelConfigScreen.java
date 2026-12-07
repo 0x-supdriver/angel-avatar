@@ -324,6 +324,9 @@ public final class AngelConfigScreen extends Screen {
         addScrollTriToggle(left, y, w, "死亡不掉落", overrideDraft.keepInventoryOnDeath, commonDraft.keepInventoryOnDeath(),
                 v -> overrideDraft.keepInventoryOnDeath = v);
         y += row;
+        addScrollTriToggle(left, y, w, "允许假人 PVP", overrideDraft.enablePvp, commonDraft.enablePvp(),
+                v -> overrideDraft.enablePvp = v);
+        y += row;
         addScrollCycleBtn(left, y, w,
                 "普通玩家背包权限: " + (overrideDraft.playerInventoryAccess == null
                         ? "§7继承(" + accessLabel(globalDraft.playerInventoryAccess()) + ")"

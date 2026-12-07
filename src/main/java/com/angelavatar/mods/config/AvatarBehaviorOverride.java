@@ -48,6 +48,7 @@ public final class AvatarBehaviorOverride {
     public Boolean craftAutoDeps;
     public Boolean avatarChatEnabled;
     public Boolean keepInventoryOnDeath;
+    public Boolean enablePvp;
 
     public boolean isEmpty() {
         return survivalReflexEnabled == null
@@ -71,7 +72,8 @@ public final class AvatarBehaviorOverride {
                 && idlePeekContainer == null
                 && craftAutoDeps == null
                 && avatarChatEnabled == null
-                && keepInventoryOnDeath == null;
+                && keepInventoryOnDeath == null
+                && enablePvp == null;
     }
 
     /** 将本稀疏覆盖层合并到全局默认配置，生成该假人最终生效的 {@link BehaviorConfig}。 */

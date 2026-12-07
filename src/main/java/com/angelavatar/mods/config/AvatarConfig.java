@@ -234,6 +234,17 @@ public final class AvatarConfig {
         return settings.keepInventoryOnDeath();
     }
 
+    /** 解析指定假人的生效 PVP 开关：单实例覆盖优先，未覆写则继承全局 {@code common.yml}。 */
+    public static boolean effectiveEnablePvp(String playerId) {
+        if (playerId != null) {
+            AvatarBehaviorOverride ov = overrides.get(playerId);
+            if (ov != null && ov.enablePvp != null) {
+                return ov.enablePvp;
+            }
+        }
+        return settings.enablePvp();
+    }
+
     private static ModelEntry parse(Map<String, Object> entry) {
         String displayName = str(entry.get("display_name"));
         String playerId = str(entry.get("player_id"));

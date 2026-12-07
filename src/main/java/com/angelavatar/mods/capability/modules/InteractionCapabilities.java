@@ -261,7 +261,7 @@ public final class InteractionCapabilities {
                 return CapabilityResult.failed(String.format("%.0f 格内未找到可攻击的目标%s（若目标过远，请先用 move 走近些，或使用 kite 持续追战）。",
                         AUTO_CHASE_RANGE, targetName.isEmpty() ? "" : "：" + targetName));
             }
-            if (!com.angelavatar.mods.config.AvatarConfig.settings.enablePvp()
+            if (!com.angelavatar.mods.config.AvatarConfig.effectiveEnablePvp(player.getPlayerId())
                     && chosen instanceof net.minecraft.world.entity.player.Player
                     && !(chosen instanceof AngelFakePlayer)) {
                 return CapabilityResult.failed("服务端已关闭假人 PVP（enable_pvp=false），拒绝攻击玩家。");
@@ -412,7 +412,7 @@ public final class InteractionCapabilities {
     private static LivingEntity findTarget(AngelFakePlayer player, double reach, String targetName) {
         Vec3 eye = player.getEyePosition();
         AABB searchBox = new AABB(eye, eye).inflate(reach + 1.5D);
-        boolean allowPvp = com.angelavatar.mods.config.AvatarConfig.settings.enablePvp();
+        boolean allowPvp = com.angelavatar.mods.config.AvatarConfig.effectiveEnablePvp(player.getPlayerId());
         return player.level().getEntitiesOfClass(
                         LivingEntity.class,
                         searchBox,
@@ -1016,7 +1016,7 @@ public final class InteractionCapabilities {
         private static LivingEntity findFrenzyTarget(AngelFakePlayer player, double radius, String targetName) {
             Vec3 eye = player.getEyePosition();
             AABB searchBox = new AABB(eye, eye).inflate(radius + 1.5D);
-            boolean allowPvp = com.angelavatar.mods.config.AvatarConfig.settings.enablePvp();
+            boolean allowPvp = com.angelavatar.mods.config.AvatarConfig.effectiveEnablePvp(player.getPlayerId());
             boolean indiscriminate = targetName == null || targetName.isBlank();
             return player.level().getEntitiesOfClass(
                             LivingEntity.class,
