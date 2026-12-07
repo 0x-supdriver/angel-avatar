@@ -722,7 +722,7 @@ public final class CapabilityFrameworkTest {
                         com.angelavatar.mods.config.BehaviorConfig.INV_READ_ONLY, false,
                         true, false, true,
                         true,
-                        false, 8
+                        false, 8, 25, 180
                 );
                 com.angelavatar.mods.config.AvatarConfig.saveBehavior(beh);
 

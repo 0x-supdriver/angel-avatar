@@ -34,6 +34,10 @@ public final class AvatarCoopCoordinator {
     public static final double AVATAR_CHAT_RANGE = 32.0D;
     /** 无人类玩家插话期间，队长最多连续放行围栏的次数（防队长自身也陷入死循环）。 */
     public static final int MAX_LEADER_RESETS = 3;
+    /** 互聊围栏计数平滑恢复间隔：每 15 秒自然回落 1 次计数（直到清零）。 */
+    public static final long FENCE_DECAY_INTERVAL_MS = 15_000L;
+    /** 队长放行额度平滑恢复间隔：每 2 分钟自然恢复 1 次放行额度（直到回满）。 */
+    public static final long LEADER_RESET_DECAY_INTERVAL_MS = 120_000L;
 
     private static final Object LOCK = new Object();
     private static String leaderPlayerId = null;
@@ -42,6 +46,8 @@ public final class AvatarCoopCoordinator {
     private static int consecutiveAvatarChats = 0;
     private static boolean fenceTripped = false;
     private static int leaderResetCount = 0;
+    private static long lastFenceDecayMs = 0L;
+    private static long lastLeaderResetDecayMs = 0L;
 
     private AvatarCoopCoordinator() {
     }
@@ -52,6 +58,8 @@ public final class AvatarCoopCoordinator {
             consecutiveAvatarChats = 0;
             fenceTripped = false;
             leaderResetCount = 0;
+            lastFenceDecayMs = 0L;
+            lastLeaderResetDecayMs = 0L;
         }
     }
 
@@ -64,6 +72,8 @@ public final class AvatarCoopCoordinator {
             consecutiveAvatarChats = 0;
             fenceTripped = false;
             leaderResetCount = 0;
+            lastFenceDecayMs = 0L;
+            lastLeaderResetDecayMs = 0L;
         }
     }
 
@@ -97,6 +107,7 @@ public final class AvatarCoopCoordinator {
         int currentCount;
         int resetsUsed;
 
+        long nowMs = System.currentTimeMillis();
         synchronized (LOCK) {
             // 若原队长离线，清除旧队长
             if (leaderPlayerId != null && findOnlineAvatar(server, leaderPlayerId) == null) {
@@ -106,7 +117,11 @@ public final class AvatarCoopCoordinator {
                 consecutiveAvatarChats = 0;
                 fenceTripped = false;
                 leaderResetCount = 0;
+                lastFenceDecayMs = 0L;
+                lastLeaderResetDecayMs = 0L;
             }
+
+            applyTimeDecayLocked(nowMs, fenceLimit);
 
             if (leaderPlayerId == null) {
                 leaderPlayerId = speaker.getPlayerId();
@@ -122,6 +137,9 @@ public final class AvatarCoopCoordinator {
                 return;
             }
 
+            if (consecutiveAvatarChats == 0) {
+                lastFenceDecayMs = nowMs;
+            }
             consecutiveAvatarChats++;
             currentCount = consecutiveAvatarChats;
             activeLeaderId = leaderPlayerId;
@@ -268,7 +286,9 @@ public final class AvatarCoopCoordinator {
             int fenceLimit
     ) {
         int remainingResets;
+        long nowMs = System.currentTimeMillis();
         synchronized (LOCK) {
+            applyTimeDecayLocked(nowMs, fenceLimit);
             if (leaderPlayerId == null) {
                 return CapabilityResult.failed("当前没有活跃协作会话，无需重置围栏");
             }
@@ -281,12 +301,16 @@ public final class AvatarCoopCoordinator {
             if (leaderResetCount >= MAX_LEADER_RESETS) {
                 return CapabilityResult.failed(
                         "本次协作队长连续放行次数已达上限 (" + MAX_LEADER_RESETS + " 次)，为防死循环拒绝继续放行；"
-                                + "请调用 coop(action=end) 结束协作，或等待真实玩家发言后自动重置。",
+                                + "请调用 coop(action=end) 结束协作，或等待真实玩家发言/时间窗口自动恢复。",
                         buildStatusData(server, fenceLimit)
                 );
             }
             consecutiveAvatarChats = 0;
             fenceTripped = false;
+            lastFenceDecayMs = 0L;
+            if (leaderResetCount == 0) {
+                lastLeaderResetDecayMs = nowMs;
+            }
             leaderResetCount++;
             remainingResets = MAX_LEADER_RESETS - leaderResetCount;
         }
@@ -479,9 +503,47 @@ public final class AvatarCoopCoordinator {
         return null;
     }
 
+    /**
+     * 按时间窗口平滑恢复互聊围栏计数与队长放行额度（每次恢复 1 点，直到归零）。
+     * 调用方必须持有 {@link #LOCK}。
+     */
+    private static void applyTimeDecayLocked(long nowMs, int fenceLimit) {
+        long fenceDecayMs = Math.max(1, AvatarConfig.behavior.avatarChatFenceDecaySeconds()) * 1000L;
+        long leaderResetDecayMs = Math.max(5, AvatarConfig.behavior.avatarChatLeaderResetDecaySeconds()) * 1000L;
+        if (consecutiveAvatarChats > 0 && lastFenceDecayMs > 0L) {
+            long elapsed = nowMs - lastFenceDecayMs;
+            if (elapsed >= fenceDecayMs) {
+                int steps = (int) (elapsed / fenceDecayMs);
+                consecutiveAvatarChats = Math.max(0, consecutiveAvatarChats - steps);
+                if (consecutiveAvatarChats == 0) {
+                    lastFenceDecayMs = 0L;
+                } else {
+                    lastFenceDecayMs += steps * fenceDecayMs;
+                }
+                if (fenceTripped && consecutiveAvatarChats < fenceLimit) {
+                    fenceTripped = false;
+                }
+            }
+        }
+        if (leaderResetCount > 0 && lastLeaderResetDecayMs > 0L) {
+            long elapsed = nowMs - lastLeaderResetDecayMs;
+            if (elapsed >= leaderResetDecayMs) {
+                int steps = (int) (elapsed / leaderResetDecayMs);
+                leaderResetCount = Math.max(0, leaderResetCount - steps);
+                if (leaderResetCount == 0) {
+                    lastLeaderResetDecayMs = 0L;
+                } else {
+                    lastLeaderResetDecayMs += steps * leaderResetDecayMs;
+                }
+            }
+        }
+    }
+
     private static Map<String, Object> buildStatusData(MinecraftServer server, int fenceLimit) {
         Map<String, Object> data = new LinkedHashMap<>();
+        long nowMs = System.currentTimeMillis();
         synchronized (LOCK) {
+            applyTimeDecayLocked(nowMs, fenceLimit);
             data.put("leader_id", leaderPlayerId == null ? "" : leaderPlayerId);
             data.put("leader_name", leaderDisplayName == null ? "" : leaderDisplayName);
             data.put("goal", currentGoal);

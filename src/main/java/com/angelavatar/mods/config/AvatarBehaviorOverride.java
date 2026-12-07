@@ -106,7 +106,9 @@ public final class AvatarBehaviorOverride {
                 idlePeekContainer != null ? idlePeekContainer : g.idlePeekContainer(),
                 craftAutoDeps != null ? craftAutoDeps : g.craftAutoDeps(),
                 avatarChatEnabled != null ? avatarChatEnabled : g.avatarChatEnabled(),
-                g.avatarChatFenceLimit()
+                g.avatarChatFenceLimit(),
+                g.avatarChatFenceDecaySeconds(),
+                g.avatarChatLeaderResetDecaySeconds()
         );
     }
 

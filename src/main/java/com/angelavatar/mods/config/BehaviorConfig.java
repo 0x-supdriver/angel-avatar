@@ -37,7 +37,9 @@ public record BehaviorConfig(
         boolean idlePeekContainer,
         boolean craftAutoDeps,
         boolean avatarChatEnabled,
-        int avatarChatFenceLimit
+        int avatarChatFenceLimit,
+        int avatarChatFenceDecaySeconds,
+        int avatarChatLeaderResetDecaySeconds
 ) {
     private static final Logger LOGGER = AngelAvatarMod.LOGGER;
 
@@ -53,7 +55,7 @@ public record BehaviorConfig(
             INV_READ_WRITE, true,
             true, true, true,
             false,
-            true, 6
+            true, 6, 15, 120
     );
 
     public long reflexCooldownTicks() {
@@ -153,6 +155,8 @@ public record BehaviorConfig(
         boolean craftAutoDeps = DEFAULTS.craftAutoDeps;
         boolean avatarChatEnabled = DEFAULTS.avatarChatEnabled;
         int avatarChatFenceLimit = DEFAULTS.avatarChatFenceLimit;
+        int avatarChatFenceDecaySeconds = DEFAULTS.avatarChatFenceDecaySeconds;
+        int avatarChatLeaderResetDecaySeconds = DEFAULTS.avatarChatLeaderResetDecaySeconds;
         if (root.get("interaction") instanceof Map<?, ?> itRaw) {
             Map<String, Object> it = (Map<String, Object>) itRaw;
             invAccess = normalizeInventoryAccess(it.get("player_inventory_access"), invAccess);
@@ -160,6 +164,8 @@ public record BehaviorConfig(
             craftAutoDeps = asBoolean(it.get("craft_auto_deps"), craftAutoDeps);
             avatarChatEnabled = asBoolean(it.get("avatar_chat_enabled"), avatarChatEnabled);
             avatarChatFenceLimit = Math.max(2, Math.min(20, asInt(it.get("avatar_chat_fence_limit"), avatarChatFenceLimit)));
+            avatarChatFenceDecaySeconds = Math.max(1, Math.min(300, asInt(it.get("avatar_chat_fence_decay_seconds"), avatarChatFenceDecaySeconds)));
+            avatarChatLeaderResetDecaySeconds = Math.max(5, Math.min(1800, asInt(it.get("avatar_chat_leader_reset_decay_seconds"), avatarChatLeaderResetDecaySeconds)));
         }
 
         return new BehaviorConfig(
@@ -169,7 +175,8 @@ public record BehaviorConfig(
                 invAccess, sleepExempt,
                 fidgetBag, lookAround, peekContainer,
                 craftAutoDeps,
-                avatarChatEnabled, avatarChatFenceLimit
+                avatarChatEnabled, avatarChatFenceLimit,
+                avatarChatFenceDecaySeconds, avatarChatLeaderResetDecaySeconds
         );
     }
 
@@ -225,6 +232,10 @@ public record BehaviorConfig(
                   avatar_chat_enabled: %s
                   # 无人类玩家插话时，假人连续互聊触发围栏通知队长的消息条数上限（2..20）
                   avatar_chat_fence_limit: %d
+                  # 互聊围栏计数平滑恢复间隔（秒，1..300）：每经过该时间自动回落 1 次计数
+                  avatar_chat_fence_decay_seconds: %d
+                  # 队长放行额度平滑恢复间隔（秒，5..1800）：每经过该时间自动恢复 1 次放行额度
+                  avatar_chat_leader_reset_decay_seconds: %d
 
                 idle_fidget:
                   enabled: %s
@@ -241,6 +252,7 @@ public record BehaviorConfig(
                 edgeAutoSneak, pathfindingMaxExpansions, maxDropBonus,
                 kiteDistanceBias,
                 playerInventoryAccess, exemptFromSleepRatio, craftAutoDeps, avatarChatEnabled, avatarChatFenceLimit,
+                avatarChatFenceDecaySeconds, avatarChatLeaderResetDecaySeconds,
                 idleFidgetEnabled, idleFidgetIntervalMinSeconds, idleFidgetIntervalMaxSeconds,
                 idleFidgetChance, idleFidgetDurationMinSeconds, idleFidgetDurationMaxSeconds,
                 idleFidgetBag, idleLookAround, idlePeekContainer

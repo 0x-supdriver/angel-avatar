@@ -508,12 +508,29 @@ public final class AngelConfigScreen extends Screen {
                 v -> globalDraft = withCraftAutoDeps(v));
         y += row;
         addScrollToggle(left, y, w, "假人互听协作", globalDraft.avatarChatEnabled(),
-                v -> globalDraft = withAvatarChat(v, globalDraft.avatarChatFenceLimit()));
+                v -> globalDraft = withAvatarChat(v, globalDraft.avatarChatFenceLimit(),
+                        globalDraft.avatarChatFenceDecaySeconds(), globalDraft.avatarChatLeaderResetDecaySeconds()));
         y += row;
         addScrollNumeric(left, y, w, "互聊围栏上限",
                 globalDraft.avatarChatFenceLimit() + " 条",
-                () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), Math.max(2, globalDraft.avatarChatFenceLimit() - 1)),
-                () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), Math.min(20, globalDraft.avatarChatFenceLimit() + 1)));
+                () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), Math.max(2, globalDraft.avatarChatFenceLimit() - 1),
+                        globalDraft.avatarChatFenceDecaySeconds(), globalDraft.avatarChatLeaderResetDecaySeconds()),
+                () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), Math.min(20, globalDraft.avatarChatFenceLimit() + 1),
+                        globalDraft.avatarChatFenceDecaySeconds(), globalDraft.avatarChatLeaderResetDecaySeconds()));
+        y += row;
+        addScrollNumeric(left, y, w, "围栏平滑恢复",
+                globalDraft.avatarChatFenceDecaySeconds() + " 秒/次",
+                () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), globalDraft.avatarChatFenceLimit(),
+                        Math.max(1, globalDraft.avatarChatFenceDecaySeconds() - 5), globalDraft.avatarChatLeaderResetDecaySeconds()),
+                () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), globalDraft.avatarChatFenceLimit(),
+                        Math.min(300, globalDraft.avatarChatFenceDecaySeconds() + 5), globalDraft.avatarChatLeaderResetDecaySeconds()));
+        y += row;
+        addScrollNumeric(left, y, w, "队长额度恢复",
+                globalDraft.avatarChatLeaderResetDecaySeconds() + " 秒/次",
+                () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), globalDraft.avatarChatFenceLimit(),
+                        globalDraft.avatarChatFenceDecaySeconds(), Math.max(5, globalDraft.avatarChatLeaderResetDecaySeconds() - 15)),
+                () -> globalDraft = withAvatarChat(globalDraft.avatarChatEnabled(), globalDraft.avatarChatFenceLimit(),
+                        globalDraft.avatarChatFenceDecaySeconds(), Math.min(1800, globalDraft.avatarChatLeaderResetDecaySeconds() + 15)));
         y += row;
         addScrollCycleBtn(left, y, w,
                 "普通玩家背包权限: " + accessLabel(globalDraft.playerInventoryAccess()),
@@ -924,7 +941,9 @@ public final class AngelConfigScreen extends Screen {
                 peek != null ? peek : g.idlePeekContainer(),
                 g.craftAutoDeps(),
                 g.avatarChatEnabled(),
-                g.avatarChatFenceLimit()
+                g.avatarChatFenceLimit(),
+                g.avatarChatFenceDecaySeconds(),
+                g.avatarChatLeaderResetDecaySeconds()
         );
     }
 
@@ -938,11 +957,12 @@ public final class AngelConfigScreen extends Screen {
                 g.playerInventoryAccess(), g.exemptFromSleepRatio(),
                 g.idleFidgetBag(), g.idleLookAround(), g.idlePeekContainer(),
                 craftAutoDeps,
-                g.avatarChatEnabled(), g.avatarChatFenceLimit()
+                g.avatarChatEnabled(), g.avatarChatFenceLimit(),
+                g.avatarChatFenceDecaySeconds(), g.avatarChatLeaderResetDecaySeconds()
         );
     }
 
-    private BehaviorConfig withAvatarChat(boolean enabled, int fenceLimit) {
+    private BehaviorConfig withAvatarChat(boolean enabled, int fenceLimit, int fenceDecaySeconds, int leaderResetDecaySeconds) {
         BehaviorConfig g = globalDraft;
         return new BehaviorConfig(
                 g.survivalReflexEnabled(), g.lowHealthRatio(), g.allowWorldModify(), g.reflexCooldownSeconds(),
@@ -952,7 +972,9 @@ public final class AngelConfigScreen extends Screen {
                 g.playerInventoryAccess(), g.exemptFromSleepRatio(),
                 g.idleFidgetBag(), g.idleLookAround(), g.idlePeekContainer(),
                 g.craftAutoDeps(),
-                enabled, Math.max(2, Math.min(20, fenceLimit))
+                enabled, Math.max(2, Math.min(20, fenceLimit)),
+                Math.max(1, Math.min(300, fenceDecaySeconds)),
+                Math.max(5, Math.min(1800, leaderResetDecaySeconds))
         );
     }
 
