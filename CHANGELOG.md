@@ -45,6 +45,7 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
 - **Collapsible Primitive Task Queue Panel in Avatar Inventory UI (`AvatarInventoryScreen`, `AvatarMenu`)**:
   - Added a live S2C `TaskQueueSnapshotPayload` synced on change while viewing an avatar's inventory.
   - Added a collapsible toggle button (`▶ 任务队列 (N)`) beneath the right-hand status sidebar — **collapsed by default**, expanding into a scrollable panel showing all running (green `●`) and queued (amber `#1..#N`) primitive tasks with channel tags, parameter summaries, scrollbar, and full-line hover preview.
+  - Added an optional `@JeiPlugin` (`AngelAvatarJeiPlugin`, `compileOnly` JEI API with zero runtime dependency) that automatically hides JEI's ingredient list, bookmarks, and search overlay while `AvatarInventoryScreen` is open so nothing overlaps the status sidebar or task queue panel.
 
 ### 中文
 
@@ -85,6 +86,7 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
 - **假人背包界面可折叠原语任务队列面板（`AvatarInventoryScreen` / `AvatarMenu`）**：
   - 新增 S2C `TaskQueueSnapshotPayload`，打开假人背包时按需增量同步该假人的运行中与排队中原语任务列表。
   - 在右侧状态栏下方新增默认折叠的切换按钮（`▶ 任务队列 (N)`），点击展开后可滚轮浏览完整列表（绿色 `●` 标示运行中、琥珀色 `#1..#N` 标示排队中，带通道标签、参数摘要、滚动条与鼠标悬浮完整参数提示）。
+  - 新增可选 JEI 软兼容插件 `AngelAvatarJeiPlugin`（仅 `compileOnly` 引入 JEI API，未安装 JEI 时零运行时依赖）：打开假人背包界面时自动隐藏 JEI 物品栏、书签与搜索框，彻底避免遮挡右侧状态栏与任务队列面板。
 
 ---
 

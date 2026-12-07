@@ -35,6 +35,13 @@ repositories {
             includeGroup 'curse.maven'
         }
     }
+    maven {
+        name = 'BlameJared'
+        url = 'https://maven.blamejared.com'
+        content {
+            includeGroup 'mezz.jei'
+        }
+    }
 }
 
 base {
@@ -130,6 +137,10 @@ dependencies {
     // - Fox Model Loader: Revival (foxmodelloader) 仅作为 compileOnly 编译可选兼容桥接 FoxModelBridge，
     //   默认不在 localRuntime 强制拉入，方便本地验证零前置 2D 皮肤裸跑（需要测 YSM 或 Fox 时放入 run/mods/ 即可）。
     compileOnly "curse.maven:fox-model-loader-revival-1729309:9074964"
+
+    // 可选 JEI 编译期 API（仅 compileOnly，不装 JEI 时零运行时依赖）：
+    // 打开假人背包界面时自动隐藏 JEI 覆盖层，避免遮挡右侧状态栏与任务队列面板。
+    compileOnly "mezz.jei:jei-26.1.2-common-api:29.47.0.110"
 
     // YAML 配置解析
     implementation 'org.yaml:snakeyaml:2.2'
