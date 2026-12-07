@@ -217,6 +217,83 @@ public class AngelFakePlayer extends ServerPlayer {
         LOGGER.info("假人 {} 已死亡，正在执行实体重建复活。", this.getGameProfile().name());
     }
 
+    private long lastTpaNoticeMs = 0L;
+
+    @Override
+    public void sendSystemMessage(net.minecraft.network.chat.Component message, boolean overlay) {
+        super.sendSystemMessage(message, overlay);
+        if (overlay || message == null) {
+            return;
+        }
+        String notice = extractTpaNotice(message);
+        if (notice == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - this.lastTpaNoticeMs < 2000L) {
+            return;
+        }
+        this.lastTpaNoticeMs = now;
+        java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("sender_name", "System");
+        data.put("sender_id", "system");
+        data.put("text", "[TPA提示] " + notice);
+        data.put("channel", "system");
+        com.angelavatar.mods.bridge.BridgeManager.sendGameEvent(this.playerId, "chat", data);
+    }
+
+    private static String extractTpaNotice(net.minecraft.network.chat.Component root) {
+        String translated = findTpaTranslatable(root);
+        if (translated != null) {
+            return translated;
+        }
+        String text = root.getString();
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        String trimmed = text.trim();
+        // 排除普通公屏聊天（<Name> ...）与 Brigadier 语法报错（...<--[HERE]），避免自我回环
+        if (trimmed.startsWith("<") || trimmed.contains("<--[HERE]")) {
+            return null;
+        }
+        String lower = trimmed.toLowerCase(java.util.Locale.ROOT);
+        // 仅转发“收到新的传送请求”类提示，过滤过期/取消/已接受/已拒绝等结果播报
+        if (lower.contains("expired") || lower.contains("cancelled") || lower.contains("denied")
+                || lower.contains("accepted") || trimmed.contains("已过期") || trimmed.contains("已取消")) {
+            return null;
+        }
+        boolean isIncoming = lower.contains("wants to teleport to you")
+                || lower.contains("wants you to teleport to them")
+                || lower.contains("sent you a tpa")
+                || lower.contains("has requested to teleport")
+                || (lower.contains("/tpaaccept") && !lower.contains("usage"))
+                || (lower.contains("/tpaccept") && !lower.contains("usage"));
+        return isIncoming ? trimmed : null;
+    }
+
+    private static String findTpaTranslatable(net.minecraft.network.chat.Component comp) {
+        if (comp.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents tc) {
+            String key = tc.getKey();
+            Object[] args = tc.getArgs();
+            String sender = (args != null && args.length > 0 && args[0] != null)
+                    ? (args[0] instanceof net.minecraft.network.chat.Component c ? c.getString() : String.valueOf(args[0]))
+                    : "某位玩家";
+            if ("tpa_anywhere.incoming.tpa".equals(key)) {
+                return sender + " 请求传送到你这里（可使用 tpa_respond 决定同意或拒绝）。";
+            }
+            if ("tpa_anywhere.incoming.here".equals(key)) {
+                return sender + " 请求你传送到他那里（可使用 tpa_respond 决定同意或拒绝）。";
+            }
+        }
+        for (net.minecraft.network.chat.Component sibling : comp.getSiblings()) {
+            String found = findTpaTranslatable(sibling);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
     @Override
     public boolean isClientAuthoritative() {
         // 假人没有真实客户端，由服务端权威模拟移动、重力、fallDistance 累计与摔落伤害。

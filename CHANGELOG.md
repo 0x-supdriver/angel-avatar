@@ -20,8 +20,11 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Unified `.dat` player-data loading (`loadPersistedPlayerData`) across `place()`, `silentRefreshInPlace()`, and `respawnAfterDeath()` so NeoForge data attachments (Curios slots, Traveler's Backpack, Lightman's Currency, etc.) survive death respawn and model hot-refresh.
   - Moved `fresh.removeAllEffects()` in `respawnAfterDeath()` to run after `placeNewPlayer()`, preventing a `NullPointerException` in `ServerPlayer.onEffectsRemoved` when respawning with lingering potion effects.
 - **WarpUtils 0.5.4 & TPA Anywhere 1.0.0**:
+  - Fixed `warp_teleport(mode=spawn)` to invoke WarpUtils's actual `/warp spawn` command (instead of non-existent `/spawn`) and added `mode=sethome` (`home|sethome|warp|spawn|back`).
+  - Added `resolveTargetUsername()` in `tpa_request` / `tpa_respond` so Chinese/custom `display_name` arguments passed by the LLM are automatically resolved to the target player's Brigadier-compatible `GameProfile.name()`.
   - Added optional `<player>` target argument support for WarpUtils `/tpaaccept` and `/tpadeny` in `tpa_respond`.
-  - Verified live auto-enabling and execution of `tpa_request`, `tpa_respond`, and `warp_teleport` (`spawn` / `warp` / `back`) alongside **TPA Anywhere 1.0.0** and **WarpUtils 0.5.4**.
+  - Overrode `AngelFakePlayer.sendSystemMessage()` to unwrap incoming TPA `TranslatableContents` (`tpa_anywhere.incoming.tpa` / `tpa_anywhere.incoming.here` and WarpUtils incoming prompts, filtering out chat/error/outcome noise) and forward them to the AI so avatars can autonomously respond to incoming TPA requests.
+  - Verified live with real-coordinate assertions separately for **TPA Anywhere 1.0.0** (4/4), **WarpUtils 0.5.4** (5/5), and multi-persona AI gameplay.
 
 ### 中文
 
@@ -36,8 +39,11 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - 将 `.dat` 玩家存档加载（`loadPersistedPlayerData`）统一接入 `place()`、`silentRefreshInPlace()` 与 `respawnAfterDeath()`，确保 Curios 饰品栏、Traveler's Backpack 等 NeoForge 数据附件在死亡复活和模型热刷新后完整保留。
   - 修复 `respawnAfterDeath()` 中 `fresh.removeAllEffects()` 早于 `placeNewPlayer()` 调用导致带药水死亡复活触发 `this.connection == null` NPE 的问题。
 - **WarpUtils 0.5.4 与 TPA Anywhere 1.0.0**：
+  - 修复 `warp_teleport(mode=spawn)` 在 WarpUtils 0.5.4 下实际应执行 `/warp spawn`（原 `/spawn` 无效），并补充 `mode=sethome`（支持假人自主设家）。
+  - 为 `tpa_request` / `tpa_respond` 新增 `resolveTargetUsername()`，自动将大模型传入的中文展示名（如 `矿工伙伴`）解析为 Brigadier 玩家选择器可识别的 `GameProfile.name()`。
   - `tpa_respond` 在 WarpUtils 分支补充支持可选 `<player>` 目标参数（`/tpaaccept <player>` / `/tpadeny <player>`）。
-  - 已在实服同时挂载 **TPA Anywhere 1.0.0**、**WarpUtils 0.5.4**、**Curios 15.0.0**、**Corpse 1.1.21**、**Traveler's Backpack 11.2.8**、**Moonlight 4.3.9**、**FTB Teams 26.1.2.5**、**BlueMap 5.29**、**Lithium 0.24.7**、**Touhou Little Maid 2.0.0** 等 41 个模组下完成自动化验证（12/12 兼容专项全过）。
+  - 在 `AngelFakePlayer.sendSystemMessage()` 中解析服务端未翻译的 TPA 来电 `TranslatableContents`（精确过滤公屏聊天、指令报错与过期/取消结果播报），自动转发给 AI 以支持假人自主决策同意或拒绝传送请求。
+  - 已完成纯 **TPA Anywhere 1.0.0**（4/4 真坐标）、纯 **WarpUtils 0.5.4**（5/5 真坐标）拆分实测，以及三个人格假人的拟真 AI 自主调用实测。
 
 ---
 

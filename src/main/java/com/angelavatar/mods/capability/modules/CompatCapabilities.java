@@ -69,13 +69,13 @@ public final class CompatCapabilities {
         registry.register(new Capability(
                 WARP_TELEPORT,
                 "warp_teleport",
-                "WarpUtils 传送能力：传送到家(home)、公共传送点(warp)、出生点(spawn)或返回(back)",
+                "WarpUtils 传送能力：传送到家(home)、设家(sethome)、公共传送点(warp)、出生点(spawn)或返回(back)",
                 CapabilityChannel.NONE,
                 false,
                 hasWarpUtils,
                 40,
                 List.of(
-                        ParamSchema.required("mode", ParamSchema.ParamType.ENUM, "home|warp|spawn|back"),
+                        ParamSchema.required("mode", ParamSchema.ParamType.ENUM, "home|sethome|warp|spawn|back"),
                         ParamSchema.optional("name", ParamSchema.ParamType.STRING, "", "len:0..32")
                 ),
                 CompatCapabilities::handleWarpTeleport
@@ -90,7 +90,10 @@ public final class CompatCapabilities {
         if (!isModLoaded(MOD_TPA_ANYWHERE) && !isModLoaded(MOD_WARPUTILS)) {
             return CapabilityResult.failed("未检测到 tpa_anywhere 或 warputils 模组。");
         }
-        String target = String.valueOf(args.get("target")).trim();
+        String target = resolveTargetUsername(player.level().getServer(), String.valueOf(args.get("target")));
+        if (target.isEmpty()) {
+            return CapabilityResult.failed("目标玩家名不能为空。");
+        }
         String mode = String.valueOf(args.getOrDefault("mode", "tpa")).trim().toLowerCase();
         String cmd = ("tpahere".equals(mode) ? "tpahere " : "tpa ") + target;
         player.level().getServer().getCommands().performPrefixedCommand(player.createCommandSourceStack(), cmd);
@@ -108,7 +111,8 @@ public final class CompatCapabilities {
             return CapabilityResult.failed("未检测到 tpa_anywhere 或 warputils 模组。");
         }
         boolean accept = Boolean.TRUE.equals(args.get("accept"));
-        String target = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
+        String rawTarget = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
+        String target = rawTarget.isEmpty() ? "" : resolveTargetUsername(player.level().getServer(), rawTarget);
 
         String cmd;
         if (hasTpaAnywhere) {
@@ -132,8 +136,9 @@ public final class CompatCapabilities {
         String name = args.get("name") != null ? String.valueOf(args.get("name")).trim() : "";
         String cmd = switch (mode) {
             case "home" -> name.isEmpty() ? "home" : "home " + name;
+            case "sethome" -> name.isEmpty() ? "sethome" : "sethome " + name;
             case "warp" -> name.isEmpty() ? "warps" : "warp " + name;
-            case "spawn" -> "spawn";
+            case "spawn" -> "warp spawn";
             case "back" -> "back";
             default -> "";
         };
@@ -142,6 +147,31 @@ public final class CompatCapabilities {
         }
         player.level().getServer().getCommands().performPrefixedCommand(player.createCommandSourceStack(), cmd);
         return CapabilityResult.success("已执行传送指令：/" + cmd);
+    }
+
+    /**
+     * 将 LLM 传入的目标名（可能是中文展示名如“矿工伙伴”，或真实玩家/假人 username）
+     * 解析为 Brigadier 玩家选择器可识别的 {@code GameProfile.name()}。
+     */
+    private static String resolveTargetUsername(net.minecraft.server.MinecraftServer server, String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || server == null) {
+            return trimmed;
+        }
+        for (var p : server.getPlayerList().getPlayers()) {
+            if (p.getGameProfile().name().equalsIgnoreCase(trimmed)) {
+                return p.getGameProfile().name();
+            }
+        }
+        for (var p : server.getPlayerList().getPlayers()) {
+            if (p.getDisplayName().getString().equalsIgnoreCase(trimmed)) {
+                return p.getGameProfile().name();
+            }
+        }
+        return trimmed;
     }
 
     private static boolean isModLoaded(String modId) {
