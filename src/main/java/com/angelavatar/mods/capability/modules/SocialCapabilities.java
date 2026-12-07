@@ -85,7 +85,7 @@ public final class SocialCapabilities {
         registry.register(new Capability(
                 COOP,
                 "coop",
-                "多假人协作控制（start 发起协作并任命队长 / status 查看队长与互聊围栏状态 / reset_fence 队长判定未死循环后清除围栏计数放行 / end 队长结束协作并通知同伴沉默 / transfer_leader 移交队长）",
+                "多假人协作控制（start 发起协作 / status 查看状态 / reset_fence 队长放行围栏 / end 队长结束协作 / transfer_leader 移交队长；队长由模组唯一仲裁，围栏按假人独立计数，破除围栏消耗被禁言者自身额度并随时间平滑恢复）",
                 CapabilityChannel.SPEECH,
                 true,
                 true,
