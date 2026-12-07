@@ -140,10 +140,14 @@ public final class GameInteractionHelper {
         double nextX = pos.x + vx;
         double nextZ = pos.z + vz;
 
-        // 摔落规避检查（仅在 checkSafe=true 时拦截）
+        // 摔落规避：仅在 checkSafe=true 时自动潜行防滑落，不强制拒绝移动
         if (checkSafe && !isSafeStep(level, nextX, pos.y, nextZ, maxSafeFall)) {
+            player.setShiftKeyDown(true);
             player.setSprinting(false);
-            return false;
+            speed = 0.08D;
+            step = Math.min(speed, horizDist);
+            vx = (dx / horizDist) * step;
+            vz = (dz / horizDist) * step;
         }
 
         // 前方 1 格障碍自动跳跃检测：探测点必须超出玩家 0.3 格碰撞箱半径（0.48 格），否则贴墙走时 nextX 仍在当前格内永远检测不到台阶
