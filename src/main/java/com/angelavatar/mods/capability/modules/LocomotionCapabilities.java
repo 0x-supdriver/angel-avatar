@@ -911,9 +911,7 @@ public final class LocomotionCapabilities {
 
             Vec3 pos = player.position();
             faceTarget(player, target);
-            player.setSprinting(sprint);
-            player.zza = 1.0F;
-            player.xxa = 0.0F;
+            GameInteractionHelper.stepTowards(player, target, sprint);
 
             if (phase == Phase.APPROACH) {
                 double distToEdge = Math.hypot(edge.x - pos.x, edge.z - pos.z);
