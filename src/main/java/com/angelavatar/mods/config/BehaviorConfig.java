@@ -34,7 +34,8 @@ public record BehaviorConfig(
         boolean exemptFromSleepRatio,
         boolean idleFidgetBag,
         boolean idleLookAround,
-        boolean idlePeekContainer
+        boolean idlePeekContainer,
+        boolean craftAutoDeps
 ) {
     private static final Logger LOGGER = AngelAvatarMod.LOGGER;
 
@@ -48,7 +49,8 @@ public record BehaviorConfig(
             0.0D,
             true, 8.0D, 18.0D, 0.65D, 0.5D, 2.0D,
             INV_READ_WRITE, true,
-            true, true, true
+            true, true, true,
+            false
     );
 
     public long reflexCooldownTicks() {
@@ -145,10 +147,12 @@ public record BehaviorConfig(
 
         String invAccess = DEFAULTS.playerInventoryAccess;
         boolean sleepExempt = DEFAULTS.exemptFromSleepRatio;
+        boolean craftAutoDeps = DEFAULTS.craftAutoDeps;
         if (root.get("interaction") instanceof Map<?, ?> itRaw) {
             Map<String, Object> it = (Map<String, Object>) itRaw;
             invAccess = normalizeInventoryAccess(it.get("player_inventory_access"), invAccess);
             sleepExempt = asBoolean(it.get("exempt_from_sleep_ratio"), sleepExempt);
+            craftAutoDeps = asBoolean(it.get("craft_auto_deps"), craftAutoDeps);
         }
 
         return new BehaviorConfig(
@@ -156,7 +160,8 @@ public record BehaviorConfig(
                 edgeSneak, maxExpansions, dropBonus, kiteBias,
                 fidgetEnabled, fidgetIntMin, fidgetIntMax, fidgetChance, fidgetDurMin, fidgetDurMax,
                 invAccess, sleepExempt,
-                fidgetBag, lookAround, peekContainer
+                fidgetBag, lookAround, peekContainer,
+                craftAutoDeps
         );
     }
 
@@ -206,6 +211,8 @@ public record BehaviorConfig(
                   player_inventory_access: %s
                   # 假人是否豁免多人睡觉人数比例统计（true=不卡全服跳夜，仍可躺床演出）
                   exempt_from_sleep_ratio: %s
+                  # 合成原语默认是否自动递归合成缺失前置材料（false=默认关闭，AI 仍可单次显式传参开启）
+                  craft_auto_deps: %s
 
                 idle_fidget:
                   enabled: %s
@@ -221,7 +228,7 @@ public record BehaviorConfig(
                 survivalReflexEnabled, lowHealthRatio, allowWorldModify, reflexCooldownSeconds,
                 edgeAutoSneak, pathfindingMaxExpansions, maxDropBonus,
                 kiteDistanceBias,
-                playerInventoryAccess, exemptFromSleepRatio,
+                playerInventoryAccess, exemptFromSleepRatio, craftAutoDeps,
                 idleFidgetEnabled, idleFidgetIntervalMinSeconds, idleFidgetIntervalMaxSeconds,
                 idleFidgetChance, idleFidgetDurationMinSeconds, idleFidgetDurationMaxSeconds,
                 idleFidgetBag, idleLookAround, idlePeekContainer

@@ -315,6 +315,9 @@ public final class AngelConfigScreen extends Screen {
         addScrollTriToggle(left, y, w, "睡觉人数豁免", overrideDraft.exemptFromSleepRatio, globalDraft.exemptFromSleepRatio(),
                 v -> overrideDraft.exemptFromSleepRatio = v);
         y += row;
+        addScrollTriToggle(left, y, w, "合成自动递归前置", overrideDraft.craftAutoDeps, globalDraft.craftAutoDeps(),
+                v -> overrideDraft.craftAutoDeps = v);
+        y += row;
         addScrollTriToggle(left, y, w, "死亡不掉落", overrideDraft.keepInventoryOnDeath, commonDraft.keepInventoryOnDeath(),
                 v -> overrideDraft.keepInventoryOnDeath = v);
         y += row;
@@ -497,6 +500,9 @@ public final class AngelConfigScreen extends Screen {
         y = addSectionHeader(left, y, w, "── 交互与权限 ──");
         addScrollToggle(left, y, w, "睡觉人数豁免", globalDraft.exemptFromSleepRatio(),
                 v -> globalDraft = withGlobal(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, v, null, null, null));
+        y += row;
+        addScrollToggle(left, y, w, "合成自动递归前置", globalDraft.craftAutoDeps(),
+                v -> globalDraft = withCraftAutoDeps(v));
         y += row;
         addScrollCycleBtn(left, y, w,
                 "普通玩家背包权限: " + accessLabel(globalDraft.playerInventoryAccess()),
@@ -904,7 +910,21 @@ public final class AngelConfigScreen extends Screen {
                 sleepExempt != null ? sleepExempt : g.exemptFromSleepRatio(),
                 bag != null ? bag : g.idleFidgetBag(),
                 look != null ? look : g.idleLookAround(),
-                peek != null ? peek : g.idlePeekContainer()
+                peek != null ? peek : g.idlePeekContainer(),
+                g.craftAutoDeps()
+        );
+    }
+
+    private BehaviorConfig withCraftAutoDeps(boolean craftAutoDeps) {
+        BehaviorConfig g = globalDraft;
+        return new BehaviorConfig(
+                g.survivalReflexEnabled(), g.lowHealthRatio(), g.allowWorldModify(), g.reflexCooldownSeconds(),
+                g.edgeAutoSneak(), g.pathfindingMaxExpansions(), g.maxDropBonus(), g.kiteDistanceBias(),
+                g.idleFidgetEnabled(), g.idleFidgetIntervalMinSeconds(), g.idleFidgetIntervalMaxSeconds(),
+                g.idleFidgetChance(), g.idleFidgetDurationMinSeconds(), g.idleFidgetDurationMaxSeconds(),
+                g.playerInventoryAccess(), g.exemptFromSleepRatio(),
+                g.idleFidgetBag(), g.idleLookAround(), g.idlePeekContainer(),
+                craftAutoDeps
         );
     }
 

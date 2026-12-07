@@ -46,6 +46,11 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Added a live S2C `TaskQueueSnapshotPayload` synced on change while viewing an avatar's inventory.
   - Added a collapsible toggle button (`▶ 任务队列 (N)`) beneath the right-hand status sidebar — **collapsed by default**, expanding into a scrollable panel showing all running (green `●`) and queued (amber `#1..#N`) primitive tasks with channel tags, parameter summaries, scrollbar, and full-line hover preview.
   - Added an optional `@JeiPlugin` (`AngelAvatarJeiPlugin`, `compileOnly` JEI API with zero runtime dependency) that automatically hides JEI's ingredient list, bookmarks, and search overlay while `AvatarInventoryScreen` is open so nothing overlaps the status sidebar or task queue panel.
+- **Dynamic Server-Side `craft` Primitive (`CraftingEngine`, `WorldCapabilities`)**:
+  - Added a unified `craft` capability powered directly by MC `26.1.2`'s server-side `RecipeManager` (zero hardcoded recipe tables, zero client/JEI runtime dependency) covering **2×2 hand crafting**, **3×3 crafting tables**, **stonecutters**, and **smithing tables** (both upgrade transforms and armor trims), with automatic nearby workstation discovery, container remainder returns (e.g. empty buckets), and standard `ItemCraftedEvent` hooks.
+  - When materials or a workstation are missing, returns both the missing item list and the target recipe's complete ingredient breakdown in one response without mutating inventory.
+  - Added optional multi-step recursive dependency crafting (`auto_craft_deps`, dry-run planned with cycle protection, **off by default**), exposed in `behavior.yml` (`interaction.craft_auto_deps`), per-avatar overrides (`overrides.json`), and `AngelConfigScreen`.
+  - Verified 7/7 live in the isolated pure-vanilla server environment (hand crafting, full-recipe failure report, recursion off/on, cake bucket remainder, stonecutter, netherite upgrade, armor trim).
 
 ### 中文
 
@@ -87,6 +92,11 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - 新增 S2C `TaskQueueSnapshotPayload`，打开假人背包时按需增量同步该假人的运行中与排队中原语任务列表。
   - 在右侧状态栏下方新增默认折叠的切换按钮（`▶ 任务队列 (N)`），点击展开后可滚轮浏览完整列表（绿色 `●` 标示运行中、琥珀色 `#1..#N` 标示排队中，带通道标签、参数摘要、滚动条与鼠标悬浮完整参数提示）。
   - 新增可选 JEI 软兼容插件 `AngelAvatarJeiPlugin`（仅 `compileOnly` 引入 JEI API，未安装 JEI 时零运行时依赖）：打开假人背包界面时自动隐藏 JEI 物品栏、书签与搜索框，彻底避免遮挡右侧状态栏与任务队列面板。
+- **服务端动态合成原语 `craft`（`CraftingEngine` / `WorldCapabilities`）**：
+  - 新增统一 `craft` 原语，直接动态读取 MC `26.1.2` 服务端 `RecipeManager`（零内置合成表、零客户端/JEI 依赖），首版一次性覆盖 **2×2 手搓**、**3×3 工作台**、**切石机**与**锻造台**（含下界合金升级与盔甲纹饰），自动探测附近可达工作站，完整支持残余物返还（如蛋糕返还空桶）及标准 NeoForge `ItemCraftedEvent` 事件。
+  - 材料不足或缺少工作站时，单次失败返回即包含缺失清单与目标配方的完整原料结构（不改动真实背包），兼顾“查询 + 合成”且极省 Token。
+  - 支持可选多层递归自动合成前置材料（`auto_craft_deps`，虚拟背包原子预演+防环路，**默认关闭**），并已暴露至 `behavior.yml`（`interaction.craft_auto_deps`）、单假人覆写配置与 `AngelConfigScreen` 界面。
+  - 已在纯净原版服务端完成 7/7 全项实机验证（2×2 手搓、缺料返回完整配方、递归默认关闭与显式开启、蛋糕空桶返还、切石机、锻造台升级与盔甲纹饰）。
 
 ---
 

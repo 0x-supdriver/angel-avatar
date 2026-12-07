@@ -33,6 +33,7 @@ public final class WorldCapabilities {
     public static final int FISH = CapabilityId.encode(CapabilityId.MODULE_WORLD, 0x02);
     public static final int STORE_ITEMS = CapabilityId.encode(CapabilityId.MODULE_WORLD, 0x03);
     public static final int USE_FURNACE = CapabilityId.encode(CapabilityId.MODULE_WORLD, 0x04);
+    public static final int CRAFT = CapabilityId.encode(CapabilityId.MODULE_WORLD, 0x05);
 
     private WorldCapabilities() {
     }
@@ -120,6 +121,29 @@ public final class WorldCapabilities {
                         ParamSchema.optional("count", ParamSchema.ParamType.INT, 0, "0..64")
                 ),
                 WorldCapabilities::handleUseFurnace
+        ));
+
+        registry.register(new Capability(
+                CRAFT,
+                "craft",
+                "动态检索服务端原版/模组配方并自动合成（支持 2x2 手搓、3x3 工作台、切石机、锻造台；"
+                        + "自动探测附近可达工作站，无需手动摆格子；材料不足或缺少工作站时会返回缺失清单与目标完整配方。"
+                        + "count 为合成次数；auto_craft_deps 可选开启自动递归合成前置材料，默认跟随配置关闭）",
+                CapabilityChannel.HAND,
+                true,
+                true,
+                5,
+                List.of(
+                        ParamSchema.optional("item", ParamSchema.ParamType.STRING, ""),
+                        ParamSchema.optional("count", ParamSchema.ParamType.INT, 1, "1..64"),
+                        ParamSchema.optional("station", ParamSchema.ParamType.ENUM, "auto", "auto|hand|crafting_table|stonecutter|smithing"),
+                        ParamSchema.optional("recipe_id", ParamSchema.ParamType.STRING, ""),
+                        ParamSchema.optional("auto_craft_deps", ParamSchema.ParamType.BOOL, null),
+                        ParamSchema.optional("x", ParamSchema.ParamType.INT, null, "-30000000..30000000"),
+                        ParamSchema.optional("y", ParamSchema.ParamType.INT, null, "-64..320"),
+                        ParamSchema.optional("z", ParamSchema.ParamType.INT, null, "-30000000..30000000")
+                ),
+                (ctx, task, args) -> CraftingEngine.execute(ctx, args)
         ));
     }
 

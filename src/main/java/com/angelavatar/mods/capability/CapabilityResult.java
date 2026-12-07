@@ -50,6 +50,10 @@ public record CapabilityResult(
         return new CapabilityResult(Status.FAILED, null, message, Map.of());
     }
 
+    public static CapabilityResult failed(String message, Map<String, Object> data) {
+        return new CapabilityResult(Status.FAILED, null, message, data);
+    }
+
     public static CapabilityResult cancelled(UUID taskUuid, String message) {
         return new CapabilityResult(Status.CANCELLED, taskUuid, message, Map.of());
     }

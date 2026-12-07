@@ -45,6 +45,7 @@ public final class AvatarBehaviorOverride {
     public Boolean idleFidgetBag;
     public Boolean idleLookAround;
     public Boolean idlePeekContainer;
+    public Boolean craftAutoDeps;
     public Boolean keepInventoryOnDeath;
 
     public boolean isEmpty() {
@@ -67,6 +68,7 @@ public final class AvatarBehaviorOverride {
                 && idleFidgetBag == null
                 && idleLookAround == null
                 && idlePeekContainer == null
+                && craftAutoDeps == null
                 && keepInventoryOnDeath == null;
     }
 
@@ -99,7 +101,8 @@ public final class AvatarBehaviorOverride {
                 exemptFromSleepRatio != null ? exemptFromSleepRatio : g.exemptFromSleepRatio(),
                 idleFidgetBag != null ? idleFidgetBag : g.idleFidgetBag(),
                 idleLookAround != null ? idleLookAround : g.idleLookAround(),
-                idlePeekContainer != null ? idlePeekContainer : g.idlePeekContainer()
+                idlePeekContainer != null ? idlePeekContainer : g.idlePeekContainer(),
+                craftAutoDeps != null ? craftAutoDeps : g.craftAutoDeps()
         );
     }
 
