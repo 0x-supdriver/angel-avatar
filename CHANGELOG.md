@@ -9,7 +9,7 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
 
 ### English
 
-> Third public beta release (modpack & third-party mod compatibility hardening, verified live alongside 41 server mods).
+> Modpack & third-party mod compatibility patch for `1.1.0-beta` (verified live alongside 41 server mods).
 
 #### Mod Compatibility & Fixes
 - **Universal NeoForge Custom-Payload Compatibility (`FakeClientConnection`)**:
@@ -25,7 +25,7 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
 
 ### 中文
 
-> 第三个公测版本（面向大型整合包与第三方模组生态的兼容性加固，已在 41 个服务端模组同屏环境下完成实机自动化验证）。
+> 基于 `1.1.0-beta` 的大型整合包与第三方模组兼容性补丁（已在 41 个服务端模组同屏环境下完成实机自动化验证）。
 
 #### 第三方模组兼容与修复
 - **全模组 NeoForge 自定义网络通道兼容（`FakeClientConnection`）**：
