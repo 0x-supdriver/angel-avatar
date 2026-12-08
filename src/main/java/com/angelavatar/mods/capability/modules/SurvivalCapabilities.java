@@ -734,17 +734,20 @@ public final class SurvivalCapabilities {
                     ? Math.max(10, Math.min(200, n.intValue())) : 60;
             boolean stopOnHit = Boolean.TRUE.equals(args.get("stop_on_hit"));
 
-            InteractionHand hand = ensureShieldReady(player);
-            if (hand == null) {
-                return CapabilityResult.failed("身上没有盾牌，无法举盾格挡。");
-            }
-
             net.minecraft.world.entity.LivingEntity target = null;
             if (!targetName.isEmpty()) {
                 target = findDefensiveTarget(player, TARGET_SEARCH_RADIUS, targetName, null);
                 if (target == null) {
                     return CapabilityResult.failed("附近 24 格内未找到举盾目标：" + targetName);
                 }
+            }
+
+            InteractionHand hand = ensureShieldReady(player);
+            if (hand == null) {
+                return CapabilityResult.failed("身上没有盾牌，无法举盾格挡。");
+            }
+
+            if (target != null) {
                 float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), target.getEyePosition());
                 GameInteractionHelper.applyLook(player, angles[0], angles[1]);
                 task.putState(KEY_TARGET_UUID, target.getUUID());

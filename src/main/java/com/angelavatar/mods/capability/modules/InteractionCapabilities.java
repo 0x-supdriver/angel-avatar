@@ -151,9 +151,9 @@ public final class InteractionCapabilities {
                 20,
                 List.of(
                         ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 100, "20..600"),
-                        ParamSchema.optional("spin_speed", ParamSchema.ParamType.FLOAT, 75.0, "15..165"),
-                        ParamSchema.optional("click_interval_ticks", ParamSchema.ParamType.INT, 1, "1..10"),
-                        ParamSchema.optional("damage_scale", ParamSchema.ParamType.FLOAT, 0.5, "0.1..1.0")
+                        ParamSchema.optional("spin_speed", ParamSchema.ParamType.FLOAT, null, "15..165"),
+                        ParamSchema.optional("click_interval_ticks", ParamSchema.ParamType.INT, null, "1..10"),
+                        ParamSchema.optional("damage_scale", ParamSchema.ParamType.FLOAT, null, "0.1..1.0")
                 ),
                 new KillAuraHandler()
         ));

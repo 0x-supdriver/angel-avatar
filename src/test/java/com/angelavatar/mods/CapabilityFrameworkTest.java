@@ -227,7 +227,22 @@ public final class CapabilityFrameworkTest {
         assertTrue(registry.findByName("craft").isPresent(), "应包含 craft");
         assertTrue(registry.findByName("frenzy_attack").isPresent(), "应包含 frenzy_attack");
         assertTrue(registry.findByName("kill_aura").isPresent(), "应包含 kill_aura");
-        assertEq(4, registry.findByName("kill_aura").orElseThrow().paramsSchema().size(), "kill_aura 应包含 4 个可选参数");
+        var killAuraCap = registry.findByName("kill_aura").orElseThrow();
+        assertEq(4, killAuraCap.paramsSchema().size(), "kill_aura 应包含 4 个可选参数");
+        // AV-102 回归：未显式传参时，kill_aura 的三项配置型参数不得被 schema 默认值预填，以免覆盖 behavior.yml / overrides.json
+        Map<String, Object> killAuraEmpty = ParamSchema.validateAndNormalize(killAuraCap.paramsSchema(), Map.of());
+        assertEq(100, killAuraEmpty.get("duration_ticks"), "duration_ticks 应保留默认 100");
+        assertTrue(!killAuraEmpty.containsKey("spin_speed"), "未传 spin_speed 时不应被默认值预填");
+        assertTrue(!killAuraEmpty.containsKey("click_interval_ticks"), "未传 click_interval_ticks 时不应被默认值预填");
+        assertTrue(!killAuraEmpty.containsKey("damage_scale"), "未传 damage_scale 时不应被默认值预填");
+        Map<String, Object> killAuraExplicit = ParamSchema.validateAndNormalize(
+                killAuraCap.paramsSchema(),
+                Map.of("spin_speed", "120", "click_interval_ticks", "3", "damage_scale", "0.25"));
+        assertEq(120.0D, killAuraExplicit.get("spin_speed"), "显式传入 spin_speed 应正常规范化");
+        assertEq(3, killAuraExplicit.get("click_interval_ticks"), "显式传入 click_interval_ticks 应正常规范化");
+        assertEq(0.25D, killAuraExplicit.get("damage_scale"), "显式传入 damage_scale 应正常规范化");
+        assertThrows(() -> ParamSchema.validateAndNormalize(killAuraCap.paramsSchema(), Map.of("spin_speed", "300")),
+                IllegalArgumentException.class, "spin_speed 越界应抛异常");
         assertTrue(registry.findByName("shield_creeper").isPresent(), "应包含 shield_creeper");
         assertTrue(registry.findByName("shield_block").isPresent(), "应包含 shield_block");
         assertEq(3, registry.findByName("shield_block").orElseThrow().paramsSchema().size(), "shield_block 应包含 3 个可选参数");
