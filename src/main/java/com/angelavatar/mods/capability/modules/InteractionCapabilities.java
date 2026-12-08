@@ -144,7 +144,7 @@ public final class InteractionCapabilities {
         registry.register(new Capability(
                 ID_KILL_AURA,
                 "kill_aura",
-                "【杀戮光环】发动前会在公屏自动大喊“rua～杀～戮～光～环～”，随后原地高速转圈并模拟鼠标连点左键，无差别攻击近战范围内的周围生物（灵感来自B站UP主月影Yancie；严格遵循高版本武器攻击冷却CD结算伤害，连点过快时CD转不出来因此伤害很低——不强，但很好玩；默认不误伤队友假人且遵循 enable_pvp）",
+                "【杀戮光环】发动前会在公屏自动大喊“rua～杀～戮～光～环～”，随后高速旋转（视觉悬浮 0.2 格）并模拟鼠标连点左键；16 格内存在可攻击目标时会自动追击贴近并保持旋转攻击，无目标时原地转圈（灵感来自B站UP主月影Yancie；严格遵循高版本武器攻击冷却CD结算伤害，连点过快时CD转不出来因此伤害很低——不强，但很好玩；默认不误伤队友假人且遵循 enable_pvp）",
                 CapabilityChannel.HAND,
                 true,
                 true,
@@ -1111,6 +1111,8 @@ public final class InteractionCapabilities {
         private static final String KEY_CLICK_INTERVAL = "ka_click_interval";
         private static final String KEY_YAW = "ka_yaw";
         private static final String KEY_RR_INDEX = "ka_rr_index";
+        private static final String KEY_PATH_FOLLOWER = "ka_path_follower";
+        private static final double CHASE_RADIUS = 16.0D;
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -1135,29 +1137,57 @@ public final class InteractionCapabilities {
             }
 
             long now = ctx.gameTime();
+            float initialYaw = player.getYRot();
             task.putState(KEY_START_TICK, now);
             task.putState(KEY_END_TICK, now + duration);
             task.putState(KEY_SPIN_SPEED, spinSpeed);
             task.putState(KEY_CLICK_INTERVAL, clickInterval);
-            task.putState(KEY_YAW, player.getYRot());
+            task.putState(KEY_YAW, initialYaw);
             task.putState(KEY_RR_INDEX, 0);
+            task.putState(KEY_PATH_FOLLOWER, new LocalAStarPathfinder.PathFollower());
+            com.angelavatar.mods.network.AngelNetwork.broadcastKillAuraVisual(
+                    player, true, spinSpeed, initialYaw, duration);
             return CapabilityResult.accepted(task.uuid(),
-                    "已发动【杀戮光环】！原地高速转圈连点（" + duration + " tick，间隔 " + clickInterval + " tick）...");
+                    "已发动【杀戮光环】！高速旋转追击连点（" + duration + " tick，间隔 " + clickInterval + " tick）...");
         }
 
         @Override
         public boolean tick(AvatarRuntimeContext ctx, Task task) {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player == null || !player.isAlive()) {
+                onCancel(ctx, task);
                 return true;
             }
             Long endTick = task.getState(KEY_END_TICK, Long.class);
             if (endTick != null && ctx.gameTime() >= endTick) {
+                onCancel(ctx, task);
                 return true;
             }
 
-            player.setSprinting(false);
+            // 有可攻击目标且超出近战触及距离时自动追击贴近；已在近战范围或无目标时原地转圈
+            LivingEntity chaseTarget = findKillAuraChaseTarget(player, CHASE_RADIUS);
+            double maxReach = player.entityInteractionRange();
+            if (chaseTarget != null) {
+                double eyeReach = eyeDistanceToBox(player.getEyePosition(), chaseTarget.getBoundingBox());
+                if (eyeReach > maxReach - 0.2D) {
+                    double dist = player.position().distanceTo(chaseTarget.position());
+                    var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+                    if (follower == null) {
+                        follower = new LocalAStarPathfinder.PathFollower();
+                        task.putState(KEY_PATH_FOLLOWER, follower);
+                    }
+                    follower.stepTowards(player, chaseTarget.position(),
+                            !player.hasLineOfSight(chaseTarget), dist > 4.5D, ctx.gameTime());
+                } else {
+                    player.setSprinting(false);
+                    player.setShiftKeyDown(false);
+                }
+            } else {
+                player.setSprinting(false);
+                player.setShiftKeyDown(false);
+            }
 
+            // 在步进之后强制覆写朝向，确保边追击边保持头身一致的高速旋转
             Float spinObj = task.getState(KEY_SPIN_SPEED, Float.class);
             float spinSpeed = spinObj != null ? spinObj : 54.0F;
             Float yawObj = task.getState(KEY_YAW, Float.class);
@@ -1186,6 +1216,48 @@ public final class InteractionCapabilities {
                 }
             }
             return false;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+            if (follower != null) {
+                follower.cancel();
+            }
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null) {
+                player.setSprinting(false);
+                player.setShiftKeyDown(false);
+                com.angelavatar.mods.network.AngelNetwork.broadcastKillAuraVisual(
+                        player, false, 0.0F, player.getYRot(), 0);
+            }
+        }
+
+        private static LivingEntity findKillAuraChaseTarget(AngelFakePlayer player, double radius) {
+            Vec3 eye = player.getEyePosition();
+            AABB searchBox = new AABB(eye, eye).inflate(radius + 1.5D);
+            boolean allowPvp = com.angelavatar.mods.config.AvatarConfig.effectiveEnablePvp(player.getPlayerId());
+            return player.level().getEntitiesOfClass(
+                    LivingEntity.class,
+                    searchBox,
+                    e -> {
+                        if (e == player || !e.isAlive()) {
+                            return false;
+                        }
+                        if (eyeDistanceToBox(eye, e.getBoundingBox()) > radius) {
+                            return false;
+                        }
+                        if (e instanceof AngelFakePlayer) {
+                            return false;
+                        }
+                        if (e instanceof net.minecraft.world.entity.player.Player && !allowPvp) {
+                            return false;
+                        }
+                        return true;
+                    }
+            ).stream()
+                    .min(Comparator.comparingDouble(e -> eyeDistanceToBox(eye, e.getBoundingBox())))
+                    .orElse(null);
         }
 
         private static List<LivingEntity> findKillAuraTargets(AngelFakePlayer player) {

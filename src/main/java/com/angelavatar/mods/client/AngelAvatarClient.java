@@ -46,6 +46,11 @@ public final class AngelAvatarClient {
         AngelNetwork.setClientChatBubbleHandler(ChatBubbleRenderer::onBubblePacket);
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(ChatBubbleRenderer::onRenderNameTag);
 
+        // 绑定 S2C 杀戮光环视觉同步（头身同步连续旋转 + 0.2 格纯视觉悬浮）
+        AngelNetwork.setClientKillAuraVisualHandler(KillAuraVisualRenderer::onVisualPacket);
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(KillAuraVisualRenderer::onRenderPlayerPre);
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(KillAuraVisualRenderer::onRenderPlayerPost);
+
         // 绑定 S2C 假人背包任务队列快照回调
         AngelNetwork.setClientTaskQueueHandler(payload -> {
             Minecraft mc = Minecraft.getInstance();

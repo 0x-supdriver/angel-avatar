@@ -45,6 +45,9 @@ public final class AngelNetwork {
     /** 客户端注册的假人背包任务队列快照接收回调。 */
     private static volatile Consumer<TaskQueueSnapshotPayload> clientTaskQueueHandler;
 
+    /** 客户端注册的杀戮光环视觉同步回调（头身同步旋转 + 0.2 格纯视觉悬浮）。 */
+    private static volatile Consumer<KillAuraVisualPayload> clientKillAuraVisualHandler;
+
     private AngelNetwork() {
     }
 
@@ -58,6 +61,10 @@ public final class AngelNetwork {
 
     public static void setClientTaskQueueHandler(Consumer<TaskQueueSnapshotPayload> handler) {
         clientTaskQueueHandler = handler;
+    }
+
+    public static void setClientKillAuraVisualHandler(Consumer<KillAuraVisualPayload> handler) {
+        clientKillAuraVisualHandler = handler;
     }
 
     /** 统一 OP2（GameMaster）权限校验。 */
@@ -246,6 +253,43 @@ public final class AngelNetwork {
         }
     }
 
+    // ==================== S2C：杀戮光环视觉同步 ====================
+
+    public record KillAuraVisualPayload(
+            int entityId,
+            boolean active,
+            float spinSpeed,
+            float baseYaw,
+            int durationTicks
+    ) implements CustomPacketPayload {
+
+        public static final Type<KillAuraVisualPayload> TYPE =
+                new Type<>(Identifier.fromNamespaceAndPath(AngelAvatarMod.MODID, "kill_aura_visual"));
+
+        public static final StreamCodec<FriendlyByteBuf, KillAuraVisualPayload> STREAM_CODEC =
+                StreamCodec.of(
+                        (buf, p) -> {
+                            buf.writeVarInt(p.entityId());
+                            buf.writeBoolean(p.active());
+                            buf.writeFloat(p.spinSpeed());
+                            buf.writeFloat(p.baseYaw());
+                            buf.writeVarInt(p.durationTicks());
+                        },
+                        buf -> new KillAuraVisualPayload(
+                                buf.readVarInt(),
+                                buf.readBoolean(),
+                                buf.readFloat(),
+                                buf.readFloat(),
+                                buf.readVarInt()
+                        )
+                );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
     // ==================== 注册与路由 ====================
 
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -264,6 +308,11 @@ public final class AngelNetwork {
                 TaskQueueSnapshotPayload.TYPE,
                 TaskQueueSnapshotPayload.STREAM_CODEC,
                 AngelNetwork::handleTaskQueueClient
+        );
+        registrar.playToClient(
+                KillAuraVisualPayload.TYPE,
+                KillAuraVisualPayload.STREAM_CODEC,
+                AngelNetwork::handleKillAuraVisualClient
         );
         registrar.playToServer(
                 RequestConfigPayload.TYPE,
@@ -351,6 +400,30 @@ public final class AngelNetwork {
             ));
         } catch (RuntimeException ignored) {
         }
+    }
+
+    /** 服务端向追踪该假人的客户端同步杀戮光环视觉状态（头身同步旋转 + 0.2 格纯视觉悬浮）。 */
+    public static void broadcastKillAuraVisual(
+            ServerPlayer player, boolean active, float spinSpeed, float baseYaw, int durationTicks) {
+        if (player == null) {
+            return;
+        }
+        KillAuraVisualPayload payload = new KillAuraVisualPayload(
+                player.getId(), active, spinSpeed, baseYaw, Math.max(0, durationTicks));
+        try {
+            PacketDistributor.sendToPlayersTrackingEntity(player, payload);
+        } catch (RuntimeException ignored) {
+            // 离线单元测试环境无网络上下文时安全跳过
+        }
+    }
+
+    private static void handleKillAuraVisualClient(KillAuraVisualPayload payload, IPayloadContext ctx) {
+        ctx.enqueueWork(() -> {
+            Consumer<KillAuraVisualPayload> handler = clientKillAuraVisualHandler;
+            if (handler != null) {
+                handler.accept(payload);
+            }
+        });
     }
 
     private static void handleChatBubbleClient(ChatBubblePayload payload, IPayloadContext ctx) {

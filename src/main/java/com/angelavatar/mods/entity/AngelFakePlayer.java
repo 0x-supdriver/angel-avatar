@@ -57,6 +57,47 @@ public class AngelFakePlayer extends ServerPlayer {
         return net.minecraft.network.chat.Component.literal(this.displayName);
     }
 
+    @Override
+    public void sendChatMessage(net.minecraft.network.chat.OutgoingChatMessage message,
+                                boolean filter,
+                                net.minecraft.network.chat.ChatType.Bound bound) {
+        super.sendChatMessage(message, filter, bound);
+        if (bound == null || message == null || message.content() == null) {
+            return;
+        }
+        boolean isWhisper = bound.chatType().is(net.minecraft.network.chat.ChatType.MSG_COMMAND_INCOMING);
+        boolean isTeamMsg = bound.chatType().is(net.minecraft.network.chat.ChatType.TEAM_MSG_COMMAND_INCOMING);
+        if (!isWhisper && !isTeamMsg) {
+            return;
+        }
+        String text = message.content().getString();
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        String senderName = bound.name() != null ? bound.name().getString() : "";
+        var srv = this.level().getServer();
+        ServerPlayer senderPlayer = (srv != null && !senderName.isBlank())
+                ? srv.getPlayerList().getPlayerByName(senderName)
+                : null;
+        if (senderPlayer == this) {
+            return;
+        }
+        boolean senderIsAvatar = senderPlayer instanceof AngelFakePlayer;
+        if (!senderIsAvatar) {
+            com.angelavatar.mods.capability.modules.AvatarCoopCoordinator.onHumanChat();
+        }
+        java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("sender_name", senderName.isBlank() ? "Server" : senderName);
+        if (senderPlayer != null) {
+            data.put("sender_id", senderPlayer.getUUID().toString());
+        }
+        data.put("sender_is_avatar", senderIsAvatar);
+        data.put("text", text);
+        data.put("channel", isWhisper ? "whisper" : "team");
+        data.put("target_player", this.displayName);
+        com.angelavatar.mods.bridge.BridgeManager.sendGameEvent(this.playerId, "chat", data);
+    }
+
     public String getPlayerId() {
         return this.playerId;
     }

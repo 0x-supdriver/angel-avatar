@@ -157,7 +157,10 @@ public final class GameInteractionHelper {
         BlockPos frontFoot = BlockPos.containing(pos.x + dirX * probeDist, Math.floor(pos.y), pos.z + dirZ * probeDist);
         BlockPos frontHead = frontFoot.above();
         BlockPos frontAboveHead = frontHead.above();
-        boolean footBlocked = !level.getBlockState(frontFoot).getCollisionShape(level, frontFoot).isEmpty();
+        var frontFootShape = level.getBlockState(frontFoot).getCollisionShape(level, frontFoot);
+        // 仅当前方格碰撞箱顶面确实高于当前脚底（> pos.y + 0.05）才视为障碍，避免站在半砖/农田/地毯上时把脚下同一格误判为墙而起跳
+        boolean footBlocked = !frontFootShape.isEmpty()
+                && (frontFoot.getY() + frontFootShape.max(net.minecraft.core.Direction.Axis.Y) > pos.y + 0.05D);
         boolean headClear = level.getBlockState(frontHead).getCollisionShape(level, frontHead).isEmpty()
                 && level.getBlockState(frontAboveHead).getCollisionShape(level, frontAboveHead).isEmpty();
         // 仅对可一步跨上的 1 格台阶（高差 0.45~1.35 且前方仍有水平位移）触发路点助跳，

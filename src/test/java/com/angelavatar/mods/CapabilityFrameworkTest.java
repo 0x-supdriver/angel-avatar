@@ -1256,6 +1256,27 @@ public final class CapabilityFrameworkTest {
         var topPath = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.findGridPath(
                 topGrid, 1, 319, 1, 3, 319, 3, 3, false);
         assertTrue(!topPath.isEmpty(), "站在最高层 y=319 时应能正常规划路径");
+
+        // 3. 验证邻近仙人掌（CELL_DANGER）缓冲代价：优先离仙人掌保持 1 格安全距离绕行
+        int cx = 7, cy = 4, cz = 7;
+        byte[] cactusCells = new byte[cx * cy * cz];
+        for (int z = 0; z < cz; z++) {
+            for (int x = 0; x < cx; x++) {
+                cactusCells[(0 * cz + z) * cx + x] = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        // 在 (3, 1, 3) 放仙人掌
+        cactusCells[(1 * cz + 3) * cx + 3] = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_DANGER;
+        cactusCells[(2 * cz + 3) * cx + 3] = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_DANGER;
+        var cactusGrid = new com.angelavatar.mods.capability.modules.LocalAStarPathfinder.VoxelGrid(
+                0, 0, 0, cx, cy, cz, cactusCells);
+        var cactusPath = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.findGridPath(
+                cactusGrid, 1, 1, 3, 5, 1, 3, 3, false);
+        assertTrue(!cactusPath.isEmpty(), "仙人掌障碍应能规划出绕行路径");
+        for (var pt : cactusPath) {
+            boolean touchesCactus = Math.abs(pt.x() - 3) + Math.abs(pt.z() - 3) <= 1;
+            assertTrue(!touchesCactus, "开阔地绕行仙人掌应保持至少 1 格安全缓冲，不应贴边经过 " + pt);
+        }
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {

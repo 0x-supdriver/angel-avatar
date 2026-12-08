@@ -830,11 +830,24 @@ public final class LocalAStarPathfinder {
             VoxelGrid grid, SearchWorkspace ws, int fromId, double tentativeG,
             int nx, int ny, int nz, int gx, int gy, int gz
     ) {
+        // 邻近仙人掌/岩浆/火等危险格时施加安全缓冲代价，优先保持 1 格安全距离绕行，避免拐角擦伤
+        double dangerPenalty = (nx == gx && ny == gy && nz == gz) ? 0.0D : adjacentDangerPenalty(grid, nx, ny, nz);
+        double adjG = tentativeG + dangerPenalty;
         int nId = grid.indexOf(nx, ny, nz);
-        if (tentativeG < ws.getG(nId) - 1.0E-6D) {
-            ws.setG(nId, tentativeG, fromId);
-            ws.heap.push(nId, tentativeG + HEURISTIC_WEIGHT * heuristic(nx, ny, nz, gx, gy, gz));
+        if (adjG < ws.getG(nId) - 1.0E-6D) {
+            ws.setG(nId, adjG, fromId);
+            ws.heap.push(nId, adjG + HEURISTIC_WEIGHT * heuristic(nx, ny, nz, gx, gy, gz));
         }
+    }
+
+    private static double adjacentDangerPenalty(VoxelGrid grid, int x, int y, int z) {
+        if (grid.get(x + 1, y, z) == CELL_DANGER || grid.get(x - 1, y, z) == CELL_DANGER
+                || grid.get(x, y, z + 1) == CELL_DANGER || grid.get(x, y, z - 1) == CELL_DANGER
+                || grid.get(x + 1, y + 1, z) == CELL_DANGER || grid.get(x - 1, y + 1, z) == CELL_DANGER
+                || grid.get(x, y + 1, z + 1) == CELL_DANGER || grid.get(x, y + 1, z - 1) == CELL_DANGER) {
+            return 2.5D;
+        }
+        return 0.0D;
     }
 
     private static List<GridPoint> reconstruct(VoxelGrid grid, int[] parent, int endId, int startId) {

@@ -362,7 +362,21 @@ public final class LocomotionCapabilities {
                 while (idx < waypoints.size()) {
                     Vec3 wp = waypoints.get(idx);
                     double wpDist = Math.hypot(wp.x - player.getX(), wp.z - player.getZ());
-                    if (wpDist <= 0.75D && Math.abs(wp.y - player.getY()) <= 1.2D) {
+                    // 拐角路点（前后方向发生变化）收紧至 0.35 格才推进，避免提前切角擦碰仙人掌或卡墙角
+                    double advanceRadius = 0.65D;
+                    if (idx + 1 < waypoints.size()) {
+                        Vec3 nextWp = waypoints.get(idx + 1);
+                        double prevDx = idx > 0 ? (wp.x - waypoints.get(idx - 1).x) : (wp.x - player.getX());
+                        double prevDz = idx > 0 ? (wp.z - waypoints.get(idx - 1).z) : (wp.z - player.getZ());
+                        double nextDx = nextWp.x - wp.x;
+                        double nextDz = nextWp.z - wp.z;
+                        double dot = prevDx * nextDx + prevDz * nextDz;
+                        double mag = Math.hypot(prevDx, prevDz) * Math.hypot(nextDx, nextDz);
+                        if (mag > 1.0e-4D && (dot / mag) < 0.85D) {
+                            advanceRadius = 0.35D;
+                        }
+                    }
+                    if (wpDist <= advanceRadius && Math.abs(wp.y - player.getY()) <= 1.2D) {
                         idx++;
                     } else {
                         break;
@@ -691,9 +705,13 @@ public final class LocomotionCapabilities {
         private static final String KEY_NEXT_CHECK = "follow_next_check";
         private static final String KEY_PATH_FOLLOWER = "follow_path_follower";
         private static final String KEY_MISSING_TICKS = "follow_missing_ticks";
+        private static final String KEY_TARGET_IS_PLAYER = "follow_target_is_player";
         private static final String KEY_DURATION_EXPIRED = "follow_duration_expired";
         private static final long CHECK_INTERVAL_TICKS = 6L;
-        private static final int MAX_MISSING_TICKS = 200;
+        /** 确认目标玩家离线或跨维度时的快速释放宽限（1 秒，防传送瞬间 1~2 tick 抖动）。 */
+        private static final int FAST_MISSING_TICKS = 20;
+        /** 普通实体脱离加载区块时的宽限（3 秒）。 */
+        private static final int MAX_MISSING_TICKS = 60;
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -702,6 +720,15 @@ public final class LocomotionCapabilities {
             double maxDist = Math.max(minDist + 1.5D, ((Number) args.get("max_dist")).doubleValue());
             boolean sprint = "sprint".equals(args.get("mode"));
             int duration = ((Number) args.get("duration_ticks")).intValue();
+
+            boolean isPlayerTarget = false;
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null) {
+                var srv = player.level().getServer();
+                if (srv != null && srv.getPlayerList().getPlayerByName(target) != null) {
+                    isPlayerTarget = true;
+                }
+            }
 
             task.putState(KEY_TARGET_NAME, target);
             task.putState(KEY_MIN_DIST, minDist);
@@ -712,6 +739,7 @@ public final class LocomotionCapabilities {
             task.putState(KEY_NEXT_CHECK, ctx.gameTime());
             task.putState(KEY_PATH_FOLLOWER, new LocalAStarPathfinder.PathFollower());
             task.putState(KEY_MISSING_TICKS, 0);
+            task.putState(KEY_TARGET_IS_PLAYER, isPlayerTarget);
             return CapabilityResult.accepted(task.uuid(),
                     String.format("开始跟随 %s（迟滞区间 %.1f~%.1f 格）。", target, minDist, maxDist));
         }
@@ -739,14 +767,29 @@ public final class LocomotionCapabilities {
                 player.setSprinting(false);
                 player.setShiftKeyDown(false);
                 task.putState(KEY_CHASING, Boolean.FALSE);
+                var srv = player.level().getServer();
+                var onlinePlayer = (srv != null && targetName != null)
+                        ? srv.getPlayerList().getPlayerByName(targetName)
+                        : null;
+                boolean crossDimension = onlinePlayer != null && onlinePlayer.level() != player.level();
+                boolean playerOffline = onlinePlayer == null
+                        && Boolean.TRUE.equals(task.getState(KEY_TARGET_IS_PLAYER, Boolean.class));
+                int missingLimit = (crossDimension || playerOffline) ? FAST_MISSING_TICKS : MAX_MISSING_TICKS;
                 int missing = Optional.ofNullable(task.getState(KEY_MISSING_TICKS, Integer.class)).orElse(0) + 1;
                 task.putState(KEY_MISSING_TICKS, missing);
-                if (missing >= MAX_MISSING_TICKS) {
+                if (missing >= missingLimit) {
                     onCancel(ctx, task);
-                    task.markFailed("跟随目标已离线或离开当前维度: " + targetName);
+                    String reason = crossDimension
+                            ? ("跟随目标已离开当前维度: " + targetName)
+                            : (playerOffline ? ("跟随目标已离线: " + targetName)
+                                             : ("跟随目标已离线或离开当前维度: " + targetName));
+                    task.markFailed(reason);
                     return true;
                 }
                 return false;
+            }
+            if (targetOpt.get() instanceof net.minecraft.world.entity.player.Player) {
+                task.putState(KEY_TARGET_IS_PLAYER, Boolean.TRUE);
             }
             task.putState(KEY_MISSING_TICKS, 0);
             Entity target = targetOpt.get();
