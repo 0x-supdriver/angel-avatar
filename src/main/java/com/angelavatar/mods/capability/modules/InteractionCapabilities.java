@@ -144,7 +144,7 @@ public final class InteractionCapabilities {
         registry.register(new Capability(
                 ID_KILL_AURA,
                 "kill_aura",
-                "【杀戮光环】原地高速转圈并模拟鼠标连点左键，无差别攻击近战范围内的周围生物（灵感来自B站UP主月影Yancie；严格遵循高版本武器攻击冷却CD结算伤害，连点过快时CD转不出来因此伤害很低——不强，但很好玩；默认不误伤队友假人且遵循 enable_pvp）",
+                "【杀戮光环】发动前会在公屏自动大喊“rua～杀～戮～光～环～”，随后原地高速转圈并模拟鼠标连点左键，无差别攻击近战范围内的周围生物（灵感来自B站UP主月影Yancie；严格遵循高版本武器攻击冷却CD结算伤害，连点过快时CD转不出来因此伤害很低——不强，但很好玩；默认不误伤队友假人且遵循 enable_pvp）",
                 CapabilityChannel.HAND,
                 true,
                 true,
@@ -1094,7 +1094,7 @@ public final class InteractionCapabilities {
             if (server != null) {
                 String speaker = player.getDisplayName().getString();
                 server.getPlayerList().broadcastSystemMessage(
-                        net.minecraft.network.chat.Component.literal("<" + speaker + "> 杀戮光环！"),
+                        net.minecraft.network.chat.Component.literal("<" + speaker + "> rua～杀～戮～光～环～"),
                         false
                 );
             }
