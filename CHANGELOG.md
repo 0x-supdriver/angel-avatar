@@ -20,7 +20,7 @@
   - Added D\*-inspired lookahead waypoint validation (`findFirstBlockedWaypoint`), small-window local obstacle repair (`repairPathAsync`, falling back to full replan only when locally unsolvable), and moving-target tail appending (`appendGoalTailAsync`), cutting main-thread voxel snapshot scanning by 50–70%.
 - **Accurate Multi-Tick Task Failure Reporting (`Task`, `RuntimeContext`, `LocomotionCapabilities`)**:
   - Added `Task.markFailed(String reason)` / `clearFailure()` so multi-tick handlers can explicitly report `FAILED` with a concrete reason and update `CapabilityEntry.lastError`.
-  - Updated `MoveHandler` (stuck for 40 ticks) and `JumpHandler` (timeout) to report `FAILED` with current coordinates/phase instead of misreporting `COMPLETED`, fixing LLM retry loops; `WanderHandler` clears single-leg stuck markers when picking a new point.
+  - Updated `MoveHandler` (stuck for 40 ticks, plus `ARRIVAL_Y_TOLERANCE` vertical check so standing directly beneath/above an unreachable target no longer false-completes) and `JumpHandler` (timeout) to report `FAILED` with current coordinates/phase instead of misreporting `COMPLETED`, fixing LLM retry loops; `WanderHandler` clears single-leg stuck markers when picking a new point.
   - Added `MAX_MISSING_TICKS = 200` (10s) to `FollowHandler` so following an offline or cross-dimension target automatically ends with `FAILED` and releases the `LOCOMOTION` channel.
   - Added `DEBUG` task lifecycle logs (enqueue, start, complete, fail) for non-`IDLE` channels in `RuntimeContext`.
 - **Follow Telemetry Backoff (`TelemetryCollectors`)**:
@@ -49,7 +49,7 @@
   - 吸收 D\*“局部感知 + 增量修复”思路，在 `MoveHandler` / `PathFollower` 中接入前瞻路点校验（`findFirstBlockedWaypoint`）、遇动态障碍小窗局部拼接绕障（`repairPathAsync`，局部无解再回退全图）与追击目标尾部续接（`appendGoalTailAsync`），主线程体素快照扫描量降低 50%~70%。
 - **多 tick 任务失败精准上报（`Task` / `RuntimeContext` / `LocomotionCapabilities`）**：
   - 为 `Task` 新增 `markFailed(String reason)` / `clearFailure()`，支持多 tick 能力显式上报 `FAILED` 原因并更新 `CapabilityEntry.lastError`。
-  - `MoveHandler` 卡死满 40 tick 与 `JumpHandler` 超时中止改为上报 `FAILED` 与当前坐标/阶段，彻底消除“原地卡死却误报 `completed` 诱发 LLM 死循环重试”的问题；`WanderHandler` 单段遇阻换点时自动清除失败标记。
+  - `MoveHandler` 补齐终点 Y 轴高度差校验（避免站在高空/地下不可达目标正下方时误判到达），且卡死满 40 tick 与 `JumpHandler` 超时中止改为上报 `FAILED` 与当前坐标/阶段，彻底消除“原地卡死却误报 `completed` 诱发 LLM 死循环重试”的问题；`WanderHandler` 单段遇阻换点时自动清除失败标记。
   - 为 `FollowHandler` 新增目标丢失上限（`MAX_MISSING_TICKS = 200`，约 10 秒），跟随目标离线或跨维度超时后自动报 `FAILED` 并释放 `LOCOMOTION` 通道。
   - 在 `RuntimeContext` 中为非 `IDLE` 通道补充入队、启动、完成与失败的 `DEBUG` 日志。
 - **跟随遥测退避优化（`TelemetryCollectors`）**：

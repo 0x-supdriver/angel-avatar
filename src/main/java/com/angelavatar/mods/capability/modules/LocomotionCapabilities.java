@@ -36,6 +36,7 @@ public final class LocomotionCapabilities {
     public static final int JUMP = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x06);
 
     private static final double ARRIVAL_EPSILON = 0.35D;
+    private static final double ARRIVAL_Y_TOLERANCE = 1.5D;
     private static final int MAX_STUCK_TICKS = 40;
 
     private LocomotionCapabilities() {
@@ -227,7 +228,8 @@ public final class LocomotionCapabilities {
                 return true;
             }
             double dist = Math.hypot(target.x - player.getX(), target.z - player.getZ());
-            if (dist <= ARRIVAL_EPSILON) {
+            double targetDy = Math.abs(target.y - player.getY());
+            if (dist <= ARRIVAL_EPSILON && targetDy <= ARRIVAL_Y_TOLERANCE) {
                 player.setSprinting(false);
                 player.setShiftKeyDown(false);
                 return true;
@@ -244,7 +246,7 @@ public final class LocomotionCapabilities {
                 double bdx = target.x - boat.getX();
                 double bdz = target.z - boat.getZ();
                 double bDist = Math.hypot(bdx, bdz);
-                if (bDist <= 1.5D) {
+                if (bDist <= 1.5D && Math.abs(target.y - boat.getY()) <= 2.5D) {
                     boat.setInput(false, false, false, false);
                     boat.setPaddleState(false, false);
                     task.putState("boat_delta_rot", 0.0F);
