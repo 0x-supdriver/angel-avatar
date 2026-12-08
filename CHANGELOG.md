@@ -5,6 +5,36 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
 
 ---
 
+## [1.1.2-beta] - 2026-12-08
+
+### English
+
+> Stability & task-runtime patch following `1.1.1-beta` (fully protocol-compatible with existing AstrBot plugins).
+
+#### Fixes & Improvements
+- **Accurate Task Failure Reporting (`Task`, `RuntimeContext`, `LocomotionCapabilities`)**:
+  - Added `Task.markFailed(String reason)` / `clearFailure()` so multi-tick handlers can explicitly report business failures (`CompletedTask.Outcome.FAILED` + reason + `CapabilityEntry.lastError`) without breaking the `CapabilityHandler.tick()` interface.
+  - Updated `MoveHandler` (stuck after 40 ticks) and `JumpHandler` (exceeding `MAX_JUMP_TICKS`) to report `FAILED` with current coordinates/phase instead of silently returning `COMPLETED`, preventing LLM retry loops caused by "completed but unmoved" state mismatches; `WanderHandler` clears single-leg stuck markers so random wandering stays resilient.
+  - Added `MAX_MISSING_TICKS = 200` (10s) to `FollowHandler` so following an offline or cross-dimension player automatically cancels and releases the `LOCOMOTION` channel with a clear `FAILED` reason.
+  - Added `DEBUG` task lifecycle logs (enqueue, start, complete, fail) for non-`IDLE` channels in `RuntimeContext` to aid postmortem tracing.
+- **Follow Telemetry Backoff (`TelemetryCollectors`)**:
+  - Quantized `active_targets` (`pos`, `dist`, `dy`) in `runtime` telemetry to `0.5`-block increments so minor entity jitter no longer blocks exponential telemetry backoff.
+
+### 中文
+
+> 基于 `1.1.1-beta` 的任务运行时与稳定性修复补丁（完全复用现有协议字段，无需插件侧联动更新）。
+
+#### 修复与优化
+- **准确上报多 tick 任务业务失败（`Task` / `RuntimeContext` / `LocomotionCapabilities`）**：
+  - 为 `Task` 新增 `markFailed(String reason)` / `clearFailure()`，在不破坏 `CapabilityHandler.tick()` 签名的前提下支持业务失败显式上报为 `CompletedTask.Outcome.FAILED`（附带失败原因并更新 `CapabilityEntry.lastError`）。
+  - `MoveHandler` 卡死满 `40` tick 与 `JumpHandler` 超时中止时改为上报 `FAILED` 与当前坐标/阶段，彻底消除“原地卡死却误报 `completed` 诱发 LLM 死循环重试”的问题；`WanderHandler` 在单段遇阻换点时自动清除失败标记。
+  - 为 `FollowHandler` 新增目标丢失上限（`MAX_MISSING_TICKS = 200`，约 10 秒），当跟随目标离线或切换维度超时后自动取消并释放 `LOCOMOTION` 通道。
+  - 在 `RuntimeContext` 中为非 `IDLE` 通道补充入队、启动、完成与失败的 `DEBUG` 日志，便于完整回放任务调度流。
+- **跟随遥测退避优化（`TelemetryCollectors`）**：
+  - 将 `runtime` 遥测中 `active_targets` 的 `pos`、`dist`、`dy` 改为 `0.5` 格量化（`roundHalf`），避免目标微小抖动阻止遥测进入指数退避。
+
+---
+
 ## [1.1.1-beta] - 2026-12-07
 
 ### English
