@@ -79,9 +79,12 @@ public final class RuntimeContext {
 
     /**
      * 统一收口任务终态：写入 {@code doneTaskQ}，并按 {@link CapabilityHandler#shouldNotifyOnFinish} 决定是否触发统一结束事件。
+     * <p>注意：{@link CapabilityChannel#IDLE} 通道（如后台空闲小动作）有意在 {@code recordDone} 之前直接短路，
+     * 既不写入 {@code doneTaskQ} 也不发结束事件，避免低优先级后台空闲动作污染给 LLM 的完成队列。</p>
      */
     private void finishAndNotify(Capability cap, Task task, CompletedTask.Outcome outcome,
                                  long tick, String reason, CapabilitySet set, AvatarRuntimeContext ctx) {
+        // IDLE 通道对 LLM 透明：有意跳过 doneTaskQ 记录与事件通知（非漏写）
         if (cap != null && cap.channel() == CapabilityChannel.IDLE) {
             return;
         }
