@@ -52,6 +52,11 @@ public final class CapabilitySet {
         return runtime;
     }
 
+    /** 注册任务结束事件统一监听器（透传至底层 {@link RuntimeContext}）。 */
+    public void setTaskFinishListener(TaskFinishListener listener) {
+        this.runtime.setTaskFinishListener(listener);
+    }
+
     public Optional<CapabilityEntry> entry(int capabilityId) {
         return Optional.ofNullable(entries.get(capabilityId));
     }

@@ -90,7 +90,8 @@ public final class CapabilityFrameworkTest {
         testProtectedTaskQueueFifoAndCooldownQueue();
         testTickMarkedFailureRecordsFailedOutcome();
         testLocalAStarRepairPathAndTailAppend();
-        System.out.println("ALL 25 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testTaskFinishNotificationAndFollowTimeout();
+        System.out.println("ALL 26 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -1042,6 +1043,92 @@ public final class CapabilityFrameworkTest {
         var extEnd = extended.get(extended.size() - 1);
         assertTrue(Math.hypot(extEnd.x() - newGoal.x(), extEnd.z() - newGoal.z()) <= 1.6D,
                 "尾部续接末端应抵达新目标附近");
+    }
+
+    private static void testTaskFinishNotificationAndFollowTimeout() {
+        // 1. 验证默认静默 + 自定义 opt-in 上报（核心字段不可被覆盖）
+        CapabilityRegistry customReg = new CapabilityRegistry();
+        int capSilent = CapabilityId.encode(CapabilityId.MODULE_CORE, 0x0A);
+        int capNotify = CapabilityId.encode(CapabilityId.MODULE_CORE, 0x0B);
+
+        customReg.register(new Capability(
+                capSilent, "silent_task", "默认静默任务", CapabilityChannel.HAND, true, true, 0, List.of(),
+                (ctx, task, args) -> CapabilityResult.success("ok")));
+        customReg.register(new Capability(
+                capNotify, "notify_task", "显式开启结束上报的任务", CapabilityChannel.HAND, true, true, 0, List.of(),
+                new CapabilityHandler() {
+                    @Override
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        return CapabilityResult.success("ok");
+                    }
+
+                    @Override
+                    public boolean shouldNotifyOnFinish(Task task, com.angelavatar.mods.capability.CompletedTask completedTask) {
+                        return completedTask.outcome() == com.angelavatar.mods.capability.CompletedTask.Outcome.COMPLETED;
+                    }
+
+                    @Override
+                    public Map<String, Object> buildFinishEventData(AvatarRuntimeContext ctx, Task task,
+                                                                    com.angelavatar.mods.capability.CompletedTask completedTask) {
+                        return Map.of("action", "should_not_override", "detail", "done_ok");
+                    }
+                }));
+
+        CapabilitySet customSet = new CapabilitySet("p_notify", customReg);
+        java.util.List<Map<String, Object>> customEvents = new java.util.ArrayList<>();
+        customSet.setTaskFinishListener((pid, cap, task, completed, data) -> customEvents.add(data));
+        FakeContext customCtx = new FakeContext("p_notify", customSet, 10L);
+
+        customSet.execute(capSilent, Map.of(), customCtx, 0L, 0L);
+        assertEq(0, customEvents.size(), "默认能力结束应静默，不触发 TaskFinishListener");
+
+        customSet.execute(capNotify, Map.of(), customCtx, 0L, 0L);
+        assertEq(1, customEvents.size(), "声明 shouldNotifyOnFinish=true 的能力应触发 1 次通知");
+        assertEq("notify_task", customEvents.get(0).get("action"), "核心字段 action 不应被扩展数据覆盖");
+        assertEq("completed", customEvents.get(0).get("status"), "状态字段应为小写 completed");
+        assertEq("done_ok", customEvents.get(0).get("detail"), "应保留处理器附加的扩展字段");
+
+        // 2. 验证内置 follow：duration_ticks 到期 & 外部 timeout_ticks 到期均上报，手动取消静默
+        CapabilityRegistry builtinReg = new CapabilityRegistry();
+        BuiltinCapabilities.registerAll(builtinReg);
+        CapabilitySet followSet = new CapabilitySet("p_follow", builtinReg);
+        java.util.List<Map<String, Object>> followEvents = new java.util.ArrayList<>();
+        followSet.setTaskFinishListener((pid, cap, task, completed, data) -> followEvents.add(data));
+        FakeContext followCtx = new FakeContext("p_follow", followSet, 100L);
+
+        // 2a. duration_ticks 自然到期 -> 触发上报
+        followSet.executeByAction("follow", Map.of("target", "Steve", "duration_ticks", 20), followCtx);
+        followCtx.setGameTime(119L);
+        followSet.tick(119L, followCtx);
+        assertEq(0, followEvents.size(), "follow 未到 duration_ticks 前不应触发结束通知");
+        followCtx.setGameTime(120L);
+        followSet.tick(120L, followCtx);
+        assertEq(1, followEvents.size(), "follow duration_ticks 自然到期应触发 1 次结束通知");
+        Map<String, Object> ev1 = followEvents.get(0);
+        assertEq("follow", ev1.get("action"), "事件 action 应为 follow");
+        assertEq("completed", ev1.get("status"), "duration_ticks 到期状态应为 completed");
+        assertEq("timeout", ev1.get("finish_cause"), "finish_cause 应为 timeout");
+        assertEq("Steve", ev1.get("target"), "应附带跟随目标名 Steve");
+        assertEq(20, ev1.get("duration_ticks"), "应附带 duration_ticks");
+        assertTrue(String.valueOf(ev1.get("text")).contains("Steve"), "text 摘要应包含目标名");
+
+        // 2b. 外部 timeout_ticks 到期 -> 触发上报
+        followCtx.setGameTime(200L);
+        followSet.executeByAction("follow", Map.of("target", "Alex", "timeout_ticks", 15), followCtx);
+        followCtx.setGameTime(215L);
+        followSet.tick(215L, followCtx);
+        assertEq(2, followEvents.size(), "follow 外部 timeout_ticks 到期应触发结束通知");
+        Map<String, Object> ev2 = followEvents.get(1);
+        assertEq("follow", ev2.get("action"), "外部超时事件 action 应为 follow");
+        assertEq("timeout", ev2.get("status"), "外部超时状态应为 timeout");
+        assertEq("timeout", ev2.get("finish_cause"), "外部超时 finish_cause 应为 timeout");
+        assertEq("Alex", ev2.get("target"), "外部超时应附带跟随目标名 Alex");
+
+        // 2c. 手动取消 follow -> 静默，不触发通知
+        followCtx.setGameTime(300L);
+        followSet.executeByAction("follow", Map.of("target", "Herobrine"), followCtx);
+        followSet.stopByAction("follow", followCtx);
+        assertEq(2, followEvents.size(), "手动取消 follow 应静默，不新增结束通知");
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {

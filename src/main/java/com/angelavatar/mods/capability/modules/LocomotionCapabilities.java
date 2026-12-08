@@ -14,6 +14,7 @@ import com.angelavatar.mods.capability.CapabilityHandler;
 import com.angelavatar.mods.capability.CapabilityId;
 import com.angelavatar.mods.capability.CapabilityRegistry;
 import com.angelavatar.mods.capability.CapabilityResult;
+import com.angelavatar.mods.capability.CompletedTask;
 import com.angelavatar.mods.capability.ParamSchema;
 import com.angelavatar.mods.capability.Task;
 import com.angelavatar.mods.entity.AngelFakePlayer;
@@ -509,6 +510,7 @@ public final class LocomotionCapabilities {
         private static final String KEY_NEXT_CHECK = "follow_next_check";
         private static final String KEY_PATH_FOLLOWER = "follow_path_follower";
         private static final String KEY_MISSING_TICKS = "follow_missing_ticks";
+        private static final String KEY_DURATION_EXPIRED = "follow_duration_expired";
         private static final long CHECK_INTERVAL_TICKS = 6L;
         private static final int MAX_MISSING_TICKS = 200;
 
@@ -537,6 +539,7 @@ public final class LocomotionCapabilities {
         public boolean tick(AvatarRuntimeContext ctx, Task task) {
             Long endTick = task.getState(KEY_END_TICK, Long.class);
             if (endTick != null && endTick > 0L && ctx.gameTime() >= endTick) {
+                task.putState(KEY_DURATION_EXPIRED, Boolean.TRUE);
                 onCancel(ctx, task);
                 return true;
             }
@@ -611,6 +614,33 @@ public final class LocomotionCapabilities {
                 player.setShiftKeyDown(false);
                 player.setDeltaMovement(Vec3.ZERO);
             }
+        }
+
+        @Override
+        public boolean shouldNotifyOnFinish(Task task, CompletedTask completedTask) {
+            // 仅在自然超时结束（duration_ticks 到期或外部 timeout_ticks/end_time 到期）时通知假人重新决策；
+            // 被抢占、手动 stop、死亡等取消路径保持静默。
+            return completedTask.outcome() == CompletedTask.Outcome.TIMEOUT
+                    || (completedTask.outcome() == CompletedTask.Outcome.COMPLETED
+                        && Boolean.TRUE.equals(task.getState(KEY_DURATION_EXPIRED, Boolean.class)));
+        }
+
+        @Override
+        public Map<String, Object> buildFinishEventData(AvatarRuntimeContext ctx, Task task, CompletedTask completedTask) {
+            Map<String, Object> extra = new java.util.LinkedHashMap<>();
+            String target = task.getState(KEY_TARGET_NAME, String.class);
+            if (target != null && !target.isBlank()) {
+                extra.put("target", target);
+            }
+            Object rawDuration = task.args().get("duration_ticks");
+            if (rawDuration instanceof Number n && n.intValue() > 0) {
+                extra.put("duration_ticks", n.intValue());
+            }
+            extra.put("finish_cause", "timeout");
+            extra.put("text", target != null && !target.isBlank()
+                    ? "跟随 " + target + " 的定时已到，已自动停止跟随，可自行决定是否继续跟随或切换其他行动。"
+                    : "跟随定时已到，已自动停止跟随，可自行决定是否继续跟随或切换其他行动。");
+            return extra;
         }
     }
 

@@ -32,4 +32,23 @@ public interface CapabilityHandler {
     /** 任务被外部 {@code stop}、同通道抢占或到达 {@code end_time} 强制终止时触发的清理钩子。 */
     default void onCancel(AvatarRuntimeContext ctx, Task task) {
     }
+
+    /**
+     * 判断任务进入终态时是否需要通过统一任务结束事件接口（{@code task_finished}）主动通知外部代理。
+     *
+     * <p>默认返回 {@code false}（静默结束，仅写入 {@code runtime.done} 状态快照）。
+     * 仅需要主动唤醒假人重新决策的原语才应重写此方法，并可按 {@link CompletedTask#outcome()} 精细过滤。
+     */
+    default boolean shouldNotifyOnFinish(Task task, CompletedTask completedTask) {
+        return false;
+    }
+
+    /**
+     * 当 {@link #shouldNotifyOnFinish(Task, CompletedTask)} 返回 {@code true} 时，
+     * 附加该原语特有的事件上下文字段（例如目标名、人类可读摘要 {@code text} 等）。
+     * 核心字段（{@code action}、{@code task_id}、{@code status}、{@code tick}、{@code reason}）由运行时统一填充。
+     */
+    default Map<String, Object> buildFinishEventData(AvatarRuntimeContext ctx, Task task, CompletedTask completedTask) {
+        return Map.of();
+    }
 }

@@ -42,6 +42,8 @@ public class AngelFakePlayer extends ServerPlayer {
         this.playerId = playerId;
         this.displayName = (displayName == null || displayName.isBlank()) ? playerId : displayName;
         this.capabilitySet = new CapabilitySet(playerId, CapabilityRegistry.global());
+        this.capabilitySet.setTaskFinishListener((pid, capability, task, completed, eventData) ->
+                com.angelavatar.mods.bridge.BridgeManager.sendGameEvent(pid, "task_finished", eventData));
         this.seenCredits = true;
     }
 

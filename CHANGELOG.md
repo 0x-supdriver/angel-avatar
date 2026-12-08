@@ -24,6 +24,9 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Adopted D\*-inspired local awareness & incremental repair: lightweight lookahead waypoint validation (`findFirstBlockedWaypoint`) triggers small-window local patch replanning (`repairPathAsync`, falling back to full replan only when the local window has no solution) and moving-target tail appending (`appendGoalTailAsync`) in `PathFollower`, cutting main-thread voxel snapshot scanning by 50–70%.
 - **New Playful Attack Primitive: `kill_aura` (`InteractionCapabilities`)**:
   - Added `0x36` `kill_aura` (inspired by Bilibili creator 月影Yancie): spins rapidly in place and simulates a left-click auto-clicker swinging indiscriminately at mobs within vanilla melee reach (default 10 CPS / 2-tick interval, no teammate friendly-fire, respects `enable_pvp`). Strictly follows modern Minecraft weapon cooldown (empty swings also reset the attack ticker) — not strong, just hilarious.
+- **Unified Opt-In Task Finish Event (`TaskFinishListener`, `CapabilityHandler`, `RuntimeContext`, `LocomotionCapabilities`)**:
+  - Added `TaskFinishListener` and `CapabilityHandler.shouldNotifyOnFinish(...)` / `buildFinishEventData(...)` (default silent: `false`) so `RuntimeContext` can emit unified `task_finished` game events via `BridgeManager.sendGameEvent` only for capabilities/outcomes that need active agent re-decision.
+  - Enabled `task_finished` reporting for `follow` natural timeout endings (`duration_ticks` expiry and external `timeout_ticks`/`end_time` expiry), including `target`, `duration_ticks`, `finish_cause="timeout"`, and a readable `text` summary so the avatar can decide whether to continue following, while keeping cancellation/preemption silent.
 
 ### 中文
 
@@ -32,6 +35,9 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
 #### 修复与优化
 - **新增整活攻击原语 `kill_aura`（杀戮光环，`InteractionCapabilities`）**：
   - 新增 `0x36` `kill_aura`（灵感来自 B 站 UP 主月影Yancie）：假人原地高速转圈并模拟鼠标连点左键（默认每 2 tick 点一次，对多人服负载极低），无差别攻击原版近战触及范围内的周围生物（不误伤队友假人、遵循 `enable_pvp`）；严格遵循高版本武器攻击冷却 CD 结算（挥空同样重置冷却），连点时 CD 转不出来——不强，但很好玩。
+- **统一任务结束事件接口（`TaskFinishListener` / `CapabilityHandler` / `RuntimeContext` / `LocomotionCapabilities`）**：
+  - 新增 `TaskFinishListener` 与 `CapabilityHandler.shouldNotifyOnFinish(...)` / `buildFinishEventData(...)` 默认静默钩子，在 `RuntimeContext` 统一收口任务终态并按需通过 `BridgeManager.sendGameEvent(..., "task_finished", data)` 主动上报（绝大多数任务默认静默结束，仅写入 `runtime.done`）。
+  - 为 `follow` 原语的自然超时结束（`duration_ticks` 到期与外部 `timeout_ticks` / `end_time` 超时）接入 `task_finished` 主动通知（附带 `target`、`duration_ticks`、`finish_cause="timeout"` 与 `text` 提示），让假人可自行决定是否继续跟随；被抢占或手动取消仍保持静默。
 - **准确上报多 tick 任务业务失败（`Task` / `RuntimeContext` / `LocomotionCapabilities`）**：
   - 为 `Task` 新增 `markFailed(String reason)` / `clearFailure()`，在不破坏 `CapabilityHandler.tick()` 签名的前提下支持业务失败显式上报为 `CompletedTask.Outcome.FAILED`（附带失败原因并更新 `CapabilityEntry.lastError`）。
   - `MoveHandler` 卡死满 `40` tick 与 `JumpHandler` 超时中止时改为上报 `FAILED` 与当前坐标/阶段，彻底消除“原地卡死却误报 `completed` 诱发 LLM 死循环重试”的问题；`WanderHandler` 在单段遇阻换点时自动清除失败标记。

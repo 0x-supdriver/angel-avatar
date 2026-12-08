@@ -8,6 +8,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,6 +33,16 @@ public final class RuntimeContext {
     private final LinkedList<Task> taskQ = new LinkedList<>();
     private final List<Task> curTaskQ = new ArrayList<>();
     private final Deque<CompletedTask> doneTaskQ = new ArrayDeque<>();
+    private TaskFinishListener taskFinishListener;
+
+    /** 注册任务结束事件统一监听器（仅对 {@link CapabilityHandler#shouldNotifyOnFinish} 返回 true 的任务触发）。 */
+    public void setTaskFinishListener(TaskFinishListener listener) {
+        this.taskFinishListener = listener;
+    }
+
+    public TaskFinishListener taskFinishListener() {
+        return taskFinishListener;
+    }
 
     public List<Task> taskQueue() {
         return Collections.unmodifiableList(taskQ);
@@ -56,12 +67,60 @@ public final class RuntimeContext {
         return drained;
     }
 
-    private void recordDone(String actionName, CompletedTask.Outcome outcome, long tick, String reason) {
+    private CompletedTask recordDone(String actionName, CompletedTask.Outcome outcome, long tick, String reason) {
         if (doneTaskQ.size() >= MAX_DONE_QUEUE_SIZE) {
             doneTaskQ.pollFirst();
         }
         String compactReason = outcome == CompletedTask.Outcome.FAILED ? reason : "";
-        doneTaskQ.addLast(new CompletedTask(actionName, outcome, tick, compactReason));
+        CompletedTask completed = new CompletedTask(actionName, outcome, tick, compactReason);
+        doneTaskQ.addLast(completed);
+        return completed;
+    }
+
+    /**
+     * 统一收口任务终态：写入 {@code doneTaskQ}，并按 {@link CapabilityHandler#shouldNotifyOnFinish} 决定是否触发统一结束事件。
+     */
+    private void finishAndNotify(Capability cap, Task task, CompletedTask.Outcome outcome,
+                                 long tick, String reason, CapabilitySet set, AvatarRuntimeContext ctx) {
+        if (cap != null && cap.channel() == CapabilityChannel.IDLE) {
+            return;
+        }
+        String actionName = cap != null ? cap.name() : resolveActionName(task.capabilityId(), set.registry());
+        CompletedTask completed = recordDone(actionName, outcome, tick, reason);
+        TaskFinishListener listener = this.taskFinishListener;
+        if (cap == null || listener == null) {
+            return;
+        }
+        try {
+            if (!cap.handler().shouldNotifyOnFinish(task, completed)) {
+                return;
+            }
+            Map<String, Object> data = buildFinishEventPayload(cap, task, completed, ctx);
+            listener.onTaskFinished(set.ownerPlayerId(), cap, task, completed, data);
+        } catch (RuntimeException e) {
+            LOGGER.warn("假人 {} 能力 {} 任务结束事件通知异常：{}", set.ownerPlayerId(), cap.name(), e.toString());
+        }
+    }
+
+    private static Map<String, Object> buildFinishEventPayload(Capability cap, Task task,
+                                                               CompletedTask completed, AvatarRuntimeContext ctx) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("action", completed.action());
+        data.put("task_id", task.uuid().toString());
+        data.put("status", completed.outcome().name().toLowerCase(Locale.ROOT));
+        data.put("tick", completed.finishedTick());
+        if (!completed.reason().isEmpty()) {
+            data.put("reason", completed.reason());
+        }
+        Map<String, Object> extra = cap.handler().buildFinishEventData(ctx, task, completed);
+        if (extra != null && !extra.isEmpty()) {
+            for (Map.Entry<String, Object> entry : extra.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    data.putIfAbsent(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+        return data;
     }
 
     private static String resolveActionName(int capabilityId, CapabilityRegistry registry) {
@@ -141,9 +200,7 @@ public final class RuntimeContext {
                 task.setState(Task.State.IDLE);
                 runningIt.remove();
                 finishEntry(set, cap, gameTime, false, null);
-                if (cap.channel() != CapabilityChannel.IDLE) {
-                    recordDone(cap.name(), CompletedTask.Outcome.TIMEOUT, gameTime, "");
-                }
+                finishAndNotify(cap, task, CompletedTask.Outcome.TIMEOUT, gameTime, "", set, ctx);
                 continue;
             }
             // 正常 tick 推进
@@ -155,15 +212,15 @@ public final class RuntimeContext {
                     if (task.isFailed()) {
                         String reason = task.failureReason();
                         finishEntry(set, cap, gameTime, true, reason);
+                        finishAndNotify(cap, task, CompletedTask.Outcome.FAILED, gameTime, reason, set, ctx);
                         if (cap.channel() != CapabilityChannel.IDLE) {
-                            recordDone(cap.name(), CompletedTask.Outcome.FAILED, gameTime, reason);
                             LOGGER.debug("假人 {} 任务 {} ({}) 失败结束：{}",
                                     set.ownerPlayerId(), task.uuid(), cap.name(), reason);
                         }
                     } else {
                         finishEntry(set, cap, gameTime, false, null);
+                        finishAndNotify(cap, task, CompletedTask.Outcome.COMPLETED, gameTime, "", set, ctx);
                         if (cap.channel() != CapabilityChannel.IDLE) {
-                            recordDone(cap.name(), CompletedTask.Outcome.COMPLETED, gameTime, "");
                             LOGGER.debug("假人 {} 任务 {} ({}) 完成",
                                     set.ownerPlayerId(), task.uuid(), cap.name());
                         }
@@ -175,7 +232,7 @@ public final class RuntimeContext {
                 task.setState(Task.State.IDLE);
                 runningIt.remove();
                 finishEntry(set, cap, gameTime, true, e.getMessage());
-                recordDone(cap.name(), CompletedTask.Outcome.FAILED, gameTime, e.getMessage());
+                finishAndNotify(cap, task, CompletedTask.Outcome.FAILED, gameTime, e.getMessage(), set, ctx);
             }
         }
 
@@ -188,8 +245,8 @@ public final class RuntimeContext {
             if (task.startTime() > 0 && gameTime > task.startTime()) {
                 pendingIt.remove();
                 queueChanged = true;
-                recordDone(resolveActionName(task.capabilityId(), set.registry()),
-                        CompletedTask.Outcome.SKIPPED, gameTime, "");
+                Capability skippedCap = set.registry().findById(task.capabilityId()).orElse(null);
+                finishAndNotify(skippedCap, task, CompletedTask.Outcome.SKIPPED, gameTime, "", set, ctx);
                 continue;
             }
             Capability cap = set.registry().findById(task.capabilityId()).orElse(null);
@@ -226,29 +283,29 @@ public final class RuntimeContext {
     /** 中止指定能力 ID 的所有运行中与排队中任务。 */
     public int stopByCapability(int capabilityId, CapabilitySet set, AvatarRuntimeContext ctx) {
         int stopped = 0;
-        String actionName = resolveActionName(capabilityId, set.registry());
+        Capability cap = set.registry().findById(capabilityId).orElse(null);
         Iterator<Task> runningIt = curTaskQ.iterator();
         while (runningIt.hasNext()) {
             Task task = runningIt.next();
             if (task.capabilityId() == capabilityId) {
-                Capability cap = set.registry().findById(capabilityId).orElse(null);
                 if (cap != null) {
                     safeCancel(cap, task, ctx);
                     finishEntry(set, cap, ctx.gameTime(), false, null);
                 }
                 task.setState(Task.State.IDLE);
                 runningIt.remove();
-                recordDone(actionName, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "");
+                finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "", set, ctx);
                 stopped++;
             }
         }
         Iterator<Task> pendingIt = taskQ.iterator();
         boolean queueChanged = false;
         while (pendingIt.hasNext()) {
-            if (pendingIt.next().capabilityId() == capabilityId) {
+            Task pending = pendingIt.next();
+            if (pending.capabilityId() == capabilityId) {
                 pendingIt.remove();
                 queueChanged = true;
-                recordDone(actionName, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "");
+                finishAndNotify(cap, pending, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "", set, ctx);
                 stopped++;
             }
         }
@@ -262,22 +319,23 @@ public final class RuntimeContext {
     public int stopAll(CapabilitySet set, AvatarRuntimeContext ctx) {
         int stopped = curTaskQ.size() + taskQ.size();
         long now = ctx.gameTime();
-        for (Task task : new ArrayList<>(curTaskQ)) {
+        List<Task> runningSnapshot = new ArrayList<>(curTaskQ);
+        List<Task> pendingSnapshot = new ArrayList<>(taskQ);
+        curTaskQ.clear();
+        taskQ.clear();
+        for (Task task : runningSnapshot) {
             Capability cap = set.registry().findById(task.capabilityId()).orElse(null);
             if (cap != null) {
                 safeCancel(cap, task, ctx);
                 finishEntry(set, cap, now, false, null);
             }
             task.setState(Task.State.IDLE);
-            recordDone(resolveActionName(task.capabilityId(), set.registry()),
-                    CompletedTask.Outcome.CANCELLED, now, "");
+            finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, now, "", set, ctx);
         }
-        for (Task task : taskQ) {
-            recordDone(resolveActionName(task.capabilityId(), set.registry()),
-                    CompletedTask.Outcome.CANCELLED, now, "");
+        for (Task task : pendingSnapshot) {
+            Capability cap = set.registry().findById(task.capabilityId()).orElse(null);
+            finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, now, "", set, ctx);
         }
-        curTaskQ.clear();
-        taskQ.clear();
         return stopped;
     }
 
@@ -300,7 +358,7 @@ public final class RuntimeContext {
             } else if (result.status() == CapabilityResult.Status.SUCCESS) {
                 task.setState(Task.State.IDLE);
                 finishEntry(set, capability, now, false, null);
-                recordDone(capability.name(), CompletedTask.Outcome.COMPLETED, now, "");
+                finishAndNotify(capability, task, CompletedTask.Outcome.COMPLETED, now, "", set, ctx);
                 if (capability.channel() != CapabilityChannel.IDLE) {
                     LOGGER.debug("假人 {} 任务 {} ({}) 即时完成",
                             set.ownerPlayerId(), task.uuid(), capability.name());
@@ -308,7 +366,7 @@ public final class RuntimeContext {
             } else if (result.status() == CapabilityResult.Status.FAILED) {
                 task.setState(Task.State.IDLE);
                 finishEntry(set, capability, now, true, result.message());
-                recordDone(capability.name(), CompletedTask.Outcome.FAILED, now, result.message());
+                finishAndNotify(capability, task, CompletedTask.Outcome.FAILED, now, result.message(), set, ctx);
                 if (capability.channel() != CapabilityChannel.IDLE) {
                     LOGGER.debug("假人 {} 任务 {} ({}) 启动失败：{}",
                             set.ownerPlayerId(), task.uuid(), capability.name(), result.message());
@@ -318,7 +376,7 @@ public final class RuntimeContext {
         } catch (RuntimeException e) {
             LOGGER.warn("假人 {} 能力 {} 启动异常：{}", set.ownerPlayerId(), capability.name(), e.toString());
             finishEntry(set, capability, now, true, e.getMessage());
-            recordDone(capability.name(), CompletedTask.Outcome.FAILED, now, e.getMessage());
+            finishAndNotify(capability, task, CompletedTask.Outcome.FAILED, now, e.getMessage(), set, ctx);
             return CapabilityResult.failed("执行异常: " + e.getMessage());
         }
     }
@@ -370,10 +428,7 @@ public final class RuntimeContext {
             finishEntry(set, cap, ctx.gameTime(), false, null);
         }
         task.setState(Task.State.IDLE);
-        if (cap == null || cap.channel() != CapabilityChannel.IDLE) {
-            recordDone(resolveActionName(task.capabilityId(), set.registry()),
-                    CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "");
-        }
+        finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "", set, ctx);
         LOGGER.debug("假人 {} 任务 {} 已取消：{}", set.ownerPlayerId(), task.uuid(), reason);
     }
 
