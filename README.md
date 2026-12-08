@@ -37,6 +37,10 @@ python3 scripts/test_server_v02.py --groups all
 
 更多文档见 [命令手册](./docs/命令手册.md)、[第三方 AI 接入指南](./docs/AI_INTEGRATION_GUIDE.md)、[版本手册](./docs/版本手册.md)、[服务端自动化测试指南](./docs/服务端自动化测试指南.md) 与 [模组介绍](./docs/MOD_DESCRIPTION.md)。
 
+## 致谢
+
+感谢 **Alan Becker（艾伦·贝克尔）** 及其创作的系列动画 **《火柴人 VS 我的世界》（*Animation vs. Minecraft*）**，为本模组中假人的动作表现与互动细节提供了重要灵感。
+
 ## 免责声明
 
 本项目（AngelAvatar / 天使化身）为独立设计与实现的开源项目。尽管在“让 AI 伙伴进入 Minecraft 一同游玩”这一方向上与 **Numen** 等同类项目有相似之处，但本项目在整体架构、通信协议、假人实体机制与本地行为实现上均与 Numen 项目完全不同，代码均为独立编写，不存在任何抄袭或搬运行为。
