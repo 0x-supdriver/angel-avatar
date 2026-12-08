@@ -607,6 +607,158 @@ def run_n8(h: "Harness"):
     return None, f"已发送 /msg {tag}；docker 不可用，无法自动确认，需看 AI 是否收到私聊"
 
 
+# --- S/K 组：1.1.2-beta 增量（举盾、杀戮光环配置） -----------------------
+def _mainhand_sword(h: "Harness"):
+    h.cmd(f"item replace entity {AVATAR} weapon.mainhand with minecraft:netherite_sword")
+    h.cmd(f"effect give {AVATAR} minecraft:instant_health 1 10")
+
+
+def _shield_count(h: "Harness") -> int:
+    inv = h.cmd(f"data get entity {AVATAR} Inventory")
+    return inv.count('id: "minecraft:shield"')
+
+
+def prep_s1(h: "Harness"):
+    h.cmd(f"angela set {AVATAR} stop_all act")
+    h.cmd("kill @e[type=!minecraft:player,x=0,y=70,z=0,distance=..20]")
+    h.cmd(f"tp {AVATAR} 2.5 81 4.5 0 0")
+    h.cmd(f"clear {AVATAR} minecraft:shield")
+    h.cmd(f"give {AVATAR} minecraft:shield 3")
+    _mainhand_sword(h)
+    time.sleep(0.4)
+
+
+def run_s1(h: "Harness"):
+    before = _shield_count(h)
+    h.cmd(f"angela set {AVATAR} shield_block act duration_ticks=120")
+    time.sleep(0.8)
+    st = _state(_status(h, "shield_block"))
+    after = _shield_count(h)
+    time.sleep(7.0)
+    st_end = _state(_status(h, "shield_block"))
+    equipped = before - after == 1
+    ok = st == "RUNNING" and equipped and st_end == "IDLE"
+    return ok, (f"举盾中={st}，主背包盾牌 {before}→{after}（应少 1 面，自动进副手），"
+                f"6 秒后={st_end}；副手举盾动作需客户端目视")
+
+
+def prep_s2(h: "Harness"):
+    h.cmd(f"angela set {AVATAR} stop_all act")
+    h.cmd("kill @e[type=!minecraft:player,x=0,y=70,z=0,distance=..20]")
+    h.cmd(f"tp {AVATAR} 2.5 81 4.5 0 0")
+    h.cmd(f"clear {AVATAR} minecraft:shield")
+    h.cmd(f"give {AVATAR} minecraft:shield 3")
+    _mainhand_sword(h)
+    h.cmd('summon minecraft:husk 8.5 81 4.5 {Tags:["sbdummy"],CustomName:\'"SBDummy"\','
+          'CustomNameVisible:1b,NoAI:1b,Silent:1b,PersistenceRequired:1b}')
+    time.sleep(0.4)
+
+
+def run_s2(h: "Harness"):
+    st0 = h.cmd(f"angela set {AVATAR} shield_block act target=SBDummy duration_ticks=200 stop_on_hit=true")
+    time.sleep(0.9)
+    st = _state(_status(h, "shield_block"))
+    yaw_east = h.rotation(AVATAR)
+    h.cmd("tp @e[type=minecraft:husk,tag=sbdummy,limit=1] 2.5 81 10.5")
+    time.sleep(1.0)
+    yaw_south = h.rotation(AVATAR)
+    hp0 = h.health(AVATAR)
+    dmg = h.cmd(f"damage {AVATAR} 5 minecraft:mob_attack by "
+                f"@e[type=minecraft:husk,tag=sbdummy,limit=1]")
+    time.sleep(0.3)
+    st_hit = _state(_status(h, "shield_block"))
+    for _ in range(4):
+        time.sleep(0.25)
+        st_hit = _state(_status(h, "shield_block"))
+        if st_hit == "IDLE":
+            break
+    hp1 = h.health(AVATAR)
+    h.cmd(f"angela set {AVATAR} stop_all act")
+    aimed_east = yaw_east is not None and abs(((yaw_east + 90.0 + 180.0) % 360.0) - 180.0) < 25.0
+    aimed_south = yaw_south is not None and abs(((yaw_south + 180.0) % 360.0) - 180.0) < 25.0
+    blocked = hp0 is not None and hp1 is not None and abs(hp0 - hp1) < 0.01
+    ended = st_hit in ("IDLE", "COOLDOWN")
+    ok = ("已举盾" in st0) and st == "RUNNING" and aimed_east and aimed_south and blocked and ended
+    return ok, (f"举盾={st}，面向东 yaw={yaw_east}，目标南移后 yaw={yaw_south}，"
+                f"格挡后 HP {hp0}→{hp1}（应不变），stop_on_hit 结束态={st_hit}；"
+                f"盾牌举起/平滑转身需客户端目视")
+
+
+def prep_k1(h: "Harness"):
+    h.cmd("angela config set enable_pvp false")
+    h.cmd(f"angela set {AVATAR} stop_all act")
+    h.cmd(f"tp {TARGET_AVATAR} 100.5 81 100.5 0 0")
+    h.cmd("kill @e[type=!minecraft:player,x=0,y=70,z=0,distance=..20]")
+    h.cmd(f"tp {AVATAR} 2.5 81 4.5 0 0")
+    h.cmd(f"clear {AVATAR}")
+    _mainhand_sword(h)
+    h.cmd('summon minecraft:husk 4.0 81 4.5 {Tags:["kadummy"],CustomName:\'"KADummy"\','
+          'CustomNameVisible:1b,NoAI:1b,Silent:1b,PersistenceRequired:1b}')
+    h.cmd("attribute @e[type=minecraft:husk,tag=kadummy,limit=1] minecraft:max_health base set 500")
+    h.cmd("data merge entity @e[type=minecraft:husk,tag=kadummy,limit=1] {Health:500f}")
+    time.sleep(0.5)
+
+
+def _ka_damage(h: "Harness") -> tuple:
+    hp = h.health("@e[type=minecraft:husk,tag=kadummy,limit=1]")
+    if hp is None:
+        # health() 只认具名实体；直接读选择器
+        r = h.cmd("data get entity @e[type=minecraft:husk,tag=kadummy,limit=1] Health")
+        m = re.search(r":\s*([\d.]+)f", r)
+        hp = float(m.group(1)) if m else None
+    dmg = 500.0 - hp if hp is not None else None
+    return hp, dmg
+
+
+def run_k1(h: "Harness"):
+    yaw0 = h.rotation(AVATAR)
+    start = h.cmd(f"angela set {AVATAR} kill_aura act duration_ticks=100")
+    for _ in range(13):
+        time.sleep(0.5)
+    yaw1 = h.rotation(AVATAR)
+    st = _state(_status(h, "kill_aura"))
+    hp, dmg = _ka_damage(h)
+    h.cmd("angela config set enable_pvp true")
+    spun = yaw0 is not None and yaw1 is not None and abs(((yaw1 - yaw0 + 180.0) % 360.0) - 180.0) > 15.0
+    ok = ("转速 75" in start and "间隔 1" in start and "伤害 50%" in start
+          and dmg is not None and dmg > 3.0 and spun and st == "IDLE")
+    return ok, (f"启动参数={start.split('（', 1)[-1].rstrip('）...') if '（' in start else start}；"
+                f"KADummy 掉血={0 if dmg is None else round(dmg, 2)}，旋转={spun}，终态={st}；"
+                f"75°/t 转速与低伤害需客户端目视")
+
+
+def run_k2(h: "Harness"):
+    time.sleep(1.2)
+    h.cmd("data merge entity @e[type=minecraft:husk,tag=kadummy,limit=1] {Health:500f}")
+    time.sleep(0.3)
+    yaw0 = h.rotation(AVATAR)
+    start = h.cmd(f"angela set {AVATAR} kill_aura act duration_ticks=100 "
+                  f"spin_speed=165 click_interval_ticks=3 damage_scale=0.1")
+    for _ in range(13):
+        time.sleep(0.5)
+    yaw1 = h.rotation(AVATAR)
+    st = _state(_status(h, "kill_aura"))
+    hp, dmg = _ka_damage(h)
+    h.cmd("angela config set enable_pvp true")
+    spun = yaw0 is not None and yaw1 is not None and abs(((yaw1 - yaw0 + 180.0) % 360.0) - 180.0) > 15.0
+    ok = ("转速 165" in start and "间隔 3" in start and "伤害 10%" in start
+          and dmg is not None and 0.2 < dmg < 6.0 and spun and st == "IDLE")
+    return ok, (f"启动参数={start.split('（', 1)[-1].rstrip('）...') if '（' in start else start}；"
+                f"KADummy 掉血={0 if dmg is None else round(dmg, 2)}（应远低于默认 50%），"
+                f"旋转={spun}，终态={st}；高转速/慢连点需客户端目视")
+
+
+def prep_k3(h: "Harness"):
+    h.cmd(f"angela set {AVATAR} stop_all act")
+
+
+def run_k3(h: "Harness"):
+    h.title("配置 GUI", "打开 AngelAvatar 配置 → 战斗")
+    h.tell("检查新增三行：杀戮光环转速 / 攻击间隔 / 伤害倍率；调值保存后重进确认保留。", "yellow")
+    h.tell("注意：服务端已确认这三项配置当前不生效（AV-102），GUI 只验显示与保存。", "red")
+    return None, "MANUAL：GUI 三个新滑块是否显示、可调、保存后保留；配置生效问题见 AV-102"
+
+
 CASES: list[Case] = [
     Case("A1", "A", "杀戮光环：喊话、转圈、命中僵尸",
          "看假人是否公屏喊 rua～杀～戮～光～环～，原地快速转圈，并砍到面前的僵尸。",
@@ -680,6 +832,21 @@ CASES: list[Case] = [
     Case("N9", "N", "仙人掌缓冲：绕行不掉血（新）",
          "B3 场景复测；新代码应绕开且不被仙人掌擦伤。",
          prep_b3, run_b3),
+    Case("S1", "S", "举盾基础：自动切盾并持续格挡",
+         "背包放 3 面盾，发动 shield_block 后应自动把 1 面切到副手并持续举盾约 6 秒，结束时收盾。",
+         prep_s1, run_s1),
+    Case("S2", "S", "举盾锁敌：平滑转身 + 格挡 + stop_on_hit",
+         "目标 SBDummy 先在东侧、再移到南侧；假人应持续面向目标，挡住一次攻击后（stop_on_hit）立即收盾。",
+         prep_s2, run_s2),
+    Case("K1", "K", "杀戮光环：新默认 75°/t / 1 tick / 50% 伤害",
+         "KADummy 在近战范围；看高速旋转、连点与低伤害，确认默认参数为 75°/t、间隔 1 tick、伤害 50%。",
+         prep_k1, run_k1),
+    Case("K2", "K", "杀戮光环：单次覆盖 165°/t / 3 tick / 10% 伤害",
+         "单次调用覆盖转速 165、间隔 3 tick、伤害 10%；看转得更快、点击更慢、掉血明显更少。",
+         prep_k1, run_k2),
+    Case("K3", "K", "配置 GUI：杀戮光环三行新滑块",
+         "打开 AngelAvatar 配置界面的战斗区，检查转速/攻击间隔/伤害倍率三行是否显示、可调、保存后保留。",
+         prep_k3, run_k3, note="MANUAL；配置当前不生效见 AV-102"),
 ]
 
 CASE_BY_KEY = {c.key: c for c in CASES}
