@@ -151,8 +151,9 @@ public final class InteractionCapabilities {
                 20,
                 List.of(
                         ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 100, "20..600"),
-                        ParamSchema.optional("spin_speed", ParamSchema.ParamType.FLOAT, 54.0, "15..120"),
-                        ParamSchema.optional("click_interval_ticks", ParamSchema.ParamType.INT, 2, "1..10")
+                        ParamSchema.optional("spin_speed", ParamSchema.ParamType.FLOAT, 75.0, "15..165"),
+                        ParamSchema.optional("click_interval_ticks", ParamSchema.ParamType.INT, 1, "1..10"),
+                        ParamSchema.optional("damage_scale", ParamSchema.ParamType.FLOAT, 0.5, "0.1..1.0")
                 ),
                 new KillAuraHandler()
         ));
@@ -1098,10 +1099,17 @@ public final class InteractionCapabilities {
         }
     }
 
+    private static final java.util.concurrent.ConcurrentHashMap<java.util.UUID, Float> ACTIVE_KILL_AURA_DAMAGE_SCALE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 查询指定攻击者当前是否处于杀戮光环单次攻击结算中，返回对应的伤害倍率（未命中返回 null）。 */
+    public static Float getActiveKillAuraDamageScale(java.util.UUID attackerUuid) {
+        return attackerUuid != null ? ACTIVE_KILL_AURA_DAMAGE_SCALE.get(attackerUuid) : null;
+    }
+
     /**
-     * 杀戮光环处理器（灵感来自 B 站 UP 主月影Yancie）：
-     * 假人原地高速旋转并模拟鼠标连点左键，无差别攻击原版近战触及范围内的周围生物。
-     * 严格遵循高版本（1.9+）武器攻击冷却 CD 结算伤害（连点时挥空同样重置冷却），
+     * 杀戮光环处理器：发动前公屏大喊，高速旋转（视觉悬浮 0.2 格）并按可配置频率连点左键；
+     * 16 格内有可攻击目标时自动追击贴近，攻击受可配置伤害倍率削减并禁用首刀满蓄力与跳劈暴击。
      * 单次点击仅命中 1 个目标，对多人服务端无额外负载——不强，但很好玩。
      */
     private static final class KillAuraHandler implements com.angelavatar.mods.capability.CapabilityHandler {
@@ -1109,6 +1117,7 @@ public final class InteractionCapabilities {
         private static final String KEY_END_TICK = "ka_end_tick";
         private static final String KEY_SPIN_SPEED = "ka_spin_speed";
         private static final String KEY_CLICK_INTERVAL = "ka_click_interval";
+        private static final String KEY_DAMAGE_SCALE = "ka_damage_scale";
         private static final String KEY_YAW = "ka_yaw";
         private static final String KEY_RR_INDEX = "ka_rr_index";
         private static final String KEY_PATH_FOLLOWER = "ka_path_follower";
@@ -1120,12 +1129,21 @@ public final class InteractionCapabilities {
             if (player == null) {
                 return CapabilityResult.failed("假人未上线。");
             }
+            var behavior = com.angelavatar.mods.config.AvatarConfig.effectiveBehavior(player.getPlayerId());
             int duration = args.get("duration_ticks") instanceof Number n
                     ? Math.max(20, Math.min(600, n.intValue())) : 100;
             float spinSpeed = args.get("spin_speed") instanceof Number n
-                    ? Math.max(15.0F, Math.min(120.0F, n.floatValue())) : 54.0F;
+                    ? Math.max(15.0F, Math.min(165.0F, n.floatValue()))
+                    : (float) Math.max(15.0D, Math.min(165.0D, behavior.killAuraSpinSpeed()));
             int clickInterval = args.get("click_interval_ticks") instanceof Number n
-                    ? Math.max(1, Math.min(10, n.intValue())) : 2;
+                    ? Math.max(1, Math.min(10, n.intValue()))
+                    : Math.max(1, Math.min(10, behavior.killAuraClickIntervalTicks()));
+            float damageScale = args.get("damage_scale") instanceof Number n
+                    ? Math.max(0.1F, Math.min(1.0F, n.floatValue()))
+                    : (float) Math.max(0.1D, Math.min(1.0D, behavior.killAuraDamageScale()));
+
+            // 发动瞬间先清空攻击蓄力，防止第一刀打出满蓄力高伤
+            player.resetAttackStrengthTicker();
 
             var server = player.level().getServer();
             if (server != null) {
@@ -1142,13 +1160,16 @@ public final class InteractionCapabilities {
             task.putState(KEY_END_TICK, now + duration);
             task.putState(KEY_SPIN_SPEED, spinSpeed);
             task.putState(KEY_CLICK_INTERVAL, clickInterval);
+            task.putState(KEY_DAMAGE_SCALE, damageScale);
             task.putState(KEY_YAW, initialYaw);
             task.putState(KEY_RR_INDEX, 0);
             task.putState(KEY_PATH_FOLLOWER, new LocalAStarPathfinder.PathFollower());
             com.angelavatar.mods.network.AngelNetwork.broadcastKillAuraVisual(
                     player, true, spinSpeed, initialYaw, duration);
             return CapabilityResult.accepted(task.uuid(),
-                    "已发动【杀戮光环】！高速旋转追击连点（" + duration + " tick，间隔 " + clickInterval + " tick）...");
+                    String.format(java.util.Locale.ROOT,
+                            "已发动【杀戮光环】！高速旋转追击连点（%d tick，转速 %.0f°/t，间隔 %d tick，伤害 %.0f%%）...",
+                            duration, spinSpeed, clickInterval, damageScale * 100.0F));
         }
 
         @Override
@@ -1189,7 +1210,7 @@ public final class InteractionCapabilities {
 
             // 在步进之后强制覆写朝向，确保边追击边保持头身一致的高速旋转
             Float spinObj = task.getState(KEY_SPIN_SPEED, Float.class);
-            float spinSpeed = spinObj != null ? spinObj : 54.0F;
+            float spinSpeed = spinObj != null ? spinObj : 75.0F;
             Float yawObj = task.getState(KEY_YAW, Float.class);
             float nextYaw = net.minecraft.util.Mth.wrapDegrees((yawObj != null ? yawObj : player.getYRot()) + spinSpeed);
             GameInteractionHelper.applyLook(player, nextYaw, 0.0F);
@@ -1198,7 +1219,9 @@ public final class InteractionCapabilities {
             Long startObj = task.getState(KEY_START_TICK, Long.class);
             long startTick = startObj != null ? startObj : ctx.gameTime();
             Integer intervalObj = task.getState(KEY_CLICK_INTERVAL, Integer.class);
-            int clickInterval = Math.max(1, intervalObj != null ? intervalObj : 2);
+            int clickInterval = Math.max(1, intervalObj != null ? intervalObj : 1);
+            Float dmgScaleObj = task.getState(KEY_DAMAGE_SCALE, Float.class);
+            float damageScale = dmgScaleObj != null ? Math.max(0.1F, Math.min(1.0F, dmgScaleObj)) : 0.5F;
 
             if ((ctx.gameTime() - startTick) % clickInterval == 0L) {
                 player.swing(InteractionHand.MAIN_HAND, true);
@@ -1208,8 +1231,14 @@ public final class InteractionCapabilities {
                     int rr = rrObj != null ? rrObj : 0;
                     LivingEntity target = targets.get(Math.floorMod(rr, targets.size()));
                     task.putState(KEY_RR_INDEX, rr + 1);
-                    // 直接走原版 player.attack(target)：自动按当前 getAttackStrengthScale(0.5F) 结算低蓄力伤害并重置武器 CD
-                    player.attack(target);
+                    // 清除下落距离防止追击跳劈触发 1.5x 暴击，并挂载瞬时伤害倍率削减每刀伤害
+                    player.fallDistance = 0.0F;
+                    ACTIVE_KILL_AURA_DAMAGE_SCALE.put(player.getUUID(), damageScale);
+                    try {
+                        player.attack(target);
+                    } finally {
+                        ACTIVE_KILL_AURA_DAMAGE_SCALE.remove(player.getUUID());
+                    }
                 } else {
                     // 模拟原版左键挥空同样重置武器攻击冷却，防止空转攒出满蓄力违背连点器设定
                     player.resetAttackStrengthTicker();

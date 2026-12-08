@@ -57,6 +57,18 @@ public final class GameEventForwarder {
     }
 
     @SubscribeEvent
+    public void onLivingDamagePre(LivingDamageEvent.Pre event) {
+        var attacker = event.getSource().getEntity();
+        if (attacker instanceof AngelFakePlayer fake) {
+            Float scale = com.angelavatar.mods.capability.modules.InteractionCapabilities
+                    .getActiveKillAuraDamageScale(fake.getUUID());
+            if (scale != null && scale < 0.999F) {
+                event.setNewDamage(Math.max(0.0F, event.getNewDamage() * scale));
+            }
+        }
+    }
+
+    @SubscribeEvent
     public void onLivingDamage(LivingDamageEvent.Post event) {
         if (!(event.getEntity() instanceof AngelFakePlayer fake)) {
             return;
@@ -79,12 +91,58 @@ public final class GameEventForwarder {
 
     @SubscribeEvent
     public void onLivingDeath(LivingDeathEvent event) {
-        if (!(event.getEntity() instanceof AngelFakePlayer fake)) {
-            return;
+        var victim = event.getEntity();
+        var source = event.getSource();
+        var killer = resolveKiller(source, victim);
+        String deathMsg = source.getLocalizedDeathMessage(victim).getString();
+
+        // 1. 假人自身死亡：保留原有 death 事件并补齐击杀者与是否被玩家击杀的结构化字段
+        if (victim instanceof AngelFakePlayer fake) {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("message", deathMsg);
+            data.put("damage_source", source.getMsgId());
+            if (killer != null && killer != fake) {
+                boolean killerIsPlayer = killer instanceof net.minecraft.world.entity.player.Player;
+                boolean killerIsAvatar = killer instanceof AngelFakePlayer;
+                data.put("killer_name", killer.getName().getString());
+                data.put("killer_type", net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE
+                        .getKey(killer.getType()).toString());
+                data.put("killer_is_player", killerIsPlayer);
+                data.put("killer_is_avatar", killerIsAvatar);
+                data.put("killed_by_player", killerIsPlayer);
+            } else {
+                data.put("killed_by_player", false);
+            }
+            BridgeManager.sendGameEvent(fake.getPlayerId(), "death", data);
         }
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("message", event.getSource().getLocalizedDeathMessage(fake).getString());
-        BridgeManager.sendGameEvent(fake.getPlayerId(), "death", data);
+
+        // 2. 假人击杀玩家（真人或另一假人）：单独向击杀方假人上报 kill_player 事件，增强互动性
+        if (victim instanceof net.minecraft.world.entity.player.Player victimPlayer
+                && killer instanceof AngelFakePlayer fakeKiller
+                && victim != fakeKiller) {
+            Map<String, Object> killData = new LinkedHashMap<>();
+            killData.put("victim_name", victimPlayer.getName().getString());
+            killData.put("victim_id", victimPlayer.getUUID().toString());
+            killData.put("victim_is_avatar", victimPlayer instanceof AngelFakePlayer);
+            killData.put("message", deathMsg);
+            killData.put("damage_source", source.getMsgId());
+            var weapon = fakeKiller.getMainHandItem();
+            if (!weapon.isEmpty()) {
+                killData.put("weapon", net.minecraft.core.registries.BuiltInRegistries.ITEM
+                        .getKey(weapon.getItem()).toString());
+            }
+            BridgeManager.sendGameEvent(fakeKiller.getPlayerId(), "kill_player", killData);
+        }
+    }
+
+    private static net.minecraft.world.entity.Entity resolveKiller(
+            net.minecraft.world.damagesource.DamageSource source,
+            net.minecraft.world.entity.LivingEntity victim
+    ) {
+        if (source != null && source.getEntity() != null) {
+            return source.getEntity();
+        }
+        return victim != null ? victim.getKillCredit() : null;
     }
 
     @SubscribeEvent

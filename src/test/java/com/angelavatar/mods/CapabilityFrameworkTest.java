@@ -222,13 +222,15 @@ public final class CapabilityFrameworkTest {
     private static void testBuiltinCapabilitiesRegistration() {
         CapabilityRegistry registry = new CapabilityRegistry();
         BuiltinCapabilities.registerAll(registry);
-        assertEq(43, registry.size(), "v1.1.2 应注册 43 项内置能力（含 jump / coop / craft / idle_fidget / pickup_item / store_items / use_furnace / frenzy_attack / kill_aura / shield_creeper）");
+        assertEq(44, registry.size(), "v1.1.2 应注册 44 项内置能力（含 jump / coop / craft / idle_fidget / pickup_item / store_items / use_furnace / frenzy_attack / kill_aura / shield_creeper / shield_block）");
         assertTrue(registry.findByName("coop").isPresent(), "应包含 coop");
         assertTrue(registry.findByName("craft").isPresent(), "应包含 craft");
         assertTrue(registry.findByName("frenzy_attack").isPresent(), "应包含 frenzy_attack");
         assertTrue(registry.findByName("kill_aura").isPresent(), "应包含 kill_aura");
-        assertEq(3, registry.findByName("kill_aura").orElseThrow().paramsSchema().size(), "kill_aura 应包含 3 个可选参数");
+        assertEq(4, registry.findByName("kill_aura").orElseThrow().paramsSchema().size(), "kill_aura 应包含 4 个可选参数");
         assertTrue(registry.findByName("shield_creeper").isPresent(), "应包含 shield_creeper");
+        assertTrue(registry.findByName("shield_block").isPresent(), "应包含 shield_block");
+        assertEq(3, registry.findByName("shield_block").orElseThrow().paramsSchema().size(), "shield_block 应包含 3 个可选参数");
         assertTrue(registry.findByName("idle_fidget").isPresent(), "应包含 idle_fidget");
         assertTrue(registry.findByName("pickup_item").isPresent(), "应包含 pickup_item");
         assertTrue(registry.findByName("store_items").isPresent(), "应包含 store_items");
@@ -496,7 +498,7 @@ public final class CapabilityFrameworkTest {
         Map<String, Object> manifest = set.exportEnabledJsonSchema();
         assertEq("angel_llm", manifest.get("player_id"), "player_id 匹配");
         List<Map<String, Object>> caps = (List<Map<String, Object>>) manifest.get("capabilities");
-        assertEq(37, caps.size(), "39 项默认启用能力禁用 1 项并解绑 1 项后应导出 37 项");
+        assertEq(38, caps.size(), "40 项默认启用能力禁用 1 项并解绑 1 项后应导出 38 项");
 
         String json = set.formatEnabledJsonSchema();
         assertTrue(!json.contains("\n"), "紧凑 JSON 不应包含换行缩进");
@@ -729,7 +731,8 @@ public final class CapabilityFrameworkTest {
                         com.angelavatar.mods.config.BehaviorConfig.INV_READ_ONLY, false,
                         true, false, true,
                         true,
-                        false, 8, 25, 180
+                        false, 8, 25, 180,
+                        95.0D, 2, 0.4D
                 );
                 com.angelavatar.mods.config.AvatarConfig.saveBehavior(beh);
 
@@ -751,6 +754,9 @@ public final class CapabilityFrameworkTest {
                 ov.idleFidgetIntervalMinSeconds = 10.0D;
                 ov.craftAutoDeps = Boolean.FALSE;
                 ov.avatarChatEnabled = Boolean.TRUE;
+                ov.killAuraSpinSpeed = 120.0D;
+                ov.killAuraClickIntervalTicks = 1;
+                ov.killAuraDamageScale = 0.3D;
                 com.angelavatar.mods.config.AvatarConfig.saveOverride("bot_001", ov);
 
                 // 重新从磁盘全量 load 验证往返一致
@@ -766,6 +772,9 @@ public final class CapabilityFrameworkTest {
                 assertEq(true, com.angelavatar.mods.config.AvatarConfig.behavior.craftAutoDeps(), "behavior 合成递归前置往返");
                 assertEq(false, com.angelavatar.mods.config.AvatarConfig.behavior.avatarChatEnabled(), "behavior 假人互听协作往返");
                 assertEq(8, com.angelavatar.mods.config.AvatarConfig.behavior.avatarChatFenceLimit(), "behavior 互聊围栏上限往返");
+                assertEq(95.0D, com.angelavatar.mods.config.AvatarConfig.behavior.killAuraSpinSpeed(), "behavior 杀戮光环转速往返");
+                assertEq(2, com.angelavatar.mods.config.AvatarConfig.behavior.killAuraClickIntervalTicks(), "behavior 杀戮光环间隔往返");
+                assertEq(0.4D, com.angelavatar.mods.config.AvatarConfig.behavior.killAuraDamageScale(), "behavior 杀戮光环伤害倍率往返");
 
                 assertEq(true, com.angelavatar.mods.config.AvatarConfig.telemetry.debug(), "telemetry debug 往返");
                 assertEq(3.0D, com.angelavatar.mods.config.AvatarConfig.telemetry.policy("pose").intervalSeconds(), "telemetry pose 周期往返");
@@ -782,6 +791,9 @@ public final class CapabilityFrameworkTest {
                 assertEq(true, eff.idleFidgetBag(), "单实例未覆写项应继承全局");
                 assertEq(false, eff.craftAutoDeps(), "单实例覆写合成递归前置应生效");
                 assertEq(true, eff.avatarChatEnabled(), "单实例覆写假人互听协作应生效");
+                assertEq(120.0D, eff.killAuraSpinSpeed(), "单实例覆写杀戮光环转速应生效");
+                assertEq(1, eff.killAuraClickIntervalTicks(), "单实例覆写杀戮光环间隔应生效");
+                assertEq(0.3D, eff.killAuraDamageScale(), "单实例覆写杀戮光环伤害倍率应生效");
 
                 // 清空覆盖后自动移除条目并完全恢复继承全局
                 com.angelavatar.mods.config.AvatarConfig.saveOverride("bot_001", new com.angelavatar.mods.config.AvatarBehaviorOverride());

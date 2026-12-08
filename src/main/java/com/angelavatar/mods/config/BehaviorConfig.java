@@ -39,7 +39,10 @@ public record BehaviorConfig(
         boolean avatarChatEnabled,
         int avatarChatFenceLimit,
         int avatarChatFenceDecaySeconds,
-        int avatarChatLeaderResetDecaySeconds
+        int avatarChatLeaderResetDecaySeconds,
+        double killAuraSpinSpeed,
+        int killAuraClickIntervalTicks,
+        double killAuraDamageScale
 ) {
     private static final Logger LOGGER = AngelAvatarMod.LOGGER;
 
@@ -55,7 +58,8 @@ public record BehaviorConfig(
             INV_READ_WRITE, true,
             true, true, true,
             false,
-            true, 10, 15, 120
+            true, 10, 15, 120,
+            75.0D, 1, 0.5D
     );
 
     public long reflexCooldownTicks() {
@@ -123,9 +127,15 @@ public record BehaviorConfig(
         }
 
         double kiteBias = DEFAULTS.kiteDistanceBias;
+        double killAuraSpin = DEFAULTS.killAuraSpinSpeed;
+        int killAuraClickInterval = DEFAULTS.killAuraClickIntervalTicks;
+        double killAuraDmgScale = DEFAULTS.killAuraDamageScale;
         if (root.get("combat") instanceof Map<?, ?> cbRaw) {
             Map<String, Object> cb = (Map<String, Object>) cbRaw;
             kiteBias = clamp(asDouble(cb.get("kite_distance_bias"), kiteBias), -1.0D, 1.5D);
+            killAuraSpin = clamp(asDouble(cb.get("kill_aura_spin_speed"), killAuraSpin), 15.0D, 165.0D);
+            killAuraClickInterval = Math.max(1, Math.min(10, asInt(cb.get("kill_aura_click_interval_ticks"), killAuraClickInterval)));
+            killAuraDmgScale = clamp(asDouble(cb.get("kill_aura_damage_scale"), killAuraDmgScale), 0.1D, 1.0D);
         }
 
         boolean fidgetEnabled = DEFAULTS.idleFidgetEnabled;
@@ -176,7 +186,8 @@ public record BehaviorConfig(
                 fidgetBag, lookAround, peekContainer,
                 craftAutoDeps,
                 avatarChatEnabled, avatarChatFenceLimit,
-                avatarChatFenceDecaySeconds, avatarChatLeaderResetDecaySeconds
+                avatarChatFenceDecaySeconds, avatarChatLeaderResetDecaySeconds,
+                killAuraSpin, killAuraClickInterval, killAuraDmgScale
         );
     }
 
@@ -220,6 +231,12 @@ public record BehaviorConfig(
 
                 combat:
                   kite_distance_bias: %.2f
+                  # 杀戮光环默认旋转速度（度/tick，15..165）
+                  kill_aura_spin_speed: %.1f
+                  # 杀戮光环默认攻击/挥手间隔（tick，1..10；1=每tick连点）
+                  kill_aura_click_interval_ticks: %d
+                  # 杀戮光环每刀伤害倍率（0.1..1.0，用于压低每刀伤害）
+                  kill_aura_damage_scale: %.2f
 
                 interaction:
                   # 普通玩家右键假人背包的权限：read_write(可读可写) | read_only(仅查看) | op_only(仅OP2)
@@ -250,7 +267,7 @@ public record BehaviorConfig(
                 """,
                 survivalReflexEnabled, lowHealthRatio, allowWorldModify, reflexCooldownSeconds,
                 edgeAutoSneak, pathfindingMaxExpansions, maxDropBonus,
-                kiteDistanceBias,
+                kiteDistanceBias, killAuraSpinSpeed, killAuraClickIntervalTicks, killAuraDamageScale,
                 playerInventoryAccess, exemptFromSleepRatio, craftAutoDeps, avatarChatEnabled, avatarChatFenceLimit,
                 avatarChatFenceDecaySeconds, avatarChatLeaderResetDecaySeconds,
                 idleFidgetEnabled, idleFidgetIntervalMinSeconds, idleFidgetIntervalMaxSeconds,

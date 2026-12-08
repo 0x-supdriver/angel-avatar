@@ -40,6 +40,7 @@ public final class SurvivalCapabilities {
     public static final int PILLAR_UP = CapabilityId.encode(CapabilityId.MODULE_SURVIVAL, 0x01);
     public static final int SEAL_ENTRANCE = CapabilityId.encode(CapabilityId.MODULE_SURVIVAL, 0x02);
     public static final int SHIELD_CREEPER = CapabilityId.encode(CapabilityId.MODULE_SURVIVAL, 0x03);
+    public static final int SHIELD_BLOCK = CapabilityId.encode(CapabilityId.MODULE_SURVIVAL, 0x04);
 
     private static final Direction[] HORIZONTAL_DIRS = {
             Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
@@ -102,6 +103,22 @@ public final class SurvivalCapabilities {
                         ParamSchema.optional("radius", ParamSchema.ParamType.FLOAT, 8.0, "3..12")
                 ),
                 new ShieldCreeperHandler()
+        ));
+
+        registry.register(new Capability(
+                SHIELD_BLOCK,
+                "shield_block",
+                "通用举盾格挡：自动切出盾牌（优先副手/主手，背包有盾自动切至副手）持续举盾指定时长；指定 target 时会平视并持续追踪目标保持正面格挡，不走投掷物抛物线；支持 stop_on_hit 在格挡一次攻击后立即收盾",
+                CapabilityChannel.HAND,
+                false,
+                true,
+                10,
+                List.of(
+                        ParamSchema.optional("target", ParamSchema.ParamType.STRING, "", "目标实体名称/玩家名/类型/UUID（可选，留空保持当前朝向举盾）"),
+                        ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 60, "10..200"),
+                        ParamSchema.optional("stop_on_hit", ParamSchema.ParamType.BOOL, false, "格挡或受击一次后是否立即收盾")
+                ),
+                new ShieldBlockHandler()
         ));
     }
 
@@ -692,6 +709,176 @@ public final class SurvivalCapabilities {
                     player.startUsingItem(hand);
                 }
             }
+        }
+    }
+
+    /** 通用举盾格挡状态机：自动切盾并持续举盾；若指定 target 则平视持续锁头追踪。 */
+    private static final class ShieldBlockHandler implements CapabilityHandler {
+        private static final String KEY_HAND = "sb_hand";
+        private static final String KEY_END_TICK = "sb_end_tick";
+        private static final String KEY_START_TICK = "sb_start_tick";
+        private static final String KEY_TARGET_NAME = "sb_target_name";
+        private static final String KEY_TARGET_UUID = "sb_target_uuid";
+        private static final String KEY_STOP_ON_HIT = "sb_stop_on_hit";
+        private static final String KEY_SHIELD_DAMAGE = "sb_shield_damage";
+        private static final double TARGET_SEARCH_RADIUS = 24.0D;
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            String targetName = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
+            int duration = args.get("duration_ticks") instanceof Number n
+                    ? Math.max(10, Math.min(200, n.intValue())) : 60;
+            boolean stopOnHit = Boolean.TRUE.equals(args.get("stop_on_hit"));
+
+            InteractionHand hand = ensureShieldReady(player);
+            if (hand == null) {
+                return CapabilityResult.failed("身上没有盾牌，无法举盾格挡。");
+            }
+
+            net.minecraft.world.entity.LivingEntity target = null;
+            if (!targetName.isEmpty()) {
+                target = findDefensiveTarget(player, TARGET_SEARCH_RADIUS, targetName, null);
+                if (target == null) {
+                    return CapabilityResult.failed("附近 24 格内未找到举盾目标：" + targetName);
+                }
+                float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), target.getEyePosition());
+                GameInteractionHelper.applyLook(player, angles[0], angles[1]);
+                task.putState(KEY_TARGET_UUID, target.getUUID());
+            }
+
+            player.setSprinting(false);
+            ShieldCreeperHandler.raiseShield(player, hand);
+
+            ItemStack shieldStack = player.getItemInHand(hand);
+            task.putState(KEY_HAND, hand);
+            task.putState(KEY_START_TICK, ctx.gameTime());
+            task.putState(KEY_END_TICK, ctx.gameTime() + duration);
+            task.putState(KEY_TARGET_NAME, targetName);
+            task.putState(KEY_STOP_ON_HIT, stopOnHit);
+            task.putState(KEY_SHIELD_DAMAGE, shieldStack.getDamageValue());
+
+            String msg = target != null
+                    ? "已举盾面向 " + target.getName().getString() + " 格挡（持续 " + duration + " tick）..."
+                    : "已举盾保持当前朝向格挡（持续 " + duration + " tick）...";
+            return CapabilityResult.accepted(task.uuid(), msg);
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            Long endTick = task.getState(KEY_END_TICK, Long.class);
+            if (endTick != null && ctx.gameTime() >= endTick) {
+                stopShield(player);
+                return true;
+            }
+            InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
+            if (hand == null || !player.getItemInHand(hand).is(net.minecraft.world.item.Items.SHIELD)) {
+                hand = ensureShieldReady(player);
+                if (hand == null) {
+                    stopShield(player);
+                    return true;
+                }
+                task.putState(KEY_HAND, hand);
+            }
+
+            ItemStack shieldStack = player.getItemInHand(hand);
+            Boolean stopOnHit = task.getState(KEY_STOP_ON_HIT, Boolean.class);
+            Long startTick = task.getState(KEY_START_TICK, Long.class);
+            if (Boolean.TRUE.equals(stopOnHit) && startTick != null && ctx.gameTime() > startTick) {
+                Integer initDmg = task.getState(KEY_SHIELD_DAMAGE, Integer.class);
+                boolean blocked = (initDmg != null && shieldStack.getDamageValue() > initDmg)
+                        || player.getCooldowns().isOnCooldown(shieldStack)
+                        || player.hurtTime > 0;
+                if (blocked) {
+                    stopShield(player);
+                    return true;
+                }
+            }
+
+            String targetName = task.getState(KEY_TARGET_NAME, String.class);
+            if (targetName != null && !targetName.isEmpty()) {
+                java.util.UUID targetUuid = task.getState(KEY_TARGET_UUID, java.util.UUID.class);
+                var target = findDefensiveTarget(player, TARGET_SEARCH_RADIUS, targetName, targetUuid);
+                if (target == null) {
+                    stopShield(player);
+                    return true;
+                }
+                task.putState(KEY_TARGET_UUID, target.getUUID());
+                float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), target.getEyePosition());
+                GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 75.0F, 50.0F);
+            }
+
+            player.setSprinting(false);
+            ShieldCreeperHandler.raiseShield(player, hand);
+            return false;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null) {
+                stopShield(player);
+            }
+        }
+
+        private static void stopShield(AngelFakePlayer player) {
+            if (player.isUsingItem()) {
+                player.stopUsingItem();
+            }
+        }
+
+        private static net.minecraft.world.entity.LivingEntity findDefensiveTarget(
+                AngelFakePlayer player,
+                double radius,
+                String targetName,
+                java.util.UUID preferredUuid
+        ) {
+            Vec3 eye = player.getEyePosition();
+            var box = new net.minecraft.world.phys.AABB(eye, eye).inflate(radius + 1.5D);
+            var candidates = player.level().getEntitiesOfClass(
+                    net.minecraft.world.entity.LivingEntity.class,
+                    box,
+                    e -> e != player && e.isAlive() && e.distanceTo(player) <= radius
+            );
+            if (preferredUuid != null) {
+                for (var e : candidates) {
+                    if (preferredUuid.equals(e.getUUID())) {
+                        return e;
+                    }
+                }
+            }
+            String norm = targetName.trim().toLowerCase(java.util.Locale.ROOT);
+            return candidates.stream()
+                    .filter(e -> matchesDefensiveTarget(e, norm))
+                    .min(java.util.Comparator.comparingDouble(e -> e.distanceToSqr(player)))
+                    .orElse(null);
+        }
+
+        private static boolean matchesDefensiveTarget(net.minecraft.world.entity.LivingEntity e, String norm) {
+            if (norm.isEmpty()) {
+                return true;
+            }
+            if (e.getUUID().toString().equalsIgnoreCase(norm)) {
+                return true;
+            }
+            String name = e.getName().getString().toLowerCase(java.util.Locale.ROOT);
+            if (name.equals(norm) || name.contains(norm)) {
+                return true;
+            }
+            String display = e.getDisplayName().getString().toLowerCase(java.util.Locale.ROOT);
+            if (display.equals(norm) || display.contains(norm)) {
+                return true;
+            }
+            String typeKey = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE
+                    .getKey(e.getType()).toString().toLowerCase(java.util.Locale.ROOT);
+            return typeKey.equals(norm) || typeKey.endsWith(":" + norm) || typeKey.contains(norm);
         }
     }
 }

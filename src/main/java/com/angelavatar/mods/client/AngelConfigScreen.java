@@ -309,6 +309,30 @@ public final class AngelConfigScreen extends Screen {
                 () -> overrideDraft.kiteDistanceBias = clamp(curBias - 0.1D, -1.0D, 1.5D),
                 () -> overrideDraft.kiteDistanceBias = clamp(curBias + 0.1D, -1.0D, 1.5D),
                 () -> overrideDraft.kiteDistanceBias = null);
+        y += row;
+
+        double curKaSpin = overrideDraft.killAuraSpinSpeed != null ? overrideDraft.killAuraSpinSpeed : globalDraft.killAuraSpinSpeed();
+        addScrollOverrideNumeric(left, y, w, "杀戮光环转速", overrideDraft.killAuraSpinSpeed != null,
+                String.format(Locale.ROOT, "%.0f°/t", curKaSpin),
+                () -> overrideDraft.killAuraSpinSpeed = clamp(curKaSpin - 5.0D, 15.0D, 165.0D),
+                () -> overrideDraft.killAuraSpinSpeed = clamp(curKaSpin + 5.0D, 15.0D, 165.0D),
+                () -> overrideDraft.killAuraSpinSpeed = null);
+        y += row;
+
+        int curKaInterval = overrideDraft.killAuraClickIntervalTicks != null ? overrideDraft.killAuraClickIntervalTicks : globalDraft.killAuraClickIntervalTicks();
+        addScrollOverrideNumeric(left, y, w, "杀戮光环攻击间隔", overrideDraft.killAuraClickIntervalTicks != null,
+                curKaInterval + " tick",
+                () -> overrideDraft.killAuraClickIntervalTicks = Math.max(1, curKaInterval - 1),
+                () -> overrideDraft.killAuraClickIntervalTicks = Math.min(10, curKaInterval + 1),
+                () -> overrideDraft.killAuraClickIntervalTicks = null);
+        y += row;
+
+        double curKaDmg = overrideDraft.killAuraDamageScale != null ? overrideDraft.killAuraDamageScale : globalDraft.killAuraDamageScale();
+        addScrollOverrideNumeric(left, y, w, "杀戮光环伤害倍率", overrideDraft.killAuraDamageScale != null,
+                String.format(Locale.ROOT, "%.0f%%", curKaDmg * 100.0D),
+                () -> overrideDraft.killAuraDamageScale = round2(clamp(curKaDmg - 0.1D, 0.1D, 1.0D)),
+                () -> overrideDraft.killAuraDamageScale = round2(clamp(curKaDmg + 0.1D, 0.1D, 1.0D)),
+                () -> overrideDraft.killAuraDamageScale = null);
         y += row + 4;
 
         y = addSectionHeader(left, y, w, "── 交互与权限 ──");
@@ -501,6 +525,30 @@ public final class AngelConfigScreen extends Screen {
                 String.format(Locale.ROOT, "%+.1f 格", globalDraft.kiteDistanceBias()),
                 () -> globalDraft = withGlobal(null, null, null, null, null, null, null, clamp(globalDraft.kiteDistanceBias() - 0.1D, -1.0D, 1.5D), null, null, null, null, null, null, null, null, null, null, null),
                 () -> globalDraft = withGlobal(null, null, null, null, null, null, null, clamp(globalDraft.kiteDistanceBias() + 0.1D, -1.0D, 1.5D), null, null, null, null, null, null, null, null, null, null, null));
+        y += row;
+
+        addScrollNumeric(left, y, w, "杀戮光环转速",
+                String.format(Locale.ROOT, "%.0f°/t", globalDraft.killAuraSpinSpeed()),
+                () -> globalDraft = withKillAura(clamp(globalDraft.killAuraSpinSpeed() - 5.0D, 15.0D, 165.0D),
+                        globalDraft.killAuraClickIntervalTicks(), globalDraft.killAuraDamageScale()),
+                () -> globalDraft = withKillAura(clamp(globalDraft.killAuraSpinSpeed() + 5.0D, 15.0D, 165.0D),
+                        globalDraft.killAuraClickIntervalTicks(), globalDraft.killAuraDamageScale()));
+        y += row;
+
+        addScrollNumeric(left, y, w, "杀戮光环攻击间隔",
+                globalDraft.killAuraClickIntervalTicks() + " tick",
+                () -> globalDraft = withKillAura(globalDraft.killAuraSpinSpeed(),
+                        Math.max(1, globalDraft.killAuraClickIntervalTicks() - 1), globalDraft.killAuraDamageScale()),
+                () -> globalDraft = withKillAura(globalDraft.killAuraSpinSpeed(),
+                        Math.min(10, globalDraft.killAuraClickIntervalTicks() + 1), globalDraft.killAuraDamageScale()));
+        y += row;
+
+        addScrollNumeric(left, y, w, "杀戮光环伤害倍率",
+                String.format(Locale.ROOT, "%.0f%%", globalDraft.killAuraDamageScale() * 100.0D),
+                () -> globalDraft = withKillAura(globalDraft.killAuraSpinSpeed(),
+                        globalDraft.killAuraClickIntervalTicks(), round2(clamp(globalDraft.killAuraDamageScale() - 0.1D, 0.1D, 1.0D))),
+                () -> globalDraft = withKillAura(globalDraft.killAuraSpinSpeed(),
+                        globalDraft.killAuraClickIntervalTicks(), round2(clamp(globalDraft.killAuraDamageScale() + 0.1D, 0.1D, 1.0D))));
         y += row + 4;
 
         y = addSectionHeader(left, y, w, "── 交互与权限 ──");
@@ -975,7 +1023,10 @@ public final class AngelConfigScreen extends Screen {
                 g.avatarChatEnabled(),
                 g.avatarChatFenceLimit(),
                 g.avatarChatFenceDecaySeconds(),
-                g.avatarChatLeaderResetDecaySeconds()
+                g.avatarChatLeaderResetDecaySeconds(),
+                g.killAuraSpinSpeed(),
+                g.killAuraClickIntervalTicks(),
+                g.killAuraDamageScale()
         );
     }
 
@@ -990,7 +1041,26 @@ public final class AngelConfigScreen extends Screen {
                 g.idleFidgetBag(), g.idleLookAround(), g.idlePeekContainer(),
                 craftAutoDeps,
                 g.avatarChatEnabled(), g.avatarChatFenceLimit(),
-                g.avatarChatFenceDecaySeconds(), g.avatarChatLeaderResetDecaySeconds()
+                g.avatarChatFenceDecaySeconds(), g.avatarChatLeaderResetDecaySeconds(),
+                g.killAuraSpinSpeed(), g.killAuraClickIntervalTicks(), g.killAuraDamageScale()
+        );
+    }
+
+    private BehaviorConfig withKillAura(double spinSpeed, int clickIntervalTicks, double damageScale) {
+        BehaviorConfig g = globalDraft;
+        return new BehaviorConfig(
+                g.survivalReflexEnabled(), g.lowHealthRatio(), g.allowWorldModify(), g.reflexCooldownSeconds(),
+                g.edgeAutoSneak(), g.pathfindingMaxExpansions(), g.maxDropBonus(), g.kiteDistanceBias(),
+                g.idleFidgetEnabled(), g.idleFidgetIntervalMinSeconds(), g.idleFidgetIntervalMaxSeconds(),
+                g.idleFidgetChance(), g.idleFidgetDurationMinSeconds(), g.idleFidgetDurationMaxSeconds(),
+                g.playerInventoryAccess(), g.exemptFromSleepRatio(),
+                g.idleFidgetBag(), g.idleLookAround(), g.idlePeekContainer(),
+                g.craftAutoDeps(),
+                g.avatarChatEnabled(), g.avatarChatFenceLimit(),
+                g.avatarChatFenceDecaySeconds(), g.avatarChatLeaderResetDecaySeconds(),
+                clamp(spinSpeed, 15.0D, 165.0D),
+                Math.max(1, Math.min(10, clickIntervalTicks)),
+                round2(clamp(damageScale, 0.1D, 1.0D))
         );
     }
 
@@ -1006,7 +1076,8 @@ public final class AngelConfigScreen extends Screen {
                 g.craftAutoDeps(),
                 enabled, Math.max(2, Math.min(30, fenceLimit)),
                 Math.max(1, Math.min(300, fenceDecaySeconds)),
-                Math.max(5, Math.min(1800, leaderResetDecaySeconds))
+                Math.max(5, Math.min(1800, leaderResetDecaySeconds)),
+                g.killAuraSpinSpeed(), g.killAuraClickIntervalTicks(), g.killAuraDamageScale()
         );
     }
 

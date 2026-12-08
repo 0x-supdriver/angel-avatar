@@ -49,6 +49,9 @@ public final class AvatarBehaviorOverride {
     public Boolean avatarChatEnabled;
     public Boolean keepInventoryOnDeath;
     public Boolean enablePvp;
+    public Double killAuraSpinSpeed;
+    public Integer killAuraClickIntervalTicks;
+    public Double killAuraDamageScale;
 
     public boolean isEmpty() {
         return survivalReflexEnabled == null
@@ -73,7 +76,10 @@ public final class AvatarBehaviorOverride {
                 && craftAutoDeps == null
                 && avatarChatEnabled == null
                 && keepInventoryOnDeath == null
-                && enablePvp == null;
+                && enablePvp == null
+                && killAuraSpinSpeed == null
+                && killAuraClickIntervalTicks == null
+                && killAuraDamageScale == null;
     }
 
     /** 将本稀疏覆盖层合并到全局默认配置，生成该假人最终生效的 {@link BehaviorConfig}。 */
@@ -110,7 +116,10 @@ public final class AvatarBehaviorOverride {
                 avatarChatEnabled != null ? avatarChatEnabled : g.avatarChatEnabled(),
                 g.avatarChatFenceLimit(),
                 g.avatarChatFenceDecaySeconds(),
-                g.avatarChatLeaderResetDecaySeconds()
+                g.avatarChatLeaderResetDecaySeconds(),
+                killAuraSpinSpeed != null ? Math.max(15.0D, Math.min(165.0D, killAuraSpinSpeed)) : g.killAuraSpinSpeed(),
+                killAuraClickIntervalTicks != null ? Math.max(1, Math.min(10, killAuraClickIntervalTicks)) : g.killAuraClickIntervalTicks(),
+                killAuraDamageScale != null ? Math.max(0.1D, Math.min(1.0D, killAuraDamageScale)) : g.killAuraDamageScale()
         );
     }
 
