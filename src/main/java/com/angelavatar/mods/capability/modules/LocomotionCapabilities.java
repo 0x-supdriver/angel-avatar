@@ -167,6 +167,9 @@ public final class LocomotionCapabilities {
         private static final String KEY_WAYPOINTS = "move_waypoints";
         private static final String KEY_WAYPOINT_IDX = "move_waypoint_idx";
         private static final String KEY_PATH_FUTURE = "move_path_future";
+        private static final String KEY_PATH_IS_LOCAL = "move_path_is_local";
+        private static final String KEY_NEXT_LOOKAHEAD = "move_next_lookahead";
+        private static final String KEY_NEXT_REPAIR = "move_next_repair";
         private static final String KEY_REPLAN_COUNT = "move_replan_count";
         private static final String KEY_STEP_UP_POS = "move_step_up_pos";
 
@@ -188,12 +191,16 @@ public final class LocomotionCapabilities {
             boolean forceSneak = defaultForceSneak;
             boolean sprint = !forceSneak && "sprint".equals(args.get("mode"));
             Vec3 target = new Vec3(x, y, z);
+            task.clearFailure();
             task.putState(KEY_TARGET, target);
             task.putState(KEY_SPRINT, sprint);
             task.putState(KEY_FORCE_SNEAK, forceSneak);
             task.putState(KEY_STUCK, 0);
             task.putState(KEY_WAYPOINT_IDX, 0);
             task.putState(KEY_REPLAN_COUNT, 0);
+            task.putState(KEY_PATH_IS_LOCAL, Boolean.FALSE);
+            task.putState(KEY_NEXT_LOOKAHEAD, ctx.gameTime() + 6L);
+            task.putState(KEY_NEXT_REPAIR, 0L);
 
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
@@ -284,15 +291,19 @@ public final class LocomotionCapabilities {
                 return false;
             }
 
-            // 接收后台线程池异步计算完成的 A* 路点
+            // 接收后台线程池异步计算完成的 A* 路点（局部拼接返回空时按需退化为全图重算）
             var future = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
             if (future != null && future.isDone()) {
+                boolean wasLocal = Boolean.TRUE.equals(task.getState(KEY_PATH_IS_LOCAL, Boolean.class));
                 task.putState(KEY_PATH_FUTURE, null);
+                task.putState(KEY_PATH_IS_LOCAL, Boolean.FALSE);
                 try {
                     List<Vec3> computed = (List<Vec3>) future.getNow(List.of());
                     if (computed != null && !computed.isEmpty()) {
                         task.putState(KEY_WAYPOINTS, computed);
                         task.putState(KEY_WAYPOINT_IDX, 0);
+                    } else if (wasLocal) {
+                        startAsyncPathfind(player, target, task);
                     }
                 } catch (RuntimeException ignored) {
                 }
@@ -315,6 +326,26 @@ public final class LocomotionCapabilities {
                 task.putState(KEY_WAYPOINT_IDX, idx);
                 if (idx < waypoints.size()) {
                     stepTarget = waypoints.get(idx);
+                    // 借鉴 D* 前瞻感知：每 6 tick 轻量校验未来 8 步，发现动态障碍时立刻局部窗口拼接修复
+                    long nextLookahead = Optional.ofNullable(task.getState(KEY_NEXT_LOOKAHEAD, Long.class)).orElse(0L);
+                    long nextRepair = Optional.ofNullable(task.getState(KEY_NEXT_REPAIR, Long.class)).orElse(0L);
+                    if (task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class) == null
+                            && ctx.gameTime() >= nextLookahead && ctx.gameTime() >= nextRepair) {
+                        task.putState(KEY_NEXT_LOOKAHEAD, ctx.gameTime() + 6L);
+                        var beh = com.angelavatar.mods.config.AvatarConfig.behavior;
+                        int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player) + beh.maxDropBonus());
+                        int brokenIdx = LocalAStarPathfinder.findFirstBlockedWaypoint(
+                                player.level(), player.blockPosition(), waypoints, idx, 8, maxDrop);
+                        if (brokenIdx >= 0) {
+                            task.putState(KEY_NEXT_REPAIR, ctx.gameTime() + 16L);
+                            boolean allowBridge = beh.allowWorldModify() && findLowValueBlockSlot(player) >= 0;
+                            var goalPos = net.minecraft.core.BlockPos.containing(target.x, target.y, target.z);
+                            task.putState(KEY_PATH_IS_LOCAL, Boolean.TRUE);
+                            task.putState(KEY_PATH_FUTURE, LocalAStarPathfinder.repairPathAsync(
+                                    player.level(), player.blockPosition(), waypoints, idx, brokenIdx,
+                                    goalPos, maxDrop, allowBridge));
+                        }
+                    }
                 }
             }
 

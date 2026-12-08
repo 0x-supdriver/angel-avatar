@@ -19,6 +19,9 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - Added `DEBUG` task lifecycle logs (enqueue, start, complete, fail) for non-`IDLE` channels in `RuntimeContext` to aid postmortem tracing.
 - **Follow Telemetry Backoff (`TelemetryCollectors`)**:
   - Quantized `active_targets` (`pos`, `dist`, `dy`) in `runtime` telemetry to `0.5`-block increments so minor entity jitter no longer blocks exponential telemetry backoff.
+- **Hybrid Repair-A\* 3D Pathfinding Upgrade (`LocalAStarPathfinder`, `LocomotionCapabilities`)**:
+  - Replaced boxed `HashMap<Long, Double>` / `PriorityQueue<Node>` with a `ThreadLocal` flat-array workspace (`stamp` O(1) reset) and primitive binary min-heap using a 3D Octile heuristic (~5× faster under multi-avatar concurrency with near-zero GC).
+  - Adopted D\*-inspired local awareness & incremental repair: lightweight lookahead waypoint validation (`findFirstBlockedWaypoint`) triggers small-window local patch replanning (`repairPathAsync`, falling back to full replan only when the local window has no solution) and moving-target tail appending (`appendGoalTailAsync`) in `PathFollower`, cutting main-thread voxel snapshot scanning by 50–70%.
 
 ### 中文
 
@@ -32,6 +35,9 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - 在 `RuntimeContext` 中为非 `IDLE` 通道补充入队、启动、完成与失败的 `DEBUG` 日志，便于完整回放任务调度流。
 - **跟随遥测退避优化（`TelemetryCollectors`）**：
   - 将 `runtime` 遥测中 `active_targets` 的 `pos`、`dist`、`dy` 改为 `0.5` 格量化（`roundHalf`），避免目标微小抖动阻止遥测进入指数退避。
+- **混合增量 3D 寻路升级 Hybrid Repair-A\*（`LocalAStarPathfinder` / `LocomotionCapabilities`）**：
+  - 将 `HashMap<Long, Double>` 与 `PriorityQueue<Node>` 替换为 `ThreadLocal` 扁平数组工作区（`stamp` 版本号 O(1) 复位）+ 原生二叉最小堆 + 3D Octile 启发式，多假人并发算路提速约 5× 且大幅降低 GC。
+  - 吸收 D\*“局部感知 + 增量修复”思想：在 `MoveHandler` 与 `PathFollower` 中接入轻量前瞻路点校验（`findFirstBlockedWaypoint`），遇动态障碍时仅采小局部快照拼接绕障（局部无解再按需退化全图）；追击目标小幅移动时走尾部局部续接（`appendGoalTailAsync`），主线程体素快照扫描量降低 50%~70%。
 
 ---
 

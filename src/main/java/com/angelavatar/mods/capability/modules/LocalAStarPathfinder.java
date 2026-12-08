@@ -1,12 +1,9 @@
 package com.angelavatar.mods.capability.modules;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.PriorityQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -20,7 +17,13 @@ import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 局部 3D A* 寻路器：主线程采集只读体素快照，后台守护线程池异步计算路点，100% 线程安全且零主线程算路开销。
+ * 局部 3D 混合增量 A* 寻路器（Hybrid Repair-A*）：
+ * <ul>
+ *     <li>主线程采集只读体素快照，后台守护线程池异步计算路点，100% 线程安全且零主线程算路开销；</li>
+ *     <li>底层采用 {@code ThreadLocal} 扁平数组工作区 + 原生二叉最小堆（零装箱、版本号 O(1) 复位）；</li>
+ *     <li>吸收 D* 的“局部感知 + 增量修复”思想：支持前瞻路点健康校验、局部小窗口绕障拼接（失败自动退化全图），
+ *     以及动态追击（follow/attack）的尾部局部续接，大幅减少主线程体素快照扫描量。</li>
+ * </ul>
  */
 public final class LocalAStarPathfinder {
 
@@ -33,7 +36,14 @@ public final class LocalAStarPathfinder {
     private static final int MAX_VERTICAL_SPAN = 24;
     private static final int HORIZONTAL_PADDING = 8;
     private static final int VERTICAL_PADDING = 5;
-    private static final int MAX_EXPANSIONS = 2500;
+    private static final int LOCAL_PATCH_PAD_H = 9;
+    private static final int LOCAL_PATCH_PAD_V = 5;
+    private static final int LOCAL_PATCH_MAX_EXPANSIONS = 800;
+    private static final int TAIL_APPEND_PAD_H = 8;
+    private static final int TAIL_APPEND_PAD_V = 4;
+    private static final int TAIL_APPEND_MAX_EXPANSIONS = 600;
+    private static final double HEURISTIC_WEIGHT = 1.15D;
+    private static final double INF = 1.0E18D;
 
     private static final int[][] CARDINALS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     private static final int[][] DIAGONALS = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
@@ -46,6 +56,9 @@ public final class LocalAStarPathfinder {
                 return t;
             }
     );
+
+    /** 每条后台寻路线程复用一份扁平数组工作区，避免高并发下的装箱与 GC 抖动。 */
+    private static final ThreadLocal<SearchWorkspace> WORKSPACE = ThreadLocal.withInitial(SearchWorkspace::new);
 
     private LocalAStarPathfinder() {
     }
@@ -70,18 +83,37 @@ public final class LocalAStarPathfinder {
             this.cells = cells;
         }
 
+        public int totalCells() {
+            return sizeX * sizeY * sizeZ;
+        }
+
         public boolean inBounds(int x, int y, int z) {
             return x >= minX && x < minX + sizeX
                     && y >= minY && y < minY + sizeY
                     && z >= minZ && z < minZ + sizeZ;
         }
 
+        public int indexOf(int x, int y, int z) {
+            return ((y - minY) * sizeZ + (z - minZ)) * sizeX + (x - minX);
+        }
+
+        public int xOf(int idx) {
+            return minX + (idx % sizeX);
+        }
+
+        public int zOf(int idx) {
+            return minZ + ((idx / sizeX) % sizeZ);
+        }
+
+        public int yOf(int idx) {
+            return minY + (idx / (sizeX * sizeZ));
+        }
+
         public byte get(int x, int y, int z) {
             if (!inBounds(x, y, z)) {
                 return CELL_SOLID;
             }
-            int idx = ((y - minY) * sizeZ + (z - minZ)) * sizeX + (x - minX);
-            return cells[idx];
+            return cells[indexOf(x, y, z)];
         }
 
         public boolean isPassable(int x, int y, int z) {
@@ -101,6 +133,101 @@ public final class LocalAStarPathfinder {
         }
     }
 
+    /** 零装箱原生最小堆。 */
+    private static final class MinHeap {
+        private int[] ids = new int[512];
+        private double[] keys = new double[512];
+        private int size = 0;
+
+        void clear() {
+            size = 0;
+        }
+
+        boolean isEmpty() {
+            return size == 0;
+        }
+
+        void push(int id, double key) {
+            if (size == ids.length) {
+                ids = Arrays.copyOf(ids, ids.length * 2);
+                keys = Arrays.copyOf(keys, keys.length * 2);
+            }
+            int i = size++;
+            while (i > 0) {
+                int p = (i - 1) >>> 1;
+                if (keys[p] <= key) {
+                    break;
+                }
+                ids[i] = ids[p];
+                keys[i] = keys[p];
+                i = p;
+            }
+            ids[i] = id;
+            keys[i] = key;
+        }
+
+        int pop() {
+            int res = ids[0];
+            int lastId = ids[--size];
+            double lastKey = keys[size];
+            int i = 0;
+            int half = size >>> 1;
+            while (i < half) {
+                int c = (i << 1) + 1;
+                int r = c + 1;
+                if (r < size && keys[r] < keys[c]) {
+                    c = r;
+                }
+                if (lastKey <= keys[c]) {
+                    break;
+                }
+                ids[i] = ids[c];
+                keys[i] = keys[c];
+                i = c;
+            }
+            if (size > 0) {
+                ids[i] = lastId;
+                keys[i] = lastKey;
+            }
+            return res;
+        }
+    }
+
+    /** 线程局部复用的搜索状态表，通过 {@code curStamp++} 实现 O(1) 重置。 */
+    private static final class SearchWorkspace {
+        private int[] stamp = new int[0];
+        private double[] gScore = new double[0];
+        private int[] parent = new int[0];
+        private int curStamp = 0;
+        private final MinHeap heap = new MinHeap();
+
+        void reset(int totalCells) {
+            if (stamp.length < totalCells) {
+                int cap = Math.max(totalCells, 4096);
+                stamp = new int[cap];
+                gScore = new double[cap];
+                parent = new int[cap];
+                curStamp = 0;
+            }
+            curStamp++;
+            if (curStamp == Integer.MAX_VALUE) {
+                Arrays.fill(stamp, 0);
+                curStamp = 1;
+            }
+            heap.clear();
+        }
+
+        double getG(int id) {
+            return stamp[id] == curStamp ? gScore[id] : INF;
+        }
+
+        void setG(int id, double g, int p) {
+            stamp[id] = curStamp;
+            gScore[id] = g;
+            parent[id] = p;
+        }
+    }
+
     /**
      * 在 MC 主线程采集局部体素快照，随后在后台线程池异步执行 3D A* 寻路。
      */
@@ -108,21 +235,200 @@ public final class LocalAStarPathfinder {
             Level level, BlockPos start, BlockPos goal, int maxSafeDrop, boolean allowBridge
     ) {
         VoxelGrid grid = captureSnapshot(level, start, goal);
+        int safeDrop = Math.max(1, maxSafeDrop);
         return CompletableFuture.supplyAsync(
                 () -> findPath(grid, start.getX(), start.getY(), start.getZ(),
-                        goal.getX(), goal.getY(), goal.getZ(), Math.max(1, maxSafeDrop), allowBridge),
+                        goal.getX(), goal.getY(), goal.getZ(), safeDrop, allowBridge),
                 EXECUTOR
         );
     }
 
+    /**
+     * 借鉴 D* 的局部增量修复：当主线程前瞻校验发现前方路点被动态障碍阻塞时，主线程仅采集
+     * {@code currentPos -> rejoinAnchor} 的小局部快照做绕障拼接（绝不预采全图快照）；
+     * 若局部窗口无解则返回空列表，由调用方在下一 tick 优雅退化为全图 {@link #findPathAsync}。
+     */
+    public static CompletableFuture<List<Vec3>> repairPathAsync(
+            Level level, BlockPos currentPos, List<Vec3> oldWaypoints, int curIdx, int brokenIdx,
+            BlockPos finalGoal, int maxSafeDrop, boolean allowBridge
+    ) {
+        int safeDrop = Math.max(1, maxSafeDrop);
+        if (oldWaypoints != null && !oldWaypoints.isEmpty() && brokenIdx >= 0 && brokenIdx < oldWaypoints.size()) {
+            int rejoinIdx = findRejoinAnchorIndex(level, oldWaypoints, brokenIdx);
+            if (rejoinIdx >= 0) {
+                Vec3 anchorVec = oldWaypoints.get(rejoinIdx);
+                BlockPos anchorPos = BlockPos.containing(anchorVec.x, anchorVec.y, anchorVec.z);
+                VoxelGrid localGrid = captureSnapshot(level, currentPos, anchorPos, LOCAL_PATCH_PAD_H, LOCAL_PATCH_PAD_V);
+                List<Vec3> tailCopy = new ArrayList<>(oldWaypoints.subList(rejoinIdx + 1, oldWaypoints.size()));
+                return CompletableFuture.supplyAsync(() -> {
+                    List<GridPoint> patchPts = findGridPathBounded(
+                            localGrid, currentPos.getX(), currentPos.getY(), currentPos.getZ(),
+                            anchorPos.getX(), anchorPos.getY(), anchorPos.getZ(),
+                            safeDrop, allowBridge, LOCAL_PATCH_MAX_EXPANSIONS);
+                    if (!patchPts.isEmpty()) {
+                        GridPoint last = patchPts.get(patchPts.size() - 1);
+                        if (distSq(last.x(), last.y(), last.z(), anchorPos.getX(), anchorPos.getY(), anchorPos.getZ()) <= 2.25D) {
+                            List<Vec3> merged = new ArrayList<>(patchPts.size() + tailCopy.size());
+                            for (GridPoint p : patchPts) {
+                                merged.add(new Vec3(p.x() + 0.5D, p.y(), p.z() + 0.5D));
+                            }
+                            merged.addAll(tailCopy);
+                            return merged;
+                        }
+                    }
+                    // 局部窗口无解，返回空由调用方按需退化为全图重算
+                    return List.of();
+                }, EXECUTOR);
+            }
+        }
+        return findPathAsync(level, currentPos, finalGoal, safeDrop, allowBridge);
+    }
+
+    /**
+     * 动态追击尾部局部续接：当旧路径前方仍有效且新目标靠近旧终点时，仅采集旧终点附近的小窗口续接尾部，
+     * 避免每轮追击都在主线程全量扫描 56×24×56 大快照。
+     */
+    public static CompletableFuture<List<Vec3>> appendGoalTailAsync(
+            Level level, BlockPos currentPos, List<Vec3> oldWaypoints, int curIdx,
+            BlockPos newGoal, int maxSafeDrop, boolean allowBridge
+    ) {
+        int safeDrop = Math.max(1, maxSafeDrop);
+        if (oldWaypoints != null && curIdx >= 0 && curIdx < oldWaypoints.size()) {
+            int tailStartIdx = Math.max(curIdx, oldWaypoints.size() - 4);
+            Vec3 anchorVec = oldWaypoints.get(tailStartIdx);
+            BlockPos anchorPos = BlockPos.containing(anchorVec.x, anchorVec.y, anchorVec.z);
+            if (anchorPos.distSqr(newGoal) <= 100.0D) {
+                VoxelGrid tailGrid = captureSnapshot(level, anchorPos, newGoal, TAIL_APPEND_PAD_H, TAIL_APPEND_PAD_V);
+                List<Vec3> prefixCopy = new ArrayList<>(oldWaypoints.subList(curIdx, tailStartIdx + 1));
+                return CompletableFuture.supplyAsync(() -> {
+                    List<GridPoint> tailPts = findGridPathBounded(
+                            tailGrid, anchorPos.getX(), anchorPos.getY(), anchorPos.getZ(),
+                            newGoal.getX(), newGoal.getY(), newGoal.getZ(),
+                            safeDrop, allowBridge, TAIL_APPEND_MAX_EXPANSIONS);
+                    if (!tailPts.isEmpty()) {
+                        GridPoint last = tailPts.get(tailPts.size() - 1);
+                        if (distSq(last.x(), last.y(), last.z(), newGoal.getX(), newGoal.getY(), newGoal.getZ()) <= 2.5D) {
+                            List<Vec3> merged = new ArrayList<>(prefixCopy.size() + tailPts.size());
+                            merged.addAll(prefixCopy);
+                            for (GridPoint p : tailPts) {
+                                merged.add(new Vec3(p.x() + 0.5D, p.y(), p.z() + 0.5D));
+                            }
+                            return merged;
+                        }
+                    }
+                    return List.of();
+                }, EXECUTOR);
+            }
+        }
+        return findPathAsync(level, currentPos, newGoal, safeDrop, allowBridge);
+    }
+
+    /**
+     * 主线程超轻量前瞻路点健康校验：仅探测未来 {@code lookahead} 个路点涉及的少量方块，不构建快照。
+     *
+     * @return 第一个被阻塞/失效的路点下标；若前瞻段全部可通行返回 {@code -1}。
+     */
+    public static int findFirstBlockedWaypoint(
+            Level level, BlockPos currentPos, List<Vec3> waypoints, int startIdx, int lookahead, int maxSafeDrop
+    ) {
+        if (waypoints == null || startIdx < 0 || startIdx >= waypoints.size()) {
+            return -1;
+        }
+        int end = Math.min(waypoints.size() - 1, startIdx + Math.max(1, lookahead) - 1);
+        BlockPos prev = currentPos;
+        int safeDrop = Math.max(1, maxSafeDrop);
+        for (int i = startIdx; i <= end; i++) {
+            Vec3 wp = waypoints.get(i);
+            BlockPos next = BlockPos.containing(wp.x, wp.y, wp.z);
+            if (next.equals(prev)) {
+                continue;
+            }
+            if (!isStepTraversable(level, prev, next, safeDrop)) {
+                return i;
+            }
+            prev = next;
+        }
+        return -1;
+    }
+
+    private static boolean isStepTraversable(Level level, BlockPos from, BlockPos to, int maxSafeDrop) {
+        if (!level.isLoaded(to)) {
+            return false;
+        }
+        byte feet = classify(level, to);
+        byte head = classify(level, to.above());
+        if (feet == CELL_DANGER || head == CELL_DANGER) {
+            return false;
+        }
+        if (feet == CELL_SOLID || head == CELL_SOLID) {
+            return false;
+        }
+        if (feet != CELL_CLIMBABLE) {
+            byte below = classify(level, to.below());
+            if (below != CELL_SOLID && below != CELL_CLIMBABLE) {
+                return false;
+            }
+        }
+        int dx = to.getX() - from.getX();
+        int dy = to.getY() - from.getY();
+        int dz = to.getZ() - from.getZ();
+        if (dy > 1 && classify(level, from) != CELL_CLIMBABLE) {
+            return false;
+        }
+        if (dy < -maxSafeDrop && feet != CELL_CLIMBABLE) {
+            return false;
+        }
+        if (dy == 1 && dx != 0 || dy == 1 && dz != 0) {
+            byte aboveHead = classify(level, from.above(2));
+            if (aboveHead == CELL_SOLID || aboveHead == CELL_DANGER) {
+                return false;
+            }
+        }
+        // 对角移动校验两侧防卡角
+        if (Math.abs(dx) == 1 && Math.abs(dz) == 1 && dy == 0) {
+            BlockPos sideA = from.offset(dx, 0, 0);
+            BlockPos sideB = from.offset(0, 0, dz);
+            if (classify(level, sideA) == CELL_SOLID || classify(level, sideA.above()) == CELL_SOLID
+                    || classify(level, sideB) == CELL_SOLID || classify(level, sideB.above()) == CELL_SOLID) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static int findRejoinAnchorIndex(Level level, List<Vec3> waypoints, int brokenIdx) {
+        int start = Math.min(waypoints.size() - 1, brokenIdx + 3);
+        int end = Math.min(waypoints.size() - 1, brokenIdx + 12);
+        for (int j = start; j <= end; j++) {
+            Vec3 cand = waypoints.get(j);
+            BlockPos pos = BlockPos.containing(cand.x, cand.y, cand.z);
+            if (!level.isLoaded(pos)) {
+                continue;
+            }
+            byte feet = classify(level, pos);
+            byte head = classify(level, pos.above());
+            if ((feet == CELL_OPEN || feet == CELL_CLIMBABLE)
+                    && (head == CELL_OPEN || head == CELL_CLIMBABLE)
+                    && (feet == CELL_CLIMBABLE || classify(level, pos.below()) == CELL_SOLID)) {
+                return j;
+            }
+        }
+        return -1;
+    }
+
     /** 主线程同步采集只读快照（仅读取已加载区块，避免触发同步区块加载）。 */
     public static VoxelGrid captureSnapshot(Level level, BlockPos start, BlockPos goal) {
-        int rawMinX = Math.min(start.getX(), goal.getX()) - HORIZONTAL_PADDING;
-        int rawMaxX = Math.max(start.getX(), goal.getX()) + HORIZONTAL_PADDING;
-        int rawMinZ = Math.min(start.getZ(), goal.getZ()) - HORIZONTAL_PADDING;
-        int rawMaxZ = Math.max(start.getZ(), goal.getZ()) + HORIZONTAL_PADDING;
-        int rawMinY = Math.min(start.getY(), goal.getY()) - VERTICAL_PADDING;
-        int rawMaxY = Math.max(start.getY(), goal.getY()) + VERTICAL_PADDING;
+        return captureSnapshot(level, start, goal, HORIZONTAL_PADDING, VERTICAL_PADDING);
+    }
+
+    /** 主线程同步采集指定 padding 的只读快照（支持小局部窗口修复）。 */
+    public static VoxelGrid captureSnapshot(Level level, BlockPos start, BlockPos goal, int padH, int padV) {
+        int rawMinX = Math.min(start.getX(), goal.getX()) - padH;
+        int rawMaxX = Math.max(start.getX(), goal.getX()) + padH;
+        int rawMinZ = Math.min(start.getZ(), goal.getZ()) - padH;
+        int rawMaxZ = Math.max(start.getZ(), goal.getZ()) + padH;
+        int rawMinY = Math.min(start.getY(), goal.getY()) - padV;
+        int rawMaxY = Math.max(start.getY(), goal.getY()) + padV;
 
         int midX = (start.getX() + goal.getX()) / 2;
         int midZ = (start.getZ() + goal.getZ()) / 2;
@@ -145,12 +451,7 @@ public final class LocalAStarPathfinder {
             for (int z = minZ; z <= maxZ; z++) {
                 for (int x = minX; x <= maxX; x++) {
                     cursor.set(x, y, z);
-                    byte code;
-                    if (!level.isLoaded(cursor)) {
-                        code = CELL_SOLID;
-                    } else {
-                        code = classify(level, cursor);
-                    }
+                    byte code = level.isLoaded(cursor) ? classify(level, cursor) : CELL_SOLID;
                     int idx = ((y - minY) * sizeZ + (z - minZ)) * sizeX + (x - minX);
                     cells[idx] = code;
                 }
@@ -197,110 +498,195 @@ public final class LocalAStarPathfinder {
     public static List<GridPoint> findGridPath(
             VoxelGrid grid, int sx, int sy, int sz, int gx, int gy, int gz, int maxSafeDrop, boolean allowBridge
     ) {
-        long startKey = pack(sx, sy, sz);
-        PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(n -> n.f));
-        Map<Long, Double> gScore = new HashMap<>();
-        Map<Long, Long> cameFrom = new HashMap<>();
-
-        double initH = heuristic(sx, sy, sz, gx, gy, gz);
-        open.add(new Node(sx, sy, sz, 0.0D, initH));
-        gScore.put(startKey, 0.0D);
-
-        long bestKey = startKey;
-        double bestDistSq = distSq(sx, sy, sz, gx, gy, gz);
-
         int maxExpansions = com.angelavatar.mods.config.AvatarConfig.behavior.pathfindingMaxExpansions();
+        return findGridPathBounded(grid, sx, sy, sz, gx, gy, gz, maxSafeDrop, allowBridge, maxExpansions);
+    }
+
+    /** 支持显式扩展上限的扁平数组 3D A* 核心实现（供全图规划与局部小窗口拼接共用）。 */
+    public static List<GridPoint> findGridPathBounded(
+            VoxelGrid grid, int sx, int sy, int sz, int gx, int gy, int gz,
+            int maxSafeDrop, boolean allowBridge, int maxExpansions
+    ) {
+        if (!grid.inBounds(sx, sy, sz)) {
+            return List.of();
+        }
+        SearchWorkspace ws = WORKSPACE.get();
+        ws.reset(grid.totalCells());
+
+        int startId = grid.indexOf(sx, sy, sz);
+        ws.setG(startId, 0.0D, -1);
+        ws.heap.push(startId, HEURISTIC_WEIGHT * heuristic(sx, sy, sz, gx, gy, gz));
+
+        int bestId = startId;
+        double bestDistSq = distSq(sx, sy, sz, gx, gy, gz);
         int expansions = 0;
-        while (!open.isEmpty() && expansions < maxExpansions) {
-            Node cur = open.poll();
-            long curKey = pack(cur.x, cur.y, cur.z);
-            double curBestG = gScore.getOrDefault(curKey, Double.POSITIVE_INFINITY);
-            if (cur.g > curBestG + 1e-6D) {
-                continue;
-            }
+
+        while (!ws.heap.isEmpty() && expansions < maxExpansions) {
+            int curId = ws.heap.pop();
+            double curG = ws.getG(curId);
+            int cx = grid.xOf(curId);
+            int cy = grid.yOf(curId);
+            int cz = grid.zOf(curId);
             expansions++;
 
-            double dSq = distSq(cur.x, cur.y, cur.z, gx, gy, gz);
+            double dSq = distSq(cx, cy, cz, gx, gy, gz);
             if (dSq < bestDistSq) {
                 bestDistSq = dSq;
-                bestKey = curKey;
+                bestId = curId;
             }
             if (dSq <= 1.5D) {
-                return reconstruct(cameFrom, curKey, startKey);
+                return reconstruct(grid, ws.parent, curId, startId);
             }
 
             // 1. 四方向移动（平走 / 上 1 格 / 下落 1..maxSafeDrop / 可选搭桥）
             for (int[] d : CARDINALS) {
-                int nx = cur.x + d[0];
-                int nz = cur.z + d[1];
-                tryStep(grid, cur, curKey, nx, nz, 1.0D, maxSafeDrop, allowBridge, gx, gy, gz, open, gScore, cameFrom);
+                int nx = cx + d[0];
+                int nz = cz + d[1];
+                tryStep(grid, ws, curId, cx, cy, cz, curG, nx, nz, 1.0D, maxSafeDrop, allowBridge, gx, gy, gz);
             }
 
             // 1.2 梯子/藤蔓/脚手架垂直攀爬（上下各 1 格；下梯子代价低于跳落，优先沿梯子安全下台）
-            if (grid.get(cur.x, cur.y, cur.z) == CELL_CLIMBABLE) {
-                if (grid.isPassable(cur.x, cur.y + 1, cur.z) && grid.isPassable(cur.x, cur.y + 2, cur.z)) {
-                    relax(curKey, cur.g + 1.1D, cur.x, cur.y + 1, cur.z, gx, gy, gz, open, gScore, cameFrom);
+            if (grid.get(cx, cy, cz) == CELL_CLIMBABLE) {
+                if (grid.inBounds(cx, cy + 1, cz)
+                        && grid.isPassable(cx, cy + 1, cz) && grid.isPassable(cx, cy + 2, cz)) {
+                    relax(grid, ws, curId, curG + 1.1D, cx, cy + 1, cz, gx, gy, gz);
                 }
-                if (grid.isStandable(cur.x, cur.y - 1, cur.z)) {
-                    relax(curKey, cur.g + 0.9D, cur.x, cur.y - 1, cur.z, gx, gy, gz, open, gScore, cameFrom);
+                if (grid.inBounds(cx, cy - 1, cz) && grid.isStandable(cx, cy - 1, cz)) {
+                    relax(grid, ws, curId, curG + 0.9D, cx, cy - 1, cz, gx, gy, gz);
                 }
             }
 
             // 1.5 允许垫脚时：可原地垂直垫高 1 格（高代价，仅在无法绕行/上台阶时使用）
-            if (allowBridge && grid.get(cur.x, cur.y, cur.z) != CELL_CLIMBABLE
-                    && grid.get(cur.x, cur.y + 1, cur.z) == CELL_OPEN
-                    && grid.get(cur.x, cur.y + 2, cur.z) == CELL_OPEN) {
-                relax(curKey, cur.g + 4.5D, cur.x, cur.y + 1, cur.z, gx, gy, gz, open, gScore, cameFrom);
+            if (allowBridge && grid.inBounds(cx, cy + 1, cz)
+                    && grid.get(cx, cy, cz) != CELL_CLIMBABLE
+                    && grid.get(cx, cy + 1, cz) == CELL_OPEN
+                    && grid.get(cx, cy + 2, cz) == CELL_OPEN) {
+                relax(grid, ws, curId, curG + 4.5D, cx, cy + 1, cz, gx, gy, gz);
             }
 
             // 2. 对角平走（要求两侧正交格均开放，防止斜角卡墙）
             for (int[] d : DIAGONALS) {
-                int nx = cur.x + d[0];
-                int nz = cur.z + d[1];
-                if (grid.isPassable(cur.x + d[0], cur.y, cur.z)
-                        && grid.isPassable(cur.x + d[0], cur.y + 1, cur.z)
-                        && grid.isPassable(cur.x, cur.y, cur.z + d[1])
-                        && grid.isPassable(cur.x, cur.y + 1, cur.z + d[1])
-                        && grid.isStandable(nx, cur.y, nz)) {
-                    relax(curKey, cur.g + 1.414D, nx, cur.y, nz, gx, gy, gz, open, gScore, cameFrom);
+                int nx = cx + d[0];
+                int nz = cz + d[1];
+                if (grid.inBounds(nx, cy, nz)
+                        && grid.isPassable(cx + d[0], cy, cz)
+                        && grid.isPassable(cx + d[0], cy + 1, cz)
+                        && grid.isPassable(cx, cy, cz + d[1])
+                        && grid.isPassable(cx, cy + 1, cz + d[1])
+                        && grid.isStandable(nx, cy, nz)) {
+                    relax(grid, ws, curId, curG + 1.414D, nx, cy, nz, gx, gy, gz);
                 }
             }
         }
 
-        if (bestKey == startKey) {
+        if (bestId == startId) {
             return List.of();
         }
-        return reconstruct(cameFrom, bestKey, startKey);
+        return reconstruct(grid, ws.parent, bestId, startId);
+    }
+
+    /**
+     * 纯内存局部拼接修复（零 MC 依赖，供离线单元测试与算法验证复用）。
+     */
+    public static List<GridPoint> repairGridPath(
+            VoxelGrid grid, GridPoint curPos, List<GridPoint> oldPath, int brokenIdx,
+            GridPoint finalGoal, int maxSafeDrop, boolean allowBridge
+    ) {
+        if (oldPath != null && brokenIdx >= 0 && brokenIdx < oldPath.size()) {
+            int start = Math.min(oldPath.size() - 1, brokenIdx + 3);
+            int end = Math.min(oldPath.size() - 1, brokenIdx + 12);
+            int rejoinIdx = -1;
+            for (int j = start; j <= end; j++) {
+                GridPoint cand = oldPath.get(j);
+                if (grid.inBounds(cand.x(), cand.y(), cand.z()) && grid.isStandable(cand.x(), cand.y(), cand.z())) {
+                    rejoinIdx = j;
+                    break;
+                }
+            }
+            if (rejoinIdx >= 0) {
+                GridPoint anchor = oldPath.get(rejoinIdx);
+                List<GridPoint> patch = findGridPathBounded(
+                        grid, curPos.x(), curPos.y(), curPos.z(),
+                        anchor.x(), anchor.y(), anchor.z(),
+                        maxSafeDrop, allowBridge, LOCAL_PATCH_MAX_EXPANSIONS);
+                if (!patch.isEmpty()) {
+                    GridPoint last = patch.get(patch.size() - 1);
+                    if (distSq(last.x(), last.y(), last.z(), anchor.x(), anchor.y(), anchor.z()) <= 2.25D) {
+                        List<GridPoint> merged = new ArrayList<>(patch.size() + (oldPath.size() - rejoinIdx - 1));
+                        merged.addAll(patch);
+                        for (int k = rejoinIdx + 1; k < oldPath.size(); k++) {
+                            merged.add(oldPath.get(k));
+                        }
+                        return merged;
+                    }
+                }
+            }
+        }
+        return findGridPath(grid, curPos.x(), curPos.y(), curPos.z(),
+                finalGoal.x(), finalGoal.y(), finalGoal.z(), maxSafeDrop, allowBridge);
+    }
+
+    /**
+     * 纯内存追击尾部局部续接（零 MC 依赖，供离线单元测试复用）。
+     */
+    public static List<GridPoint> appendGridTail(
+            VoxelGrid grid, List<GridPoint> oldPath, int curIdx, GridPoint newGoal, int maxSafeDrop, boolean allowBridge
+    ) {
+        if (oldPath == null || curIdx < 0 || curIdx >= oldPath.size()) {
+            return List.of();
+        }
+        int tailStartIdx = Math.max(curIdx, oldPath.size() - 4);
+        GridPoint anchor = oldPath.get(tailStartIdx);
+        List<GridPoint> tail = findGridPathBounded(
+                grid, anchor.x(), anchor.y(), anchor.z(),
+                newGoal.x(), newGoal.y(), newGoal.z(),
+                maxSafeDrop, allowBridge, TAIL_APPEND_MAX_EXPANSIONS);
+        if (tail.isEmpty()) {
+            return List.of();
+        }
+        GridPoint last = tail.get(tail.size() - 1);
+        if (distSq(last.x(), last.y(), last.z(), newGoal.x(), newGoal.y(), newGoal.z()) > 2.5D) {
+            return List.of();
+        }
+        List<GridPoint> merged = new ArrayList<>((tailStartIdx - curIdx + 1) + tail.size());
+        for (int k = curIdx; k <= tailStartIdx; k++) {
+            merged.add(oldPath.get(k));
+        }
+        merged.addAll(tail);
+        return merged;
     }
 
     private static void tryStep(
-            VoxelGrid grid, Node cur, long curKey, int nx, int nz, double baseCost, int maxSafeDrop, boolean allowBridge,
-            int gx, int gy, int gz,
-            PriorityQueue<Node> open, Map<Long, Double> gScore, Map<Long, Long> cameFrom
+            VoxelGrid grid, SearchWorkspace ws, int curId, int cx, int cy, int cz, double curG,
+            int nx, int nz, double baseCost, int maxSafeDrop, boolean allowBridge,
+            int gx, int gy, int gz
     ) {
         // 平走
-        if (grid.isStandable(nx, cur.y, nz)) {
-            relax(curKey, cur.g + baseCost, nx, cur.y, nz, gx, gy, gz, open, gScore, cameFrom);
+        if (grid.inBounds(nx, cy, nz) && grid.isStandable(nx, cy, nz)) {
+            relax(grid, ws, curId, curG + baseCost, nx, cy, nz, gx, gy, gz);
             return;
         }
         // 上跳 1 格
-        if (grid.isPassable(cur.x, cur.y + 2, cur.z) && grid.isStandable(nx, cur.y + 1, nz)) {
-            relax(curKey, cur.g + baseCost + 0.35D, nx, cur.y + 1, nz, gx, gy, gz, open, gScore, cameFrom);
+        if (grid.inBounds(nx, cy + 1, nz) && grid.isPassable(cx, cy + 2, cz) && grid.isStandable(nx, cy + 1, nz)) {
+            relax(grid, ws, curId, curG + baseCost + 0.35D, nx, cy + 1, nz, gx, gy, gz);
             return;
         }
         // 安全下落 1..maxSafeDrop 格
-        if (grid.isPassable(nx, cur.y, nz) && grid.isPassable(nx, cur.y + 1, nz)) {
+        if (grid.isPassable(nx, cy, nz) && grid.isPassable(nx, cy + 1, nz)) {
             boolean foundDrop = false;
             for (int drop = 1; drop <= maxSafeDrop; drop++) {
-                int ny = cur.y - drop;
+                int ny = cy - drop;
+                if (!grid.inBounds(nx, ny, nz)) {
+                    break;
+                }
                 byte cell = grid.get(nx, ny, nz);
                 if (cell == CELL_DANGER) {
                     break;
                 }
                 if (grid.isStandable(nx, ny, nz)) {
                     // 若当前已处于梯子/藤蔓上且脚下仍有梯子，禁止松手向侧方跳落 >=2 格，强制沿梯子爬到底
-                    if (drop >= 2 && grid.get(cur.x, cur.y, cur.z) == CELL_CLIMBABLE
-                            && grid.get(cur.x, cur.y - 1, cur.z) == CELL_CLIMBABLE) {
+                    if (drop >= 2 && grid.get(cx, cy, cz) == CELL_CLIMBABLE
+                            && grid.get(cx, cy - 1, cz) == CELL_CLIMBABLE) {
                         break;
                     }
                     double dropPenalty;
@@ -314,7 +700,7 @@ public final class LocalAStarPathfinder {
                         // >=4 格会触发原版摔落伤害：施加重惩罚，避免直接跳下高台
                         dropPenalty = 1.15D * 3.0D + 5.0D * (drop - 3);
                     }
-                    relax(curKey, cur.g + baseCost + dropPenalty, nx, ny, nz, gx, gy, gz, open, gScore, cameFrom);
+                    relax(grid, ws, curId, curG + baseCost + dropPenalty, nx, ny, nz, gx, gy, gz);
                     foundDrop = true;
                     break;
                 }
@@ -323,41 +709,41 @@ public final class LocalAStarPathfinder {
                 }
             }
             // 允许搭桥且前方是沟壑/虚空（脚下为空气），允许垫 1 块低价值方块水平跨过（高代价，有路优先绕路）
-            if (!foundDrop && allowBridge && grid.get(nx, cur.y - 1, nz) == CELL_OPEN) {
-                relax(curKey, cur.g + baseCost + 4.0D, nx, cur.y, nz, gx, gy, gz, open, gScore, cameFrom);
+            if (!foundDrop && allowBridge && grid.inBounds(nx, cy, nz) && grid.get(nx, cy - 1, nz) == CELL_OPEN) {
+                relax(grid, ws, curId, curG + baseCost + 4.0D, nx, cy, nz, gx, gy, gz);
             }
         }
     }
 
     private static void relax(
-            long fromKey, double tentativeG, int nx, int ny, int nz, int gx, int gy, int gz,
-            PriorityQueue<Node> open, Map<Long, Double> gScore, Map<Long, Long> cameFrom
+            VoxelGrid grid, SearchWorkspace ws, int fromId, double tentativeG,
+            int nx, int ny, int nz, int gx, int gy, int gz
     ) {
-        long nKey = pack(nx, ny, nz);
-        if (tentativeG < gScore.getOrDefault(nKey, Double.POSITIVE_INFINITY)) {
-            gScore.put(nKey, tentativeG);
-            cameFrom.put(nKey, fromKey);
-            open.add(new Node(nx, ny, nz, tentativeG, tentativeG + heuristic(nx, ny, nz, gx, gy, gz)));
+        int nId = grid.indexOf(nx, ny, nz);
+        if (tentativeG < ws.getG(nId) - 1.0E-6D) {
+            ws.setG(nId, tentativeG, fromId);
+            ws.heap.push(nId, tentativeG + HEURISTIC_WEIGHT * heuristic(nx, ny, nz, gx, gy, gz));
         }
     }
 
-    private static List<GridPoint> reconstruct(Map<Long, Long> cameFrom, long endKey, long startKey) {
+    private static List<GridPoint> reconstruct(VoxelGrid grid, int[] parent, int endId, int startId) {
         List<GridPoint> path = new ArrayList<>();
-        long cur = endKey;
-        while (cur != startKey) {
-            path.add(new GridPoint(unpackX(cur), unpackY(cur), unpackZ(cur)));
-            Long prev = cameFrom.get(cur);
-            if (prev == null) {
-                break;
-            }
-            cur = prev;
+        int cur = endId;
+        while (cur != startId && cur >= 0) {
+            path.add(new GridPoint(grid.xOf(cur), grid.yOf(cur), grid.zOf(cur)));
+            cur = parent[cur];
         }
         Collections.reverse(path);
         return path;
     }
 
+    /** 3D Octile 启发式：贴合八方向平走（正交 1.0 / 对角 1.414）与垂直高度差。 */
     private static double heuristic(int x, int y, int z, int gx, int gy, int gz) {
-        return Math.abs(x - gx) + Math.abs(z - gz) + Math.abs(y - gy) * 1.2D;
+        int dx = Math.abs(x - gx);
+        int dz = Math.abs(z - gz);
+        int dmin = Math.min(dx, dz);
+        int dmax = Math.max(dx, dz);
+        return (dmax - dmin) + 1.414D * dmin + Math.abs(y - gy) * 1.1D;
     }
 
     private static double distSq(int x, int y, int z, int gx, int gy, int gz) {
@@ -367,41 +753,24 @@ public final class LocalAStarPathfinder {
         return dx * dx + dy * dy + dz * dz;
     }
 
-    private static long pack(int x, int y, int z) {
-        return ((long) (x & 0x3FFFFFF) << 38) | ((long) (z & 0x3FFFFFF) << 12) | (y & 0xFFFL);
-    }
-
-    private static int unpackX(long key) {
-        int v = (int) ((key >> 38) & 0x3FFFFFF);
-        return (v & 0x2000000) != 0 ? (v | ~0x3FFFFFF) : v;
-    }
-
-    private static int unpackZ(long key) {
-        int v = (int) ((key >> 12) & 0x3FFFFFF);
-        return (v & 0x2000000) != 0 ? (v | ~0x3FFFFFF) : v;
-    }
-
-    private static int unpackY(long key) {
-        int v = (int) (key & 0xFFFL);
-        return (v & 0x800) != 0 ? (v | ~0xFFF) : v;
-    }
-
-    private record Node(int x, int y, int z, double g, double f) {
-    }
-
     /**
-     * 轻量动态 3D A* 绕障追踪器（供 follow / pickup_item / attack / kite 统一复用）。
+     * 轻量动态 3D 混合增量绕障追踪器（供 follow / pickup_item / attack / kite 统一复用）。
      *
-     * <p>直线无遮挡且通畅时零开销直走；一旦遇墙体遮挡、高差显著或短时卡住，自动在后台线程池异步算 3D A* 路径，
-     * 沿路点绕墙/上下梯子/越障，并随移动目标定期重算。
+     * <p>直线无遮挡且通畅时零开销直走；遇墙体遮挡、高差显著或短时卡住时，在后台线程池异步算路；
+     * 前进过程中前瞻检查前方路点是否受阻（局部拼接修复），且目标小幅移动时优先尾部局部续接而非全量重算。
      */
     public static final class PathFollower {
         private static final long REPLAN_INTERVAL_TICKS = 18L;
+        private static final long LOOKAHEAD_INTERVAL_TICKS = 6L;
+        private static final double TAIL_APPEND_MAX_GOAL_SHIFT_SQ = 49.0D; // 7 格内允许尾部续接
 
         private CompletableFuture<List<Vec3>> pendingFuture;
+        private boolean pendingIsLocalPatch = false;
         private List<Vec3> waypoints = List.of();
         private int wpIdx = 0;
         private long nextPlanTick = 0L;
+        private long nextLookaheadTick = 0L;
+        private BlockPos lastGoalPos;
         private Vec3 lastCheckPos;
         private long lastCheckTick = 0L;
         private boolean stuck = false;
@@ -421,16 +790,28 @@ public final class LocalAStarPathfinder {
                     }
                 }
             }
+            int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player)
+                    + com.angelavatar.mods.config.AvatarConfig.behavior.maxDropBonus());
+            BlockPos goal = BlockPos.containing(targetPos.x, targetPos.y, targetPos.z);
+
             if (pendingFuture != null && pendingFuture.isDone()) {
+                boolean wasLocal = pendingIsLocalPatch;
+                pendingIsLocalPatch = false;
                 try {
                     List<Vec3> computed = pendingFuture.getNow(List.of());
                     if (computed != null && !computed.isEmpty()) {
                         this.waypoints = computed;
                         this.wpIdx = 0;
+                    } else if (wasLocal) {
+                        // 局部拼接或尾部续接无解，立刻按需退化为全图重算
+                        pendingFuture = findPathAsync(player.level(), player.blockPosition(), goal, maxDrop, false);
+                        return;
                     }
                 } catch (RuntimeException ignored) {
                 } finally {
-                    pendingFuture = null;
+                    if (pendingFuture != null && pendingFuture.isDone()) {
+                        pendingFuture = null;
+                    }
                 }
             }
 
@@ -445,13 +826,34 @@ public final class LocalAStarPathfinder {
                 lastCheckTick = gameTime;
             }
 
+            // 前瞻检查已有路径是否被动态障碍破坏（无需等到卡住才重算）
+            if (pendingFuture == null && waypoints != null && wpIdx < waypoints.size() && gameTime >= nextLookaheadTick) {
+                nextLookaheadTick = gameTime + LOOKAHEAD_INTERVAL_TICKS;
+                int brokenIdx = findFirstBlockedWaypoint(player.level(), player.blockPosition(), waypoints, wpIdx, 6, maxDrop);
+                if (brokenIdx >= 0) {
+                    nextPlanTick = gameTime + REPLAN_INTERVAL_TICKS;
+                    lastGoalPos = goal;
+                    pendingIsLocalPatch = true;
+                    pendingFuture = repairPathAsync(
+                            player.level(), player.blockPosition(), waypoints, wpIdx, brokenIdx, goal, maxDrop, false);
+                }
+            }
+
             boolean needPath = obstructed || stuck || Math.abs(targetPos.y - player.getY()) > 1.2D;
             if (needPath && pendingFuture == null && gameTime >= nextPlanTick) {
                 nextPlanTick = gameTime + REPLAN_INTERVAL_TICKS;
-                int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player)
-                        + com.angelavatar.mods.config.AvatarConfig.behavior.maxDropBonus());
-                BlockPos goal = BlockPos.containing(targetPos.x, targetPos.y, targetPos.z);
-                pendingFuture = findPathAsync(player.level(), player.blockPosition(), goal, maxDrop, false);
+                boolean canTailAppend = !stuck && waypoints != null && wpIdx < waypoints.size()
+                        && lastGoalPos != null && goal.distSqr(lastGoalPos) <= TAIL_APPEND_MAX_GOAL_SHIFT_SQ
+                        && findFirstBlockedWaypoint(player.level(), player.blockPosition(), waypoints, wpIdx, 6, maxDrop) < 0;
+                lastGoalPos = goal;
+                if (canTailAppend) {
+                    pendingIsLocalPatch = true;
+                    pendingFuture = appendGoalTailAsync(
+                            player.level(), player.blockPosition(), waypoints, wpIdx, goal, maxDrop, false);
+                } else {
+                    pendingIsLocalPatch = false;
+                    pendingFuture = findPathAsync(player.level(), player.blockPosition(), goal, maxDrop, false);
+                }
             }
 
             Vec3 stepTarget = targetPos;
@@ -471,6 +873,7 @@ public final class LocalAStarPathfinder {
             } else if (!needPath) {
                 waypoints = List.of();
                 wpIdx = 0;
+                lastGoalPos = null;
             }
 
             GameInteractionHelper.stepTowards(player, stepTarget, sprint);
@@ -481,8 +884,10 @@ public final class LocalAStarPathfinder {
                 pendingFuture.cancel(true);
             }
             pendingFuture = null;
+            pendingIsLocalPatch = false;
             waypoints = List.of();
             wpIdx = 0;
+            lastGoalPos = null;
         }
     }
 }

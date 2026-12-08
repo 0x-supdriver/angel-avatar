@@ -89,7 +89,8 @@ public final class CapabilityFrameworkTest {
         testQueueParamPreventsPreemptionAndChainsFifo();
         testProtectedTaskQueueFifoAndCooldownQueue();
         testTickMarkedFailureRecordsFailedOutcome();
-        System.out.println("ALL 24 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testLocalAStarRepairPathAndTailAppend();
+        System.out.println("ALL 25 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -983,6 +984,62 @@ public final class CapabilityFrameworkTest {
         assertEq(1, done2.size(), "清除失败标记后应写入 1 条完成记录");
         assertEq(com.angelavatar.mods.capability.CompletedTask.Outcome.COMPLETED, done2.get(0).outcome(),
                 "clearFailure() 后返回 true 应记录为 COMPLETED");
+    }
+
+    private static void testLocalAStarRepairPathAndTailAppend() {
+        // 构造 24x5x15 平地网格（y=0 为地面，y=1 为行走高度）
+        int minX = 0, minY = 0, minZ = 0;
+        int sx = 24, sy = 5, sz = 15;
+        byte[] cells = new byte[sx * sy * sz];
+        for (int z = 0; z < sz; z++) {
+            for (int x = 0; x < sx; x++) {
+                cells[(0 * sz + z) * sx + x] = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        var grid = new com.angelavatar.mods.capability.modules.LocalAStarPathfinder.VoxelGrid(
+                minX, minY, minZ, sx, sy, sz, cells);
+        var start = new com.angelavatar.mods.capability.modules.LocalAStarPathfinder.GridPoint(2, 1, 7);
+        var goal = new com.angelavatar.mods.capability.modules.LocalAStarPathfinder.GridPoint(18, 1, 7);
+
+        var initPath = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.findGridPath(
+                grid, start.x(), start.y(), start.z(), goal.x(), goal.y(), goal.z(), 3, false);
+        assertTrue(initPath.size() >= 10, "初始直线路径应有足够长度");
+
+        // 1. 模拟假人走到第 3 步，前方 x=8, z=6..8 突然出现一面 2 格高动态墙
+        var curPos = initPath.get(2);
+        for (int z = 6; z <= 8; z++) {
+            for (int y = 1; y <= 2; y++) {
+                cells[(y * sz + z) * sx + 8] = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        int brokenIdx = -1;
+        for (int i = 3; i < initPath.size(); i++) {
+            var p = initPath.get(i);
+            if (!grid.isStandable(p.x(), p.y(), p.z())) {
+                brokenIdx = i;
+                break;
+            }
+        }
+        assertTrue(brokenIdx >= 0, "应检测到动态墙阻断旧路径");
+
+        var repaired = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.repairGridPath(
+                grid, curPos, initPath, brokenIdx, goal, 3, false);
+        assertTrue(!repaired.isEmpty(), "局部拼接修复应返回有效绕障路径");
+        var repairedEnd = repaired.get(repaired.size() - 1);
+        assertTrue(Math.hypot(repairedEnd.x() - goal.x(), repairedEnd.z() - goal.z()) <= 1.5D,
+                "修复后路径末端应抵达原目标附近");
+        for (var p : repaired) {
+            assertTrue(grid.isStandable(p.x(), p.y(), p.z()), "修复后路径不得穿过新墙: " + p);
+        }
+
+        // 2. 目标继续移动至 (22, 1, 9)，测试尾部局部续接
+        var newGoal = new com.angelavatar.mods.capability.modules.LocalAStarPathfinder.GridPoint(22, 1, 9);
+        var extended = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.appendGridTail(
+                grid, repaired, 0, newGoal, 3, false);
+        assertTrue(!extended.isEmpty(), "尾部续接应返回有效路径");
+        var extEnd = extended.get(extended.size() - 1);
+        assertTrue(Math.hypot(extEnd.x() - newGoal.x(), extEnd.z() - newGoal.z()) <= 1.6D,
+                "尾部续接末端应抵达新目标附近");
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {
