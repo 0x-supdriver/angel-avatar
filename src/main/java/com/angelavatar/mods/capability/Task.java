@@ -27,6 +27,7 @@ public final class Task {
     private final long endTime;
     private final boolean preempt;
     private UUID nextTaskUuid;
+    private String failureReason;
 
     /** 供持续性能力回调保存运行期步进状态（如路径缓存、计时等），不对外暴露。 */
     private final Map<String, Object> transientState = new HashMap<>();
@@ -92,6 +93,24 @@ public final class Task {
 
     public void setNextTaskUuid(UUID nextTaskUuid) {
         this.nextTaskUuid = nextTaskUuid;
+    }
+
+    /** 标记任务在 tick 执行期间因业务条件（如卡死、目标丢失、超时）失败终止。 */
+    public void markFailed(String reason) {
+        this.failureReason = (reason == null || reason.isBlank()) ? "执行失败" : reason;
+    }
+
+    /** 清除失败标记（用于组合任务复用同一 Task 进行下一阶段执行）。 */
+    public void clearFailure() {
+        this.failureReason = null;
+    }
+
+    public String failureReason() {
+        return failureReason;
+    }
+
+    public boolean isFailed() {
+        return failureReason != null && !failureReason.isBlank();
     }
 
     public Map<String, Object> transientState() {

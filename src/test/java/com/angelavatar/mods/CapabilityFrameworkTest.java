@@ -88,7 +88,8 @@ public final class CapabilityFrameworkTest {
         testAllFourConfigsAndSparseOverrideRoundTrip();
         testQueueParamPreventsPreemptionAndChainsFifo();
         testProtectedTaskQueueFifoAndCooldownQueue();
-        System.out.println("ALL 23 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testTickMarkedFailureRecordsFailedOutcome();
+        System.out.println("ALL 24 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -911,6 +912,77 @@ public final class CapabilityFrameworkTest {
                 events,
                 "不可打断任务后排队的多个任务应严格 FIFO 顺序执行且遵守冷却，不得同 tick 互抢"
         );
+    }
+
+    private static void testTickMarkedFailureRecordsFailedOutcome() {
+        CapabilityRegistry registry = new CapabilityRegistry();
+        int capStuckMove = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x0E);
+        int capRecoverMove = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x0F);
+
+        registry.register(new Capability(
+                capStuckMove, "stuck_move", "模拟卡死后标记失败的移动", CapabilityChannel.LOCOMOTION, true, true, 0,
+                List.of(),
+                new CapabilityHandler() {
+                    @Override
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        task.putState("n", 0);
+                        return CapabilityResult.accepted(task.uuid(), "moving");
+                    }
+
+                    @Override
+                    public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                        int n = task.getState("n", Integer.class) + 1;
+                        task.putState("n", n);
+                        if (n >= 2) {
+                            task.markFailed("移动卡死（测试）");
+                            return true;
+                        }
+                        return false;
+                    }
+                }));
+
+        registry.register(new Capability(
+                capRecoverMove, "recover_move", "模拟清除失败标记后正常完成", CapabilityChannel.LOCOMOTION, true, true, 0,
+                List.of(),
+                new CapabilityHandler() {
+                    @Override
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        return CapabilityResult.accepted(task.uuid(), "moving");
+                    }
+
+                    @Override
+                    public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                        task.markFailed("临时阻挡");
+                        task.clearFailure();
+                        return true;
+                    }
+                }));
+
+        CapabilitySet set = new CapabilitySet("p_fail", registry);
+        FakeContext ctx = new FakeContext("p_fail", set, 1L);
+
+        set.execute(capStuckMove, Map.of(), ctx, 0L, 0L);
+        ctx.setGameTime(2L);
+        set.tick(2L, ctx);
+        ctx.setGameTime(3L);
+        set.tick(3L, ctx);
+
+        var done1 = set.runtime().drainCompletedTasks();
+        assertEq(1, done1.size(), "卡死任务结束后应写入 1 条完成记录");
+        assertEq("stuck_move", done1.get(0).action(), "动作名应匹配");
+        assertEq(com.angelavatar.mods.capability.CompletedTask.Outcome.FAILED, done1.get(0).outcome(),
+                "标记失败后应记录为 FAILED 而非 COMPLETED");
+        assertEq("移动卡死（测试）", done1.get(0).reason(), "失败原因应透传到完成记录");
+        assertEq("移动卡死（测试）", set.entry(capStuckMove).orElseThrow().lastError(),
+                "CapabilityEntry.lastError 应记录失败原因");
+
+        set.execute(capRecoverMove, Map.of(), ctx, 0L, 0L);
+        ctx.setGameTime(4L);
+        set.tick(4L, ctx);
+        var done2 = set.runtime().drainCompletedTasks();
+        assertEq(1, done2.size(), "清除失败标记后应写入 1 条完成记录");
+        assertEq(com.angelavatar.mods.capability.CompletedTask.Outcome.COMPLETED, done2.get(0).outcome(),
+                "clearFailure() 后返回 true 应记录为 COMPLETED");
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {

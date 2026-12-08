@@ -115,9 +115,9 @@ public final class TelemetryCollectors {
                 if (e.isAlive() && e.level() == fake.level()) {
                     Map<String, Object> info = new LinkedHashMap<>();
                     info.put("name", e.getName().getString());
-                    info.put("pos", List.of(round1(e.getX()), round1(e.getY()), round1(e.getZ())));
-                    info.put("dist", round1(e.distanceTo(fake)));
-                    info.put("dy", round1(e.getY() - fake.getY()));
+                    info.put("pos", List.of(roundHalf(e.getX()), roundHalf(e.getY()), roundHalf(e.getZ())));
+                    info.put("dist", roundHalf(e.distanceTo(fake)));
+                    info.put("dy", roundHalf(e.getY() - fake.getY()));
                     info.put("los", fake.hasLineOfSight(e));
                     activeTargets.add(info);
                 }
@@ -402,5 +402,9 @@ public final class TelemetryCollectors {
 
     private static double round1(double val) {
         return Math.round(val * 10.0D) / 10.0D;
+    }
+
+    private static double roundHalf(double val) {
+        return Math.round(val * 2.0D) / 2.0D;
     }
 }

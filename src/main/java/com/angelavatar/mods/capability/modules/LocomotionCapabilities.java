@@ -398,6 +398,10 @@ public final class LocomotionCapabilities {
                 if (stuck >= MAX_STUCK_TICKS) {
                     player.setSprinting(false);
                     player.setShiftKeyDown(false);
+                    double remain = player.position().distanceTo(target);
+                    task.markFailed(String.format(
+                            "移动卡死（当前 %.1f,%.1f,%.1f，距目标 %.1f 格）",
+                            player.getX(), player.getY(), player.getZ(), remain));
                     return true;
                 }
             } else {
@@ -473,7 +477,9 @@ public final class LocomotionCapabilities {
         private static final String KEY_CHASING = "follow_chasing";
         private static final String KEY_NEXT_CHECK = "follow_next_check";
         private static final String KEY_PATH_FOLLOWER = "follow_path_follower";
+        private static final String KEY_MISSING_TICKS = "follow_missing_ticks";
         private static final long CHECK_INTERVAL_TICKS = 6L;
+        private static final int MAX_MISSING_TICKS = 200;
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -491,6 +497,7 @@ public final class LocomotionCapabilities {
             task.putState(KEY_CHASING, Boolean.FALSE);
             task.putState(KEY_NEXT_CHECK, ctx.gameTime());
             task.putState(KEY_PATH_FOLLOWER, new LocalAStarPathfinder.PathFollower());
+            task.putState(KEY_MISSING_TICKS, 0);
             return CapabilityResult.accepted(task.uuid(),
                     String.format("开始跟随 %s（迟滞区间 %.1f~%.1f 格）。", target, minDist, maxDist));
         }
@@ -516,8 +523,16 @@ public final class LocomotionCapabilities {
             if (targetOpt.isEmpty()) {
                 player.setSprinting(false);
                 task.putState(KEY_CHASING, Boolean.FALSE);
+                int missing = Optional.ofNullable(task.getState(KEY_MISSING_TICKS, Integer.class)).orElse(0) + 1;
+                task.putState(KEY_MISSING_TICKS, missing);
+                if (missing >= MAX_MISSING_TICKS) {
+                    onCancel(ctx, task);
+                    task.markFailed("跟随目标已离线或离开当前维度: " + targetName);
+                    return true;
+                }
                 return false;
             }
+            task.putState(KEY_MISSING_TICKS, 0);
             Entity target = targetOpt.get();
             double dist = player.position().distanceTo(target.position());
             double maxDist = Optional.ofNullable(task.getState(KEY_MAX_DIST, Double.class)).orElse(5.5D);
@@ -755,6 +770,8 @@ public final class LocomotionCapabilities {
             if (!legDone) {
                 return false;
             }
+            // 随机漫步允许单段遇阻后换点或自然结束，清除委托 MoveHandler 的卡死失败标记
+            task.clearFailure();
             // 单段到达：若未启用持续锚点（且未配置 duration=0），或已到时限，则结束；否则短暂停留后选下一段
             if (!useAnchor && (endTick == null || endTick > 0L)) {
                 return true;
@@ -899,6 +916,11 @@ public final class LocomotionCapabilities {
             task.putState(KEY_TICKS, ticks);
             if (ticks > MAX_JUMP_TICKS) {
                 stopMotion(player);
+                Phase timeoutPhase = task.getState(KEY_PHASE, Phase.class);
+                task.markFailed(String.format(
+                        "跳跃超时（阶段=%s，当前 %.1f,%.1f,%.1f）",
+                        timeoutPhase != null ? timeoutPhase : Phase.APPROACH,
+                        player.getX(), player.getY(), player.getZ()));
                 return true;
             }
 

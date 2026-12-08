@@ -101,12 +101,22 @@ public final class RuntimeContext {
             boolean conflictProtected = conflictCap != null && !conflictCap.interruptible();
             if (!task.preempt() || conflictProtected) {
                 enqueue(task);
+                if (capability.channel() != CapabilityChannel.IDLE) {
+                    LOGGER.debug("假人 {} 任务 {} ({}) 入队等待（通道={}，运行={}，排队={}）",
+                            set.ownerPlayerId(), task.uuid(), capability.name(),
+                            capability.channel(), curTaskQ.size(), taskQ.size());
+                }
                 return CapabilityResult.accepted(task.uuid(),
                         "通道 " + capability.channel() + " 忙碌，任务已按顺序入队等待。");
             }
             cancelRunningTask(conflict, set, ctx, "被同通道新任务抢占");
         } else if (!task.preempt() && hasQueuedChannelTask(capability.channel(), set.registry())) {
             enqueue(task);
+            if (capability.channel() != CapabilityChannel.IDLE) {
+                LOGGER.debug("假人 {} 任务 {} ({}) 入队等待（通道={}，运行={}，排队={}）",
+                        set.ownerPlayerId(), task.uuid(), capability.name(),
+                        capability.channel(), curTaskQ.size(), taskQ.size());
+            }
             return CapabilityResult.accepted(task.uuid(),
                     "通道 " + capability.channel() + " 已有排队任务，已按顺序入队等待。");
         }
@@ -142,9 +152,21 @@ public final class RuntimeContext {
                 if (done) {
                     task.setState(Task.State.IDLE);
                     runningIt.remove();
-                    finishEntry(set, cap, gameTime, false, null);
-                    if (cap.channel() != CapabilityChannel.IDLE) {
-                        recordDone(cap.name(), CompletedTask.Outcome.COMPLETED, gameTime, "");
+                    if (task.isFailed()) {
+                        String reason = task.failureReason();
+                        finishEntry(set, cap, gameTime, true, reason);
+                        if (cap.channel() != CapabilityChannel.IDLE) {
+                            recordDone(cap.name(), CompletedTask.Outcome.FAILED, gameTime, reason);
+                            LOGGER.debug("假人 {} 任务 {} ({}) 失败结束：{}",
+                                    set.ownerPlayerId(), task.uuid(), cap.name(), reason);
+                        }
+                    } else {
+                        finishEntry(set, cap, gameTime, false, null);
+                        if (cap.channel() != CapabilityChannel.IDLE) {
+                            recordDone(cap.name(), CompletedTask.Outcome.COMPLETED, gameTime, "");
+                            LOGGER.debug("假人 {} 任务 {} ({}) 完成",
+                                    set.ownerPlayerId(), task.uuid(), cap.name());
+                        }
                     }
                 }
             } catch (RuntimeException e) {
@@ -271,14 +293,26 @@ public final class RuntimeContext {
                     entry.setActiveTaskUuid(task.uuid());
                     entry.setLastError("");
                 });
+                if (capability.channel() != CapabilityChannel.IDLE) {
+                    LOGGER.debug("假人 {} 任务 {} ({}) 开始运行（运行={}，排队={}）",
+                            set.ownerPlayerId(), task.uuid(), capability.name(), curTaskQ.size(), taskQ.size());
+                }
             } else if (result.status() == CapabilityResult.Status.SUCCESS) {
                 task.setState(Task.State.IDLE);
                 finishEntry(set, capability, now, false, null);
                 recordDone(capability.name(), CompletedTask.Outcome.COMPLETED, now, "");
+                if (capability.channel() != CapabilityChannel.IDLE) {
+                    LOGGER.debug("假人 {} 任务 {} ({}) 即时完成",
+                            set.ownerPlayerId(), task.uuid(), capability.name());
+                }
             } else if (result.status() == CapabilityResult.Status.FAILED) {
                 task.setState(Task.State.IDLE);
                 finishEntry(set, capability, now, true, result.message());
                 recordDone(capability.name(), CompletedTask.Outcome.FAILED, now, result.message());
+                if (capability.channel() != CapabilityChannel.IDLE) {
+                    LOGGER.debug("假人 {} 任务 {} ({}) 启动失败：{}",
+                            set.ownerPlayerId(), task.uuid(), capability.name(), result.message());
+                }
             }
             return result;
         } catch (RuntimeException e) {
