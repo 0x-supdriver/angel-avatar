@@ -755,7 +755,7 @@ def prep_k3(h: "Harness"):
 def run_k3(h: "Harness"):
     h.title("配置 GUI", "打开 AngelAvatar 配置 → 战斗")
     h.tell("检查新增三行：杀戮光环转速 / 攻击间隔 / 伤害倍率；调值保存后重进确认保留。", "yellow")
-    h.tell("注意：服务端已确认这三项配置当前不生效（AV-102），GUI 只验显示与保存。", "red")
+    h.tell("AV-102 已修复：改值保存后可按 #3 重跑 K1，看启动回显是否随 GUI 改变。", "yellow")
     return None, "MANUAL：GUI 三个新滑块是否显示、可调、保存后保留；配置生效问题见 AV-102"
 
 
@@ -846,7 +846,7 @@ CASES: list[Case] = [
          prep_k1, run_k2),
     Case("K3", "K", "配置 GUI：杀戮光环三行新滑块",
          "打开 AngelAvatar 配置界面的战斗区，检查转速/攻击间隔/伤害倍率三行是否显示、可调、保存后保留。",
-         prep_k3, run_k3, note="MANUAL；配置当前不生效见 AV-102"),
+         prep_k3, run_k3, note="MANUAL；AV-102 已修复，可改值后重跑 K1 验证"),
 ]
 
 CASE_BY_KEY = {c.key: c for c in CASES}
