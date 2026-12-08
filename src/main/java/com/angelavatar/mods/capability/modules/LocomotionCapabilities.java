@@ -193,12 +193,22 @@ public final class LocomotionCapabilities {
             boolean forceSneak = defaultForceSneak;
             boolean sprint = !forceSneak && "sprint".equals(args.get("mode"));
             Vec3 target = new Vec3(x, y, z);
+            var prevFuture = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
+            if (prevFuture != null && !prevFuture.isDone()) {
+                prevFuture.cancel(true);
+            }
             task.clearFailure();
             task.putState(KEY_TARGET, target);
             task.putState(KEY_SPRINT, sprint);
             task.putState(KEY_FORCE_SNEAK, forceSneak);
             task.putState(KEY_STUCK, 0);
+            task.putState(KEY_WAYPOINTS, null);
             task.putState(KEY_WAYPOINT_IDX, 0);
+            task.putState(KEY_PATH_FUTURE, null);
+            task.putState(KEY_STEP_UP_POS, null);
+            task.putState("last_x", null);
+            task.putState("last_y", null);
+            task.putState("last_z", null);
             task.putState(KEY_REPLAN_COUNT, 0);
             task.putState(KEY_PATH_IS_LOCAL, Boolean.FALSE);
             task.putState(KEY_NEXT_LOOKAHEAD, ctx.gameTime() + 6L);
@@ -230,6 +240,11 @@ public final class LocomotionCapabilities {
             double dist = Math.hypot(target.x - player.getX(), target.z - player.getZ());
             double targetDy = Math.abs(target.y - player.getY());
             if (dist <= ARRIVAL_EPSILON && targetDy <= ARRIVAL_Y_TOLERANCE) {
+                var pending = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
+                if (pending != null && !pending.isDone()) {
+                    pending.cancel(true);
+                }
+                task.putState(KEY_PATH_FUTURE, null);
                 player.setSprinting(false);
                 player.setShiftKeyDown(false);
                 return true;
@@ -304,9 +319,13 @@ public final class LocomotionCapabilities {
                     List<Vec3> computed = (List<Vec3>) future.getNow(List.of());
                     if (computed != null && !computed.isEmpty()) {
                         task.putState(KEY_WAYPOINTS, computed);
-                        task.putState(KEY_WAYPOINT_IDX, 0);
+                        task.putState(KEY_WAYPOINT_IDX,
+                                LocalAStarPathfinder.findResumeWaypointIndex(computed, player.position()));
                     } else if (wasLocal) {
                         startAsyncPathfind(player, target, task);
+                    } else {
+                        task.putState(KEY_WAYPOINTS, null);
+                        task.putState(KEY_WAYPOINT_IDX, 0);
                     }
                 } catch (RuntimeException ignored) {
                 }
@@ -337,11 +356,11 @@ public final class LocomotionCapabilities {
                         task.putState(KEY_NEXT_LOOKAHEAD, ctx.gameTime() + 6L);
                         var beh = com.angelavatar.mods.config.AvatarConfig.behavior;
                         int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player) + beh.maxDropBonus());
+                        boolean allowBridge = beh.allowWorldModify() && findLowValueBlockSlot(player) >= 0;
                         int brokenIdx = LocalAStarPathfinder.findFirstBlockedWaypoint(
-                                player.level(), player.blockPosition(), waypoints, idx, 8, maxDrop);
+                                player.level(), player.blockPosition(), waypoints, idx, 8, maxDrop, allowBridge);
                         if (brokenIdx >= 0) {
                             task.putState(KEY_NEXT_REPAIR, ctx.gameTime() + 16L);
-                            boolean allowBridge = beh.allowWorldModify() && findLowValueBlockSlot(player) >= 0;
                             var goalPos = net.minecraft.core.BlockPos.containing(target.x, target.y, target.z);
                             task.putState(KEY_PATH_IS_LOCAL, Boolean.TRUE);
                             task.putState(KEY_PATH_FUTURE, LocalAStarPathfinder.repairPathAsync(
@@ -353,7 +372,9 @@ public final class LocomotionCapabilities {
             }
 
             var behavior = com.angelavatar.mods.config.AvatarConfig.behavior;
-            if (behavior.allowWorldModify() && waypoints != null && !waypoints.isEmpty() && !player.onClimbable()) {
+            int activeWpIdx = Optional.ofNullable(task.getState(KEY_WAYPOINT_IDX, Integer.class)).orElse(0);
+            boolean onWaypointPath = waypoints != null && activeWpIdx < waypoints.size();
+            if (behavior.allowWorldModify() && onWaypointPath && !player.onClimbable()) {
                 // 处理正在进行的真实起跳垫脚动作（等脚底完全离开方块碰撞箱 >= +1.02D 再右键放置）
                 var pendingStepUp = task.getState(KEY_STEP_UP_POS, net.minecraft.core.BlockPos.class);
                 if (pendingStepUp != null) {
@@ -440,6 +461,7 @@ public final class LocomotionCapabilities {
                 }
             } else {
                 task.putState(KEY_STUCK, 0);
+                task.putState(KEY_REPLAN_COUNT, 0);
             }
             return false;
         }

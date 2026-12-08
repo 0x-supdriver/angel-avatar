@@ -196,6 +196,7 @@ public final class LocalAStarPathfinder {
     /** 线程局部复用的搜索状态表，通过 {@code curStamp++} 实现 O(1) 重置。 */
     private static final class SearchWorkspace {
         private int[] stamp = new int[0];
+        private int[] closedStamp = new int[0];
         private double[] gScore = new double[0];
         private int[] parent = new int[0];
         private int curStamp = 0;
@@ -205,6 +206,7 @@ public final class LocalAStarPathfinder {
             if (stamp.length < totalCells) {
                 int cap = Math.max(totalCells, 4096);
                 stamp = new int[cap];
+                closedStamp = new int[cap];
                 gScore = new double[cap];
                 parent = new int[cap];
                 curStamp = 0;
@@ -212,6 +214,7 @@ public final class LocalAStarPathfinder {
             curStamp++;
             if (curStamp == Integer.MAX_VALUE) {
                 Arrays.fill(stamp, 0);
+                Arrays.fill(closedStamp, 0);
                 curStamp = 1;
             }
             heap.clear();
@@ -226,6 +229,14 @@ public final class LocalAStarPathfinder {
             gScore[id] = g;
             parent[id] = p;
         }
+
+        boolean isClosed(int id) {
+            return closedStamp[id] == curStamp;
+        }
+
+        void markClosed(int id) {
+            closedStamp[id] = curStamp;
+        }
     }
 
     /**
@@ -236,9 +247,10 @@ public final class LocalAStarPathfinder {
     ) {
         VoxelGrid grid = captureSnapshot(level, start, goal);
         int safeDrop = Math.max(1, maxSafeDrop);
+        int sx = start.getX(), sy = start.getY(), sz = start.getZ();
+        int gx = goal.getX(), gy = goal.getY(), gz = goal.getZ();
         return CompletableFuture.supplyAsync(
-                () -> findPath(grid, start.getX(), start.getY(), start.getZ(),
-                        goal.getX(), goal.getY(), goal.getZ(), safeDrop, allowBridge),
+                () -> findPath(grid, sx, sy, sz, gx, gy, gz, safeDrop, allowBridge),
                 EXECUTOR
         );
     }
@@ -259,20 +271,28 @@ public final class LocalAStarPathfinder {
                 Vec3 anchorVec = oldWaypoints.get(rejoinIdx);
                 BlockPos anchorPos = BlockPos.containing(anchorVec.x, anchorVec.y, anchorVec.z);
                 VoxelGrid localGrid = captureSnapshot(level, currentPos, anchorPos, LOCAL_PATCH_PAD_H, LOCAL_PATCH_PAD_V);
-                List<Vec3> tailCopy = new ArrayList<>(oldWaypoints.subList(rejoinIdx + 1, oldWaypoints.size()));
+                List<Vec3> tailCopy = new ArrayList<>(oldWaypoints.subList(rejoinIdx, oldWaypoints.size()));
+                int sx = currentPos.getX(), sy = currentPos.getY(), sz = currentPos.getZ();
+                int ax = anchorPos.getX(), ay = anchorPos.getY(), az = anchorPos.getZ();
                 return CompletableFuture.supplyAsync(() -> {
+                    if (distSq(sx, sy, sz, ax, ay, az) <= 1.5D) {
+                        return tailCopy;
+                    }
                     List<GridPoint> patchPts = findGridPathBounded(
-                            localGrid, currentPos.getX(), currentPos.getY(), currentPos.getZ(),
-                            anchorPos.getX(), anchorPos.getY(), anchorPos.getZ(),
+                            localGrid, sx, sy, sz, ax, ay, az,
                             safeDrop, allowBridge, LOCAL_PATCH_MAX_EXPANSIONS);
                     if (!patchPts.isEmpty()) {
                         GridPoint last = patchPts.get(patchPts.size() - 1);
-                        if (distSq(last.x(), last.y(), last.z(), anchorPos.getX(), anchorPos.getY(), anchorPos.getZ()) <= 2.25D) {
-                            List<Vec3> merged = new ArrayList<>(patchPts.size() + tailCopy.size());
+                        if (distSq(last.x(), last.y(), last.z(), ax, ay, az) <= 2.25D) {
+                            boolean exactAnchor = last.x() == ax && last.y() == ay && last.z() == az;
+                            int tailStart = exactAnchor ? 1 : 0;
+                            List<Vec3> merged = new ArrayList<>(patchPts.size() + Math.max(0, tailCopy.size() - tailStart));
                             for (GridPoint p : patchPts) {
                                 merged.add(new Vec3(p.x() + 0.5D, p.y(), p.z() + 0.5D));
                             }
-                            merged.addAll(tailCopy);
+                            for (int k = tailStart; k < tailCopy.size(); k++) {
+                                merged.add(tailCopy.get(k));
+                            }
                             return merged;
                         }
                     }
@@ -300,14 +320,18 @@ public final class LocalAStarPathfinder {
             if (anchorPos.distSqr(newGoal) <= 100.0D) {
                 VoxelGrid tailGrid = captureSnapshot(level, anchorPos, newGoal, TAIL_APPEND_PAD_H, TAIL_APPEND_PAD_V);
                 List<Vec3> prefixCopy = new ArrayList<>(oldWaypoints.subList(curIdx, tailStartIdx + 1));
+                int ax = anchorPos.getX(), ay = anchorPos.getY(), az = anchorPos.getZ();
+                int gx = newGoal.getX(), gy = newGoal.getY(), gz = newGoal.getZ();
                 return CompletableFuture.supplyAsync(() -> {
+                    if (distSq(ax, ay, az, gx, gy, gz) <= 1.5D) {
+                        return prefixCopy;
+                    }
                     List<GridPoint> tailPts = findGridPathBounded(
-                            tailGrid, anchorPos.getX(), anchorPos.getY(), anchorPos.getZ(),
-                            newGoal.getX(), newGoal.getY(), newGoal.getZ(),
+                            tailGrid, ax, ay, az, gx, gy, gz,
                             safeDrop, allowBridge, TAIL_APPEND_MAX_EXPANSIONS);
                     if (!tailPts.isEmpty()) {
                         GridPoint last = tailPts.get(tailPts.size() - 1);
-                        if (distSq(last.x(), last.y(), last.z(), newGoal.getX(), newGoal.getY(), newGoal.getZ()) <= 2.5D) {
+                        if (distSq(last.x(), last.y(), last.z(), gx, gy, gz) <= 2.5D) {
                             List<Vec3> merged = new ArrayList<>(prefixCopy.size() + tailPts.size());
                             merged.addAll(prefixCopy);
                             for (GridPoint p : tailPts) {
@@ -331,6 +355,13 @@ public final class LocalAStarPathfinder {
     public static int findFirstBlockedWaypoint(
             Level level, BlockPos currentPos, List<Vec3> waypoints, int startIdx, int lookahead, int maxSafeDrop
     ) {
+        return findFirstBlockedWaypoint(level, currentPos, waypoints, startIdx, lookahead, maxSafeDrop, false);
+    }
+
+    public static int findFirstBlockedWaypoint(
+            Level level, BlockPos currentPos, List<Vec3> waypoints, int startIdx, int lookahead, int maxSafeDrop,
+            boolean allowBridge
+    ) {
         if (waypoints == null || startIdx < 0 || startIdx >= waypoints.size()) {
             return -1;
         }
@@ -343,7 +374,7 @@ public final class LocalAStarPathfinder {
             if (next.equals(prev)) {
                 continue;
             }
-            if (!isStepTraversable(level, prev, next, safeDrop)) {
+            if (!isStepTraversable(level, prev, next, safeDrop, allowBridge)) {
                 return i;
             }
             prev = next;
@@ -351,7 +382,28 @@ public final class LocalAStarPathfinder {
         return -1;
     }
 
-    private static boolean isStepTraversable(Level level, BlockPos from, BlockPos to, int maxSafeDrop) {
+    /** 异步算路完成后，避免重置为 0 导致已走过头部的假人掉头倒退，自动对齐到最近的合理路点下标。 */
+    public static int findResumeWaypointIndex(List<Vec3> waypoints, Vec3 playerPos) {
+        if (waypoints == null || waypoints.isEmpty() || playerPos == null) {
+            return 0;
+        }
+        int searchLimit = Math.min(waypoints.size(), 6);
+        int bestIdx = 0;
+        double bestDistSq = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < searchLimit; i++) {
+            Vec3 wp = waypoints.get(i);
+            double dSq = wp.distanceToSqr(playerPos);
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
+
+    private static boolean isStepTraversable(
+            Level level, BlockPos from, BlockPos to, int maxSafeDrop, boolean allowBridge
+    ) {
         if (!level.isLoaded(to)) {
             return false;
         }
@@ -363,22 +415,27 @@ public final class LocalAStarPathfinder {
         if (feet == CELL_SOLID || head == CELL_SOLID) {
             return false;
         }
-        if (feet != CELL_CLIMBABLE) {
-            byte below = classify(level, to.below());
-            if (below != CELL_SOLID && below != CELL_CLIMBABLE) {
-                return false;
-            }
-        }
         int dx = to.getX() - from.getX();
         int dy = to.getY() - from.getY();
         int dz = to.getZ() - from.getZ();
+        boolean isPillarStep = allowBridge && dx == 0 && dz == 0 && dy == 1;
+        if (feet != CELL_CLIMBABLE) {
+            byte below = classify(level, to.below());
+            if (below != CELL_SOLID && below != CELL_CLIMBABLE) {
+                boolean canBridgeHere = allowBridge && below == CELL_OPEN
+                        && ((dy == 0 && Math.abs(dx) + Math.abs(dz) == 1) || isPillarStep);
+                if (!canBridgeHere) {
+                    return false;
+                }
+            }
+        }
         if (dy > 1 && classify(level, from) != CELL_CLIMBABLE) {
             return false;
         }
         if (dy < -maxSafeDrop && feet != CELL_CLIMBABLE) {
             return false;
         }
-        if (dy == 1 && dx != 0 || dy == 1 && dz != 0) {
+        if (dy == 1 && (dx != 0 || dz != 0 || isPillarStep)) {
             byte aboveHead = classify(level, from.above(2));
             if (aboveHead == CELL_SOLID || aboveHead == CELL_DANGER) {
                 return false;
@@ -430,16 +487,21 @@ public final class LocalAStarPathfinder {
         int rawMinY = Math.min(start.getY(), goal.getY()) - padV;
         int rawMaxY = Math.max(start.getY(), goal.getY()) + padV;
 
-        int midX = (start.getX() + goal.getX()) / 2;
-        int midZ = (start.getZ() + goal.getZ()) / 2;
-        int midY = (start.getY() + goal.getY()) / 2;
-
-        int minX = Math.max(rawMinX, midX - MAX_HORIZONTAL_SPAN / 2);
+        int minX = clampAxisMin(rawMinX, rawMaxX, start.getX(), goal.getX(), MAX_HORIZONTAL_SPAN);
         int maxX = Math.min(rawMaxX, minX + MAX_HORIZONTAL_SPAN - 1);
-        int minZ = Math.max(rawMinZ, midZ - MAX_HORIZONTAL_SPAN / 2);
+        int minZ = clampAxisMin(rawMinZ, rawMaxZ, start.getZ(), goal.getZ(), MAX_HORIZONTAL_SPAN);
         int maxZ = Math.min(rawMaxZ, minZ + MAX_HORIZONTAL_SPAN - 1);
-        int minY = Math.max(level.getMinY(), Math.max(rawMinY, midY - MAX_VERTICAL_SPAN / 2));
-        int maxY = Math.min(level.getMaxY() - 1, Math.min(rawMaxY, minY + MAX_VERTICAL_SPAN - 1));
+        int rawMinYClamped = Math.max(level.getMinY(), rawMinY);
+        int rawMaxYClamped = Math.min(level.getMaxY() - 1, rawMaxY);
+        if (rawMaxYClamped < rawMinYClamped) {
+            rawMinYClamped = Math.max(level.getMinY(), Math.min(level.getMaxY() - 1, start.getY()));
+            rawMaxYClamped = rawMinYClamped;
+        }
+        int minY = clampAxisMin(rawMinYClamped, rawMaxYClamped,
+                Math.max(rawMinYClamped, Math.min(rawMaxYClamped, start.getY())),
+                Math.max(rawMinYClamped, Math.min(rawMaxYClamped, goal.getY())),
+                MAX_VERTICAL_SPAN);
+        int maxY = Math.min(rawMaxYClamped, minY + MAX_VERTICAL_SPAN - 1);
 
         int sizeX = Math.max(1, maxX - minX + 1);
         int sizeY = Math.max(1, maxY - minY + 1);
@@ -458,6 +520,19 @@ public final class LocalAStarPathfinder {
             }
         }
         return new VoxelGrid(minX, minY, minZ, sizeX, sizeY, sizeZ, cells);
+    }
+
+    /** 当起终点跨度超过窗口上限时，以 {@code start} 为锚点向 {@code goal} 方向截取，确保 {@code start} 始终在快照内。 */
+    private static int clampAxisMin(int rawMin, int rawMax, int start, int goal, int maxSpan) {
+        if (rawMax - rawMin + 1 <= maxSpan) {
+            return rawMin;
+        }
+        int backPad = Math.min(4, maxSpan / 4);
+        int min = goal >= start ? start - backPad : start - (maxSpan - 1 - backPad);
+        min = Math.max(rawMin, min);
+        min = Math.min(min, start);
+        min = Math.max(min, start - maxSpan + 1);
+        return min;
     }
 
     private static byte classify(Level level, BlockPos pos) {
@@ -523,6 +598,10 @@ public final class LocalAStarPathfinder {
 
         while (!ws.heap.isEmpty() && expansions < maxExpansions) {
             int curId = ws.heap.pop();
+            if (ws.isClosed(curId)) {
+                continue;
+            }
+            ws.markClosed(curId);
             double curG = ws.getG(curId);
             int cx = grid.xOf(curId);
             int cy = grid.yOf(curId);
@@ -605,6 +684,9 @@ public final class LocalAStarPathfinder {
             }
             if (rejoinIdx >= 0) {
                 GridPoint anchor = oldPath.get(rejoinIdx);
+                if (distSq(curPos.x(), curPos.y(), curPos.z(), anchor.x(), anchor.y(), anchor.z()) <= 1.5D) {
+                    return new ArrayList<>(oldPath.subList(rejoinIdx, oldPath.size()));
+                }
                 List<GridPoint> patch = findGridPathBounded(
                         grid, curPos.x(), curPos.y(), curPos.z(),
                         anchor.x(), anchor.y(), anchor.z(),
@@ -612,9 +694,11 @@ public final class LocalAStarPathfinder {
                 if (!patch.isEmpty()) {
                     GridPoint last = patch.get(patch.size() - 1);
                     if (distSq(last.x(), last.y(), last.z(), anchor.x(), anchor.y(), anchor.z()) <= 2.25D) {
-                        List<GridPoint> merged = new ArrayList<>(patch.size() + (oldPath.size() - rejoinIdx - 1));
+                        boolean exactAnchor = last.x() == anchor.x() && last.y() == anchor.y() && last.z() == anchor.z();
+                        int tailStart = exactAnchor ? rejoinIdx + 1 : rejoinIdx;
+                        List<GridPoint> merged = new ArrayList<>(patch.size() + Math.max(0, oldPath.size() - tailStart));
                         merged.addAll(patch);
-                        for (int k = rejoinIdx + 1; k < oldPath.size(); k++) {
+                        for (int k = tailStart; k < oldPath.size(); k++) {
                             merged.add(oldPath.get(k));
                         }
                         return merged;
@@ -637,6 +721,9 @@ public final class LocalAStarPathfinder {
         }
         int tailStartIdx = Math.max(curIdx, oldPath.size() - 4);
         GridPoint anchor = oldPath.get(tailStartIdx);
+        if (distSq(anchor.x(), anchor.y(), anchor.z(), newGoal.x(), newGoal.y(), newGoal.z()) <= 1.5D) {
+            return new ArrayList<>(oldPath.subList(curIdx, tailStartIdx + 1));
+        }
         List<GridPoint> tail = findGridPathBounded(
                 grid, anchor.x(), anchor.y(), anchor.z(),
                 newGoal.x(), newGoal.y(), newGoal.z(),
@@ -795,32 +882,33 @@ public final class LocalAStarPathfinder {
             BlockPos goal = BlockPos.containing(targetPos.x, targetPos.y, targetPos.z);
 
             if (pendingFuture != null && pendingFuture.isDone()) {
+                CompletableFuture<List<Vec3>> done = pendingFuture;
                 boolean wasLocal = pendingIsLocalPatch;
+                pendingFuture = null;
                 pendingIsLocalPatch = false;
                 try {
-                    List<Vec3> computed = pendingFuture.getNow(List.of());
+                    List<Vec3> computed = done.getNow(List.of());
                     if (computed != null && !computed.isEmpty()) {
                         this.waypoints = computed;
-                        this.wpIdx = 0;
+                        this.wpIdx = findResumeWaypointIndex(computed, player.position());
                     } else if (wasLocal) {
-                        // 局部拼接或尾部续接无解，立刻按需退化为全图重算
+                        // 局部拼接或尾部续接无解，立刻按需退化为全图重算（不跳过本 tick 移动）
                         pendingFuture = findPathAsync(player.level(), player.blockPosition(), goal, maxDrop, false);
-                        return;
+                    } else {
+                        // 全图重算也无解，清空过期旧路点，防止反复围绕已阻断路径死循环
+                        this.waypoints = List.of();
+                        this.wpIdx = 0;
                     }
                 } catch (RuntimeException ignored) {
-                } finally {
-                    if (pendingFuture != null && pendingFuture.isDone()) {
-                        pendingFuture = null;
-                    }
                 }
             }
 
-            // 每 8 tick 检查一次是否被地形卡住（水平移动 < 0.25 格）
+            // 每 8 tick 检查一次是否被地形卡住（3D 位移 < 0.25 格，兼容垂直爬梯/上升）
             if (lastCheckPos == null) {
                 lastCheckPos = player.position();
                 lastCheckTick = gameTime;
             } else if (gameTime - lastCheckTick >= 8L) {
-                double moved = Math.hypot(player.getX() - lastCheckPos.x, player.getZ() - lastCheckPos.z);
+                double moved = player.position().distanceTo(lastCheckPos);
                 stuck = moved < 0.25D;
                 lastCheckPos = player.position();
                 lastCheckTick = gameTime;
@@ -829,7 +917,7 @@ public final class LocalAStarPathfinder {
             // 前瞻检查已有路径是否被动态障碍破坏（无需等到卡住才重算）
             if (pendingFuture == null && waypoints != null && wpIdx < waypoints.size() && gameTime >= nextLookaheadTick) {
                 nextLookaheadTick = gameTime + LOOKAHEAD_INTERVAL_TICKS;
-                int brokenIdx = findFirstBlockedWaypoint(player.level(), player.blockPosition(), waypoints, wpIdx, 6, maxDrop);
+                int brokenIdx = findFirstBlockedWaypoint(player.level(), player.blockPosition(), waypoints, wpIdx, 6, maxDrop, false);
                 if (brokenIdx >= 0) {
                     nextPlanTick = gameTime + REPLAN_INTERVAL_TICKS;
                     lastGoalPos = goal;
@@ -842,17 +930,24 @@ public final class LocalAStarPathfinder {
             boolean needPath = obstructed || stuck || Math.abs(targetPos.y - player.getY()) > 1.2D;
             if (needPath && pendingFuture == null && gameTime >= nextPlanTick) {
                 nextPlanTick = gameTime + REPLAN_INTERVAL_TICKS;
-                boolean canTailAppend = !stuck && waypoints != null && wpIdx < waypoints.size()
-                        && lastGoalPos != null && goal.distSqr(lastGoalPos) <= TAIL_APPEND_MAX_GOAL_SHIFT_SQ
-                        && findFirstBlockedWaypoint(player.level(), player.blockPosition(), waypoints, wpIdx, 6, maxDrop) < 0;
-                lastGoalPos = goal;
-                if (canTailAppend) {
-                    pendingIsLocalPatch = true;
-                    pendingFuture = appendGoalTailAsync(
-                            player.level(), player.blockPosition(), waypoints, wpIdx, goal, maxDrop, false);
+                double goalShiftSq = lastGoalPos != null ? goal.distSqr(lastGoalPos) : Double.POSITIVE_INFINITY;
+                boolean hasValidWaypoints = waypoints != null && wpIdx < waypoints.size();
+                // 目标未明显移动且当前前瞻路点仍通畅时不重复算路
+                if (!stuck && hasValidWaypoints && goalShiftSq < 1.0D) {
+                    // keep current waypoints
                 } else {
-                    pendingIsLocalPatch = false;
-                    pendingFuture = findPathAsync(player.level(), player.blockPosition(), goal, maxDrop, false);
+                    boolean canTailAppend = !stuck && hasValidWaypoints
+                            && goalShiftSq <= TAIL_APPEND_MAX_GOAL_SHIFT_SQ
+                            && findFirstBlockedWaypoint(player.level(), player.blockPosition(), waypoints, wpIdx, 6, maxDrop, false) < 0;
+                    lastGoalPos = goal;
+                    if (canTailAppend) {
+                        pendingIsLocalPatch = true;
+                        pendingFuture = appendGoalTailAsync(
+                                player.level(), player.blockPosition(), waypoints, wpIdx, goal, maxDrop, false);
+                    } else {
+                        pendingIsLocalPatch = false;
+                        pendingFuture = findPathAsync(player.level(), player.blockPosition(), goal, maxDrop, false);
+                    }
                 }
             }
 
@@ -888,6 +983,11 @@ public final class LocalAStarPathfinder {
             waypoints = List.of();
             wpIdx = 0;
             lastGoalPos = null;
+            lastCheckPos = null;
+            lastCheckTick = 0L;
+            stuck = false;
+            nextPlanTick = 0L;
+            nextLookaheadTick = 0L;
         }
     }
 }
