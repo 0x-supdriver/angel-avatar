@@ -400,6 +400,7 @@ public final class InteractionCapabilities {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
                 player.setSprinting(false);
+                player.setShiftKeyDown(false);
             }
         }
     }

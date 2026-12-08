@@ -36,7 +36,8 @@ public final class LocomotionCapabilities {
     public static final int JUMP = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x06);
 
     private static final double ARRIVAL_EPSILON = 0.35D;
-    private static final double ARRIVAL_Y_TOLERANCE = 1.5D;
+    private static final double ARRIVAL_Y_TOLERANCE_GROUND = 0.45D;
+    private static final double DEFAULT_FUZZY_TOLERANCE = 2.0D;
     private static final int MAX_STUCK_TICKS = 40;
 
     private LocomotionCapabilities() {
@@ -46,7 +47,7 @@ public final class LocomotionCapabilities {
         registry.register(new Capability(
                 MOVE,
                 "move",
-                "移动到目标坐标，支持步行/疾跑、自动跳跃越障与摔落伤害规避",
+                "移动到目标坐标；默认 coord_mode=ground（按地面方块坐标自动检测顶面站立高度精准落脚，亦兼容传脚部空气坐标），可选 coord_mode=fuzzy 配合 tolerance 误差半径到达附近即可；支持步行/疾跑、自动跳跃越障与摔落伤害规避",
                 CapabilityChannel.LOCOMOTION,
                 true,
                 true,
@@ -55,7 +56,9 @@ public final class LocomotionCapabilities {
                         ParamSchema.required("x", ParamSchema.ParamType.FLOAT),
                         ParamSchema.required("y", ParamSchema.ParamType.FLOAT),
                         ParamSchema.required("z", ParamSchema.ParamType.FLOAT),
-                        ParamSchema.optional("mode", ParamSchema.ParamType.ENUM, "walk", "walk|sprint")
+                        ParamSchema.optional("mode", ParamSchema.ParamType.ENUM, "walk", "walk|sprint"),
+                        ParamSchema.optional("coord_mode", ParamSchema.ParamType.ENUM, "ground", "ground|fuzzy"),
+                        ParamSchema.optional("tolerance", ParamSchema.ParamType.FLOAT, DEFAULT_FUZZY_TOLERANCE, "0.5..16")
                 ),
                 new MoveHandler()
         ));
@@ -128,7 +131,7 @@ public final class LocomotionCapabilities {
         registry.register(new Capability(
                 SNEAK_MOVE,
                 "sneak_move",
-                "全程潜行移动至目标坐标（贴边防掉落/潜伏靠近）",
+                "全程潜行移动至目标坐标（贴边防掉落/潜伏靠近）；支持 coord_mode（ground 地面方块精准落脚 / fuzzy 模糊误差半径）",
                 CapabilityChannel.LOCOMOTION,
                 true,
                 true,
@@ -136,7 +139,9 @@ public final class LocomotionCapabilities {
                 List.of(
                         ParamSchema.required("x", ParamSchema.ParamType.FLOAT),
                         ParamSchema.required("y", ParamSchema.ParamType.FLOAT),
-                        ParamSchema.required("z", ParamSchema.ParamType.FLOAT)
+                        ParamSchema.required("z", ParamSchema.ParamType.FLOAT),
+                        ParamSchema.optional("coord_mode", ParamSchema.ParamType.ENUM, "ground", "ground|fuzzy"),
+                        ParamSchema.optional("tolerance", ParamSchema.ParamType.FLOAT, DEFAULT_FUZZY_TOLERANCE, "0.5..16")
                 ),
                 new MoveHandler(true)
         ));
@@ -163,6 +168,8 @@ public final class LocomotionCapabilities {
     private static final class MoveHandler implements CapabilityHandler {
 
         private static final String KEY_TARGET = "move_target";
+        private static final String KEY_FUZZY = "move_fuzzy";
+        private static final String KEY_TOLERANCE = "move_tolerance";
         private static final String KEY_SPRINT = "move_sprint";
         private static final String KEY_FORCE_SNEAK = "move_force_sneak";
         private static final String KEY_STUCK = "move_stuck_ticks";
@@ -192,13 +199,22 @@ public final class LocomotionCapabilities {
             double z = ((Number) args.get("z")).doubleValue();
             boolean forceSneak = defaultForceSneak;
             boolean sprint = !forceSneak && "sprint".equals(args.get("mode"));
-            Vec3 target = new Vec3(x, y, z);
+            boolean fuzzy = "fuzzy".equals(args.get("coord_mode"));
+            double tolerance = args.get("tolerance") instanceof Number num
+                    ? Math.max(0.5D, Math.min(16.0D, num.doubleValue()))
+                    : DEFAULT_FUZZY_TOLERANCE;
+            AngelFakePlayer player = ctx.fakePlayer();
+            Vec3 target = (!fuzzy && player != null)
+                    ? resolveGroundTarget(player.level(), x, y, z)
+                    : new Vec3(x, y, z);
             var prevFuture = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
             if (prevFuture != null && !prevFuture.isDone()) {
                 prevFuture.cancel(true);
             }
             task.clearFailure();
             task.putState(KEY_TARGET, target);
+            task.putState(KEY_FUZZY, fuzzy);
+            task.putState(KEY_TOLERANCE, tolerance);
             task.putState(KEY_SPRINT, sprint);
             task.putState(KEY_FORCE_SNEAK, forceSneak);
             task.putState(KEY_STUCK, 0);
@@ -214,7 +230,6 @@ public final class LocomotionCapabilities {
             task.putState(KEY_NEXT_LOOKAHEAD, ctx.gameTime() + 6L);
             task.putState(KEY_NEXT_REPAIR, 0L);
 
-            AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
                 if (player.isSleeping()) {
                     player.stopSleepInBed(true, true);
@@ -225,8 +240,13 @@ public final class LocomotionCapabilities {
                 startAsyncPathfind(player, target, task);
             }
             String modeLabel = forceSneak ? "潜行" : (sprint ? "疾跑" : "步行");
+            if (fuzzy) {
+                return CapabilityResult.accepted(task.uuid(),
+                        String.format("开始%s模糊移动至 (%.1f, %.1f, %.1f) 附近（容差 %.1f 格）。",
+                                modeLabel, target.x, target.y, target.z, tolerance));
+            }
             return CapabilityResult.accepted(task.uuid(),
-                    String.format("开始%s移动至 (%.1f, %.1f, %.1f)。", modeLabel, x, y, z));
+                    String.format("开始%s移动至 (%.1f, %.1f, %.1f)。", modeLabel, target.x, target.y, target.z));
         }
 
         @SuppressWarnings("unchecked")
@@ -237,9 +257,10 @@ public final class LocomotionCapabilities {
             if (player == null || target == null) {
                 return true;
             }
-            double dist = Math.hypot(target.x - player.getX(), target.z - player.getZ());
-            double targetDy = Math.abs(target.y - player.getY());
-            if (dist <= ARRIVAL_EPSILON && targetDy <= ARRIVAL_Y_TOLERANCE) {
+            boolean fuzzy = Boolean.TRUE.equals(task.getState(KEY_FUZZY, Boolean.class));
+            double tolerance = Optional.ofNullable(task.getState(KEY_TOLERANCE, Double.class))
+                    .orElse(DEFAULT_FUZZY_TOLERANCE);
+            if (isTargetReached(player.position(), target, fuzzy, tolerance)) {
                 var pending = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
                 if (pending != null && !pending.isDone()) {
                     pending.cancel(true);
@@ -261,7 +282,9 @@ public final class LocomotionCapabilities {
                 double bdx = target.x - boat.getX();
                 double bdz = target.z - boat.getZ();
                 double bDist = Math.hypot(bdx, bdz);
-                if (bDist <= 1.5D && Math.abs(target.y - boat.getY()) <= 2.5D) {
+                double boatHorizLimit = fuzzy ? Math.max(1.5D, tolerance) : 1.5D;
+                double boatVertLimit = fuzzy ? Math.max(2.5D, tolerance) : 2.5D;
+                if (bDist <= boatHorizLimit && Math.abs(target.y - boat.getY()) <= boatVertLimit) {
                     boat.setInput(false, false, false, false);
                     boat.setPaddleState(false, false);
                     task.putState("boat_delta_rot", 0.0F);
@@ -451,6 +474,11 @@ public final class LocomotionCapabilities {
                     startAsyncPathfind(player, target, task);
                 }
                 if (stuck >= MAX_STUCK_TICKS) {
+                    var pending = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
+                    if (pending != null && !pending.isDone()) {
+                        pending.cancel(true);
+                    }
+                    task.putState(KEY_PATH_FUTURE, null);
                     player.setSprinting(false);
                     player.setShiftKeyDown(false);
                     double remain = player.position().distanceTo(target);
@@ -523,6 +551,79 @@ public final class LocomotionCapabilities {
         }
     }
 
+    /**
+     * 解析地面方块坐标对应的精确站立目标点：
+     * <ul>
+     *   <li>若 {@code (x,y,z)} 处存在碰撞箱（地面方块，如完整方块/半砖/农田/地毯），站立高度自动取方块碰撞箱顶面；整数 X/Z 自动居中到方块中心（+0.5）避免贴墙角卡死。</li>
+     *   <li>若该格为空气但正下方 {@code y-1} 存在碰撞箱（兼容直接传脚部空气坐标），站立高度取下方方块顶面。</li>
+     *   <li>若该格与下方均无碰撞箱（悬空或不可站立），保持原始坐标不向下吸附，防止不可达高空目标误判到达。</li>
+     * </ul>
+     */
+    public static Vec3 resolveGroundTarget(net.minecraft.server.level.ServerLevel level, double x, double y, double z) {
+        if (level == null) {
+            return new Vec3(x, y, z);
+        }
+        net.minecraft.core.BlockPos blockPos = net.minecraft.core.BlockPos.containing(x, y, z);
+        if (!level.isLoaded(blockPos)) {
+            return new Vec3(x, y, z);
+        }
+        var shape = level.getBlockState(blockPos).getCollisionShape(level, blockPos);
+        boolean hasBlock = !shape.isEmpty();
+        double blockTop = hasBlock ? shape.max(net.minecraft.core.Direction.Axis.Y) : 0.0D;
+
+        boolean hasBelow = false;
+        double belowTop = 0.0D;
+        if (!hasBlock) {
+            net.minecraft.core.BlockPos belowPos = blockPos.below();
+            if (level.isLoaded(belowPos)) {
+                var belowShape = level.getBlockState(belowPos).getCollisionShape(level, belowPos);
+                if (!belowShape.isEmpty()) {
+                    hasBelow = true;
+                    belowTop = belowShape.max(net.minecraft.core.Direction.Axis.Y);
+                }
+            }
+        }
+        double standY = computeStandY(blockPos.getY(), blockTop, hasBlock, belowTop, hasBelow, y);
+        double resolvedX = (hasBlock && x == Math.floor(x)) ? blockPos.getX() + 0.5D : x;
+        double resolvedZ = (hasBlock && z == Math.floor(z)) ? blockPos.getZ() + 0.5D : z;
+        return new Vec3(resolvedX, standY, resolvedZ);
+    }
+
+    /** 纯数学站立高度解析（供离线单测直接验证普通方块、半砖、脚部空气坐标与悬空坐标）。 */
+    public static double computeStandY(int blockY, double blockTopOffset, boolean hasBlockCollision,
+                                       double belowTopOffset, boolean hasBelowCollision, double rawY) {
+        if (hasBlockCollision) {
+            return blockY + blockTopOffset;
+        }
+        if (hasBelowCollision) {
+            return (blockY - 1) + belowTopOffset;
+        }
+        return rawY;
+    }
+
+    /** 统一到达判定：ground 模式要求精准落脚，fuzzy 模式按 3D 球误差半径判定。 */
+    public static boolean isTargetReached(Vec3 playerPos, Vec3 target, boolean fuzzy, double tolerance) {
+        if (playerPos == null || target == null) {
+            return false;
+        }
+        return isTargetReached(playerPos.x, playerPos.y, playerPos.z, target.x, target.y, target.z, fuzzy, tolerance);
+    }
+
+    /** 零 MC 依赖到达判定（供离线单测复用）。 */
+    public static boolean isTargetReached(double px, double py, double pz,
+                                          double tx, double ty, double tz,
+                                          boolean fuzzy, double tolerance) {
+        double dx = tx - px;
+        double dy = ty - py;
+        double dz = tz - pz;
+        if (fuzzy) {
+            double effectiveTol = Math.max(0.5D, tolerance);
+            return (dx * dx + dy * dy + dz * dz) <= effectiveTol * effectiveTol;
+        }
+        double horizDist = Math.hypot(dx, dz);
+        return horizDist <= ARRIVAL_EPSILON && Math.abs(dy) <= ARRIVAL_Y_TOLERANCE_GROUND;
+    }
+
     private static final class FollowHandler implements CapabilityHandler {
 
         private static final String KEY_TARGET_NAME = "follow_target";
@@ -578,7 +679,7 @@ public final class LocomotionCapabilities {
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
             Optional<Entity> targetOpt = GameInteractionHelper.findEntity(player, targetName);
-            if (targetOpt.isEmpty()) {
+            if (targetOpt.isEmpty() || targetOpt.get().level() != player.level()) {
                 player.setSprinting(false);
                 task.putState(KEY_CHASING, Boolean.FALSE);
                 int missing = Optional.ofNullable(task.getState(KEY_MISSING_TICKS, Integer.class)).orElse(0) + 1;

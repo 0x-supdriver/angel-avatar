@@ -283,8 +283,8 @@ public final class LocalAStarPathfinder {
                             safeDrop, allowBridge, LOCAL_PATCH_MAX_EXPANSIONS);
                     if (!patchPts.isEmpty()) {
                         GridPoint last = patchPts.get(patchPts.size() - 1);
-                        if (distSq(last.x(), last.y(), last.z(), ax, ay, az) <= 2.25D) {
-                            boolean exactAnchor = last.x() == ax && last.y() == ay && last.z() == az;
+                        boolean exactAnchor = last.x() == ax && last.y() == ay && last.z() == az;
+                        if (exactAnchor || canStepDirectlyInGrid(localGrid, last.x(), last.y(), last.z(), ax, ay, az)) {
                             int tailStart = exactAnchor ? 1 : 0;
                             List<Vec3> merged = new ArrayList<>(patchPts.size() + Math.max(0, tailCopy.size() - tailStart));
                             for (GridPoint p : patchPts) {
@@ -404,7 +404,7 @@ public final class LocalAStarPathfinder {
     private static boolean isStepTraversable(
             Level level, BlockPos from, BlockPos to, int maxSafeDrop, boolean allowBridge
     ) {
-        if (!level.isLoaded(to)) {
+        if (!level.isLoaded(from) || !level.isLoaded(to)) {
             return false;
         }
         byte feet = classify(level, to);
@@ -435,18 +435,36 @@ public final class LocalAStarPathfinder {
         if (dy < -maxSafeDrop && feet != CELL_CLIMBABLE) {
             return false;
         }
+        if (dy < 0) {
+            // 校验下落柱体中段（含水平切入时的头顶格），防止中段被新方块或岩浆阻挡
+            for (int y = from.getY() + 1; y > to.getY(); y--) {
+                byte mid = classify(level, new BlockPos(to.getX(), y, to.getZ()));
+                if (mid == CELL_SOLID || mid == CELL_DANGER) {
+                    return false;
+                }
+            }
+        }
         if (dy == 1 && (dx != 0 || dz != 0 || isPillarStep)) {
             byte aboveHead = classify(level, from.above(2));
             if (aboveHead == CELL_SOLID || aboveHead == CELL_DANGER) {
                 return false;
             }
         }
-        // 对角移动校验两侧防卡角
+        // 对角移动校验两侧防卡角与防切入岩浆/火/仙人掌，且必须先校验区块已加载
         if (Math.abs(dx) == 1 && Math.abs(dz) == 1 && dy == 0) {
             BlockPos sideA = from.offset(dx, 0, 0);
             BlockPos sideB = from.offset(0, 0, dz);
-            if (classify(level, sideA) == CELL_SOLID || classify(level, sideA.above()) == CELL_SOLID
-                    || classify(level, sideB) == CELL_SOLID || classify(level, sideB.above()) == CELL_SOLID) {
+            if (!level.isLoaded(sideA) || !level.isLoaded(sideB)) {
+                return false;
+            }
+            byte aFeet = classify(level, sideA);
+            byte aHead = classify(level, sideA.above());
+            byte bFeet = classify(level, sideB);
+            byte bHead = classify(level, sideB.above());
+            if (aFeet == CELL_SOLID || aFeet == CELL_DANGER
+                    || aHead == CELL_SOLID || aHead == CELL_DANGER
+                    || bFeet == CELL_SOLID || bFeet == CELL_DANGER
+                    || bHead == CELL_SOLID || bHead == CELL_DANGER) {
                 return false;
             }
         }
@@ -492,9 +510,11 @@ public final class LocalAStarPathfinder {
         int minZ = clampAxisMin(rawMinZ, rawMaxZ, start.getZ(), goal.getZ(), MAX_HORIZONTAL_SPAN);
         int maxZ = Math.min(rawMaxZ, minZ + MAX_HORIZONTAL_SPAN - 1);
         int rawMinYClamped = Math.max(level.getMinY(), rawMinY);
-        int rawMaxYClamped = Math.min(level.getMaxY() - 1, rawMaxY);
+        // 建筑上限 getMaxY() 上方为天空空气：向上留出 2 格（脚在 getMaxY()+1、头在 getMaxY()+2），避免顶层站立时头顶被判出界 SOLID
+        int maxAllowedY = level.getMaxY() + 2;
+        int rawMaxYClamped = Math.min(maxAllowedY, rawMaxY);
         if (rawMaxYClamped < rawMinYClamped) {
-            rawMinYClamped = Math.max(level.getMinY(), Math.min(level.getMaxY() - 1, start.getY()));
+            rawMinYClamped = Math.max(level.getMinY(), Math.min(maxAllowedY, start.getY()));
             rawMaxYClamped = rawMinYClamped;
         }
         int minY = clampAxisMin(rawMinYClamped, rawMaxYClamped,
@@ -693,8 +713,9 @@ public final class LocalAStarPathfinder {
                         maxSafeDrop, allowBridge, LOCAL_PATCH_MAX_EXPANSIONS);
                 if (!patch.isEmpty()) {
                     GridPoint last = patch.get(patch.size() - 1);
-                    if (distSq(last.x(), last.y(), last.z(), anchor.x(), anchor.y(), anchor.z()) <= 2.25D) {
-                        boolean exactAnchor = last.x() == anchor.x() && last.y() == anchor.y() && last.z() == anchor.z();
+                    boolean exactAnchor = last.x() == anchor.x() && last.y() == anchor.y() && last.z() == anchor.z();
+                    if (exactAnchor || canStepDirectlyInGrid(grid, last.x(), last.y(), last.z(),
+                            anchor.x(), anchor.y(), anchor.z())) {
                         int tailStart = exactAnchor ? rejoinIdx + 1 : rejoinIdx;
                         List<GridPoint> merged = new ArrayList<>(patch.size() + Math.max(0, oldPath.size() - tailStart));
                         merged.addAll(patch);
@@ -840,6 +861,37 @@ public final class LocalAStarPathfinder {
         return dx * dx + dy * dy + dz * dz;
     }
 
+    /** 校验局部拼接兜底末点到锚点的最后一步是否合法可直连（防止斜角穿墙或无支撑跨越）。 */
+    public static boolean canStepDirectlyInGrid(VoxelGrid grid, int fx, int fy, int fz, int tx, int ty, int tz) {
+        int dx = tx - fx;
+        int dy = ty - fy;
+        int dz = tz - fz;
+        int absX = Math.abs(dx);
+        int absZ = Math.abs(dz);
+        if (absX > 1 || absZ > 1 || Math.abs(dy) > 1) {
+            return false;
+        }
+        if (dx == 0 && dy == 0 && dz == 0) {
+            return true;
+        }
+        if (!grid.inBounds(tx, ty, tz) || !grid.isStandable(tx, ty, tz)) {
+            return false;
+        }
+        if (absX == 1 && absZ == 1) {
+            // 对角步仅允许同层且两侧正交格脚/头均可通行
+            return dy == 0
+                    && grid.isPassable(fx + dx, fy, fz) && grid.isPassable(fx + dx, fy + 1, fz)
+                    && grid.isPassable(fx, fy, fz + dz) && grid.isPassable(fx, fy + 1, fz + dz);
+        }
+        if (dy == 1) {
+            return grid.isPassable(fx, fy + 2, fz);
+        }
+        if (dy == -1 && (absX + absZ == 1)) {
+            return grid.isPassable(tx, fy, tz) && grid.isPassable(tx, fy + 1, tz);
+        }
+        return true;
+    }
+
     /**
      * 轻量动态 3D 混合增量绕障追踪器（供 follow / pickup_item / attack / kite 统一复用）。
      *
@@ -971,7 +1023,10 @@ public final class LocalAStarPathfinder {
                 lastGoalPos = null;
             }
 
-            GameInteractionHelper.stepTowards(player, stepTarget, sprint);
+            // 每 tick 显式复位潜行，避免经过一次崖边触发自动潜行后永久滞留在 0.08 速度
+            player.setShiftKeyDown(false);
+            boolean needDropDown = stepTarget.y < player.getY() - 0.5D;
+            GameInteractionHelper.stepTowards(player, stepTarget, sprint, !needDropDown);
         }
 
         public void cancel() {

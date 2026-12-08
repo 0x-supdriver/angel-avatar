@@ -439,6 +439,11 @@ public final class InventoryCapabilities {
             if (follower != null) {
                 follower.cancel();
             }
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null) {
+                player.setSprinting(false);
+                player.setShiftKeyDown(false);
+            }
         }
 
         private static net.minecraft.world.entity.item.ItemEntity findDroppedItem(

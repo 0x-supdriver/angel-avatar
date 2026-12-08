@@ -272,7 +272,7 @@ public final class GameInteractionHelper {
         var server = self.level().getServer();
         if (server != null) {
             ServerPlayer byName = server.getPlayerList().getPlayerByName(trimmed);
-            if (byName != null && byName != self) {
+            if (byName != null && byName != self && byName.level() == self.level()) {
                 return Optional.of(byName);
             }
         }

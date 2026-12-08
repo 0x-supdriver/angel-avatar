@@ -91,7 +91,9 @@ public final class CapabilityFrameworkTest {
         testTickMarkedFailureRecordsFailedOutcome();
         testLocalAStarRepairPathAndTailAppend();
         testTaskFinishNotificationAndFollowTimeout();
-        System.out.println("ALL 26 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testMoveCoordModeAndStandHeightResolution();
+        testLocalAStarDirectConnectAndTopLayerBounds();
+        System.out.println("ALL 28 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -1129,6 +1131,92 @@ public final class CapabilityFrameworkTest {
         followSet.executeByAction("follow", Map.of("target", "Herobrine"), followCtx);
         followSet.stopByAction("follow", followCtx);
         assertEq(2, followEvents.size(), "手动取消 follow 应静默，不新增结束通知");
+    }
+
+    private static void testMoveCoordModeAndStandHeightResolution() {
+        // 1. 验证站立高度自动解析：完整方块、半砖、农田、脚部空气坐标、悬空坐标
+        assertEq(65.0D, com.angelavatar.mods.capability.modules.LocomotionCapabilities.computeStandY(
+                64, 1.0D, true, 0.0D, false, 64.0D), "完整地面方块站立高度应为 y+1.0");
+        assertEq(64.5D, com.angelavatar.mods.capability.modules.LocomotionCapabilities.computeStandY(
+                64, 0.5D, true, 0.0D, false, 64.0D), "下半砖站立高度应为 y+0.5");
+        assertEq(64.9375D, com.angelavatar.mods.capability.modules.LocomotionCapabilities.computeStandY(
+                64, 0.9375D, true, 0.0D, false, 64.0D), "农田站立高度应为 y+0.9375");
+        assertEq(65.0D, com.angelavatar.mods.capability.modules.LocomotionCapabilities.computeStandY(
+                65, 0.0D, false, 1.0D, true, 65.0D), "脚部空气坐标应兼容下方方块顶面");
+        assertEq(128.5D, com.angelavatar.mods.capability.modules.LocomotionCapabilities.computeStandY(
+                128, 0.0D, false, 0.0D, false, 128.5D), "悬空无支撑坐标不得向下吸附");
+
+        // 2. 验证到达判定：ground 精准模式 vs fuzzy 模糊模式
+        double tx = 10.5D, ty = 65.0D, tz = 20.5D;
+        assertTrue(com.angelavatar.mods.capability.modules.LocomotionCapabilities.isTargetReached(
+                10.6D, 65.0D, 20.4D, tx, ty, tz, false, 2.0D),
+                "ground 模式精准落脚应判到达");
+        assertTrue(!com.angelavatar.mods.capability.modules.LocomotionCapabilities.isTargetReached(
+                10.5D, 64.0D, 20.5D, tx, ty, tz, false, 2.0D),
+                "ground 模式正下方 1 格隔层不得误判到达");
+        assertTrue(!com.angelavatar.mods.capability.modules.LocomotionCapabilities.isTargetReached(
+                10.5D, 57.5D, 20.5D, tx, ty, tz, false, 2.0D),
+                "ground 模式正下方高空石盒不得误判到达");
+        assertTrue(com.angelavatar.mods.capability.modules.LocomotionCapabilities.isTargetReached(
+                12.0D, 65.5D, 21.5D, tx, ty, tz, true, 2.5D),
+                "fuzzy 模式 3D 距离在 tolerance 内应判到达");
+        assertTrue(!com.angelavatar.mods.capability.modules.LocomotionCapabilities.isTargetReached(
+                10.5D, 70.0D, 20.5D, tx, ty, tz, true, 2.5D),
+                "fuzzy 模式垂直超出 tolerance 不得判到达");
+
+        // 3. 验证 move 参数 schema 校验（coord_mode / tolerance）
+        CapabilityRegistry reg = new CapabilityRegistry();
+        BuiltinCapabilities.registerAll(reg);
+        CapabilitySet set = new CapabilitySet("p_move_mode", reg);
+        FakeContext ctx = new FakeContext("p_move_mode", set, 1L);
+        var resGround = set.executeByAction("move", Map.of("x", 10, "y", 64, "z", 20), ctx);
+        assertEq(CapabilityResult.Status.ACCEPTED, resGround.status(), "move 默认 ground 应被接受");
+        var resFuzzy = set.executeByAction("move",
+                Map.of("x", 10, "y", 64, "z", 20, "coord_mode", "fuzzy", "tolerance", 3.5D), ctx);
+        assertEq(CapabilityResult.Status.ACCEPTED, resFuzzy.status(), "move fuzzy + tolerance 应被接受");
+        assertTrue(resFuzzy.message().contains("模糊移动"), "fuzzy 反馈文案应标明模糊移动");
+        var resInvalid = set.executeByAction("move",
+                Map.of("x", 10, "y", 64, "z", 20, "coord_mode", "invalid_mode"), ctx);
+        assertEq(CapabilityResult.Status.REJECTED, resInvalid.status(), "非法 coord_mode 应被拒绝");
+    }
+
+    private static void testLocalAStarDirectConnectAndTopLayerBounds() {
+        // 1. 验证 canStepDirectlyInGrid 防止对角切墙与切岩浆
+        int sx = 5, sy = 5, sz = 5;
+        byte[] cells = new byte[sx * sy * sz];
+        for (int z = 0; z < sz; z++) {
+            for (int x = 0; x < sx; x++) {
+                cells[(0 * sz + z) * sx + x] = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        var grid = new com.angelavatar.mods.capability.modules.LocalAStarPathfinder.VoxelGrid(
+                0, 0, 0, sx, sy, sz, cells);
+        assertTrue(com.angelavatar.mods.capability.modules.LocalAStarPathfinder.canStepDirectlyInGrid(
+                grid, 1, 1, 1, 2, 1, 2), "两侧开放时对角直连应合法");
+        // 在侧格 (2, 1, 1) 放岩浆（CELL_DANGER）
+        cells[(1 * sz + 1) * sx + 2] = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_DANGER;
+        assertTrue(!com.angelavatar.mods.capability.modules.LocalAStarPathfinder.canStepDirectlyInGrid(
+                grid, 1, 1, 1, 2, 1, 2), "侧格为岩浆时对角直连应被拒绝");
+        // 改为实心墙
+        cells[(1 * sz + 1) * sx + 2] = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID;
+        assertTrue(!com.angelavatar.mods.capability.modules.LocalAStarPathfinder.canStepDirectlyInGrid(
+                grid, 1, 1, 1, 2, 1, 2), "侧格为实心方块时对角直连应被拒绝");
+
+        // 2. 验证最高建筑层（y=319 及上方天空头顶层 y=320..321）可正常入网格并寻路
+        int topMinY = 317;
+        byte[] topCells = new byte[5 * 5 * 5]; // y=317, 318, 319, 320, 321
+        for (int z = 0; z < 5; z++) {
+            for (int x = 0; x < 5; x++) {
+                // y=318 为平台方块，假人站在 y=319（getMaxY()），头顶在 y=320（天空层）
+                topCells[(1 * 5 + z) * 5 + x] = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        var topGrid = new com.angelavatar.mods.capability.modules.LocalAStarPathfinder.VoxelGrid(
+                0, topMinY, 0, 5, 5, 5, topCells);
+        assertTrue(topGrid.inBounds(1, 319, 1) && topGrid.inBounds(1, 320, 1), "y=319 及头顶层 y=320 应在顶层快照网格范围内");
+        var topPath = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.findGridPath(
+                topGrid, 1, 319, 1, 3, 319, 3, 3, false);
+        assertTrue(!topPath.isEmpty(), "站在最高层 y=319 时应能正常规划路径");
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {
