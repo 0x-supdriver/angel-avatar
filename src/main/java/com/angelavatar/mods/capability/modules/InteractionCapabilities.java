@@ -324,6 +324,7 @@ public final class InteractionCapabilities {
             long elapsed = startTick != null ? (ctx.gameTime() - startTick) : 0L;
             if (elapsed > (untilDead ? 1200L : 100L)) {
                 player.setSprinting(false);
+                player.setShiftKeyDown(false);
                 return true;
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
@@ -333,6 +334,7 @@ public final class InteractionCapabilities {
                 LivingEntity farTarget = findTarget(player, AUTO_CHASE_RANGE, targetName);
                 if (farTarget == null) {
                     player.setSprinting(false);
+                    player.setShiftKeyDown(false);
                     return true;
                 }
                 double dist = player.position().distanceTo(farTarget.position());
@@ -345,6 +347,7 @@ public final class InteractionCapabilities {
                 return false;
             }
             player.setSprinting(false);
+            player.setShiftKeyDown(false);
             float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), chosen.getEyePosition());
             boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 35.0F, 25.0F);
 
@@ -841,13 +844,13 @@ public final class InteractionCapabilities {
             }
             Long endTick = task.getState(KEY_END_TICK, Long.class);
             if (endTick != null && ctx.gameTime() >= endTick) {
-                player.setSprinting(false);
+                onCancel(ctx, task);
                 return true;
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
             LivingEntity target = findTarget(player, 16.0D, targetName);
             if (target == null) {
-                player.setSprinting(false);
+                onCancel(ctx, task);
                 return true;
             }
 
@@ -873,6 +876,7 @@ public final class InteractionCapabilities {
             boolean needApproach = eyeReach > maxReach - 0.15D || (charge >= 0.85F && eyeReach > 2.45D);
 
             if (shouldRetreat) {
+                player.setShiftKeyDown(false);
                 double retreatSpeed = Math.max(0.15D, Math.min(0.22D, mobSpeed * 1.0D + 0.08D));
                 double nx = dx / dist;
                 double nz = dz / dist;
@@ -909,10 +913,13 @@ public final class InteractionCapabilities {
                 follower.stepTowards(player, target.position(), !player.hasLineOfSight(target), dist > 4.5D, ctx.gameTime());
             } else if (jumpCrit && !player.onGround() && (player.fallDistance > 0.0F || player.getDeltaMovement().y < -0.05D)
                     && eyeReach > 2.5D && dist > 0.01D) {
+                player.setShiftKeyDown(false);
                 // 跳劈下落瞬间若略超出剑距，轻微前倾贴近确保暴击命中
                 double nx = -dx / dist;
                 double nz = -dz / dist;
                 player.setDeltaMovement(nx * 0.18D, player.getDeltaMovement().y, nz * 0.18D);
+            } else {
+                player.setShiftKeyDown(false);
             }
 
             // 按原版武器攻击蓄力条（>= 0.9）且在原版 3D 实体触及距离内（眼睛到目标 AABB 最近点 <= entityInteractionRange）触发挥砍
@@ -927,6 +934,19 @@ public final class InteractionCapabilities {
                 }
             }
             return false;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+            if (follower != null) {
+                follower.cancel();
+            }
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null) {
+                player.setSprinting(false);
+                player.setShiftKeyDown(false);
+            }
         }
     }
 
@@ -985,7 +1005,7 @@ public final class InteractionCapabilities {
             }
             Long endTick = task.getState(KEY_END_TICK, Long.class);
             if (endTick != null && ctx.gameTime() >= endTick) {
-                player.setSprinting(false);
+                onCancel(ctx, task);
                 return true;
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
@@ -995,7 +1015,7 @@ public final class InteractionCapabilities {
 
             LivingEntity target = findFrenzyTarget(player, radius, targetName == null ? "" : targetName);
             if (target == null) {
-                player.setSprinting(false);
+                onCancel(ctx, task);
                 return true;
             }
 
@@ -1018,6 +1038,7 @@ public final class InteractionCapabilities {
             }
 
             player.setSprinting(false);
+            player.setShiftKeyDown(false);
             float charge = player.getAttackStrengthScale(0.5F);
             boolean falling = !player.onGround() && player.fallDistance > 0.0F;
             if (charge >= 0.9F) {
@@ -1029,6 +1050,19 @@ public final class InteractionCapabilities {
                 }
             }
             return false;
+        }
+
+        @Override
+        public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+            if (follower != null) {
+                follower.cancel();
+            }
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null) {
+                player.setSprinting(false);
+                player.setShiftKeyDown(false);
+            }
         }
 
         private static LivingEntity findFrenzyTarget(AngelFakePlayer player, double radius, String targetName) {

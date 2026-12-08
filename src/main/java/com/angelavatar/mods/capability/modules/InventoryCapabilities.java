@@ -411,6 +411,7 @@ public final class InventoryCapabilities {
             }
             Long deadline = task.getState(KEY_DEADLINE, Long.class);
             if (deadline != null && ctx.gameTime() >= deadline) {
+                onCancel(ctx, task);
                 return true;
             }
             String query = task.getState(KEY_ITEM_QUERY, String.class);
@@ -418,10 +419,13 @@ public final class InventoryCapabilities {
             double radius = radiusObj != null ? radiusObj : 8.0D;
             var target = findDroppedItem(player, radius, query != null ? query : "");
             if (target == null) {
+                onCancel(ctx, task);
                 return true; // 已被原版自然吸取或消失
             }
             if (player.position().distanceTo(target.position()) <= 0.8D) {
                 // 已贴近掉落物中心，交由原版玩家拾取算法自然吸取，不强行写入背包
+                player.setSprinting(false);
+                player.setShiftKeyDown(false);
                 return false;
             }
             var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);

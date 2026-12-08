@@ -384,7 +384,7 @@ public final class LocomotionCapabilities {
                                 player.level(), player.blockPosition(), waypoints, idx, 8, maxDrop, allowBridge);
                         if (brokenIdx >= 0) {
                             task.putState(KEY_NEXT_REPAIR, ctx.gameTime() + 16L);
-                            var goalPos = net.minecraft.core.BlockPos.containing(target.x, target.y, target.z);
+                            var goalPos = resolvePathfindGoal(player.level(), target);
                             task.putState(KEY_PATH_IS_LOCAL, Boolean.TRUE);
                             task.putState(KEY_PATH_FUTURE, LocalAStarPathfinder.repairPathAsync(
                                     player.level(), player.blockPosition(), waypoints, idx, brokenIdx,
@@ -452,15 +452,20 @@ public final class LocomotionCapabilities {
             Double lastX = task.getState("last_x", Double.class);
             Double lastY = task.getState("last_y", Double.class);
             Double lastZ = task.getState("last_z", Double.class);
+            Double lastGroundY = task.getState("last_ground_y", Double.class);
             double curX = player.getX();
             double curY = player.getY();
             double curZ = player.getZ();
+            boolean verticalCounts = player.onClimbable() || player.isInWater();
+            boolean onGround = player.onGround();
             boolean progressed = true;
             if (lastX != null && lastY != null && lastZ != null) {
-                double dx = curX - lastX;
-                double dy = curY - lastY;
-                double dz = curZ - lastZ;
-                progressed = (dx * dx + dy * dy + dz * dz) >= 0.0004D;
+                progressed = hasMoveProgressed(
+                        curX - lastX, curY - lastY, curZ - lastZ,
+                        verticalCounts, curY, lastGroundY, onGround);
+            }
+            if (onGround) {
+                task.putState("last_ground_y", curY);
             }
             task.putState("last_x", curX);
             task.putState("last_y", curY);
@@ -528,7 +533,7 @@ public final class LocomotionCapabilities {
                     + com.angelavatar.mods.config.AvatarConfig.behavior.maxDropBonus());
             boolean allowBridge = com.angelavatar.mods.config.AvatarConfig.behavior.allowWorldModify()
                     && findLowValueBlockSlot(player) >= 0;
-            var goal = net.minecraft.core.BlockPos.containing(target.x, target.y, target.z);
+            var goal = resolvePathfindGoal(player.level(), target);
             task.putState(KEY_PATH_FUTURE,
                     LocalAStarPathfinder.findPathAsync(player.level(), player.blockPosition(), goal, maxDrop, allowBridge));
         }
@@ -584,9 +589,60 @@ public final class LocomotionCapabilities {
             }
         }
         double standY = computeStandY(blockPos.getY(), blockTop, hasBlock, belowTop, hasBelow, y);
-        double resolvedX = (hasBlock && x == Math.floor(x)) ? blockPos.getX() + 0.5D : x;
-        double resolvedZ = (hasBlock && z == Math.floor(z)) ? blockPos.getZ() + 0.5D : z;
+        boolean grounded = hasBlock || hasBelow;
+        double resolvedX = resolveGroundAxis(x, blockPos.getX(), grounded);
+        double resolvedZ = resolveGroundAxis(z, blockPos.getZ(), grounded);
         return new Vec3(resolvedX, standY, resolvedZ);
+    }
+
+    /** 接地目标（无论传入地面方块坐标还是脚部空气坐标）整数 X/Z 自动居中到方块中心（+0.5），避免落在四角交界处卡墙角。 */
+    public static double resolveGroundAxis(double coord, int blockCoord, boolean grounded) {
+        return (grounded && coord == Math.floor(coord)) ? blockCoord + 0.5D : coord;
+    }
+
+    /**
+     * 将精确站立目标点转换为 A* 可站立目标格：
+     * 半砖（63.5）、农田（63.9375）、地毯（63.0625）等非完整方块顶面经 {@code BlockPos.containing}
+     * 会落回该实心方块自身格（VoxelGrid 标记为 CELL_SOLID），若其上方格无碰撞箱则提升至 {@code raw.above()}，
+     * 使 A* 目标格与脚下支撑格保持一致而不致断链。
+     */
+    public static net.minecraft.core.BlockPos resolvePathfindGoal(net.minecraft.world.level.Level level, Vec3 target) {
+        net.minecraft.core.BlockPos raw = net.minecraft.core.BlockPos.containing(target.x, target.y, target.z);
+        if (level == null || !level.isLoaded(raw)) {
+            return raw;
+        }
+        var state = level.getBlockState(raw);
+        boolean hasCollision = !state.getCollisionShape(level, raw).isEmpty();
+        boolean climbable = state.is(net.minecraft.tags.BlockTags.CLIMBABLE);
+        net.minecraft.core.BlockPos above = raw.above();
+        boolean aboveEmpty = level.isLoaded(above) && level.getBlockState(above).getCollisionShape(level, above).isEmpty();
+        int goalY = resolvePathfindGoalY(raw.getY(), hasCollision, climbable, aboveEmpty);
+        return goalY == raw.getY() ? raw : above;
+    }
+
+    /** 纯数学 A* 目标格高度修正（供离线单测验证半砖/农田/地毯/完整方块/梯子等边界）。 */
+    public static int resolvePathfindGoalY(int rawY, boolean hasBlockCollision, boolean isClimbable, boolean aboveEmpty) {
+        if (hasBlockCollision && !isClimbable && aboveEmpty) {
+            return rawY + 1;
+        }
+        return rawY;
+    }
+
+    /**
+     * 移动进展判定（零 MC 依赖）：
+     * 原地重力起跳/下落的垂直振荡（dy）不计作有效进展，避免封闭空腔下原地蹦迪反复清零 stuck 计数；
+     * 仅水平位移、爬梯/游泳垂直位移，或落地后站立高度相对上次落地发生实质变化（>= 0.35 格）才计作进展。
+     */
+    public static boolean hasMoveProgressed(double dx, double dy, double dz,
+                                            boolean verticalCounts, double curY,
+                                            Double lastGroundY, boolean onGround) {
+        if (dx * dx + dz * dz >= 0.0004D) {
+            return true;
+        }
+        if (verticalCounts && dy * dy >= 0.0004D) {
+            return true;
+        }
+        return onGround && lastGroundY != null && Math.abs(curY - lastGroundY) >= 0.35D;
     }
 
     /** 纯数学站立高度解析（供离线单测直接验证普通方块、半砖、脚部空气坐标与悬空坐标）。 */
@@ -681,6 +737,7 @@ public final class LocomotionCapabilities {
             Optional<Entity> targetOpt = GameInteractionHelper.findEntity(player, targetName);
             if (targetOpt.isEmpty() || targetOpt.get().level() != player.level()) {
                 player.setSprinting(false);
+                player.setShiftKeyDown(false);
                 task.putState(KEY_CHASING, Boolean.FALSE);
                 int missing = Optional.ofNullable(task.getState(KEY_MISSING_TICKS, Integer.class)).orElse(0) + 1;
                 task.putState(KEY_MISSING_TICKS, missing);
@@ -720,6 +777,7 @@ public final class LocomotionCapabilities {
                 follower.stepTowards(player, target.position(), obstructed, sprint || dist > maxDist + 4.0D, ctx.gameTime());
             } else {
                 player.setSprinting(false);
+                player.setShiftKeyDown(false);
             }
             return false;
         }

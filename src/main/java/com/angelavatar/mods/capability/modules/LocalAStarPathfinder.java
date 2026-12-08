@@ -450,8 +450,11 @@ public final class LocalAStarPathfinder {
                 return false;
             }
         }
-        // 对角移动校验两侧防卡角与防切入岩浆/火/仙人掌，且必须先校验区块已加载
-        if (Math.abs(dx) == 1 && Math.abs(dz) == 1 && dy == 0) {
+        // 对角移动仅允许同层且两侧正交格均已加载、无实心/危险格，禁止斜向上/斜向下切角
+        if (Math.abs(dx) == 1 && Math.abs(dz) == 1) {
+            if (dy != 0) {
+                return false;
+            }
             BlockPos sideA = from.offset(dx, 0, 0);
             BlockPos sideB = from.offset(0, 0, dz);
             if (!level.isLoaded(sideA) || !level.isLoaded(sideB)) {

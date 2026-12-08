@@ -160,7 +160,10 @@ public final class GameInteractionHelper {
         boolean footBlocked = !level.getBlockState(frontFoot).getCollisionShape(level, frontFoot).isEmpty();
         boolean headClear = level.getBlockState(frontHead).getCollisionShape(level, frontHead).isEmpty()
                 && level.getBlockState(frontAboveHead).getCollisionShape(level, frontAboveHead).isEmpty();
-        boolean stepUpWaypoint = target.y > pos.y + 0.45D && horizDist < 1.6D;
+        // 仅对可一步跨上的 1 格台阶（高差 0.45~1.35 且前方仍有水平位移）触发路点助跳，
+        // 绝不对头顶高悬的不可达目标（如高 6 格的封闭箱子）原地盲跳。
+        double dyToTarget = target.y - pos.y;
+        boolean stepUpWaypoint = dyToTarget > 0.45D && dyToTarget <= 1.35D && horizDist > 0.25D && horizDist < 1.6D;
 
         player.setSprinting(sprint && !player.isShiftKeyDown());
         Vec3 curMotion = player.getDeltaMovement();

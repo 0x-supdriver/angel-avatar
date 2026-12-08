@@ -1146,6 +1146,39 @@ public final class CapabilityFrameworkTest {
         assertEq(128.5D, com.angelavatar.mods.capability.modules.LocomotionCapabilities.computeStandY(
                 128, 0.0D, false, 0.0D, false, 128.5D), "悬空无支撑坐标不得向下吸附");
 
+        // 1b. 验证接地坐标居中（地面方块与脚部空气坐标均居中，悬空不居中）
+        assertEq(100.5D, com.angelavatar.mods.capability.modules.LocomotionCapabilities.resolveGroundAxis(100.0D, 100, true),
+                "接地整数坐标（含脚部空气坐标）应居中至 +0.5");
+        assertEq(100.25D, com.angelavatar.mods.capability.modules.LocomotionCapabilities.resolveGroundAxis(100.25D, 100, true),
+                "小数坐标应保持原样不强行覆盖");
+        assertEq(100.0D, com.angelavatar.mods.capability.modules.LocomotionCapabilities.resolveGroundAxis(100.0D, 100, false),
+                "悬空无支撑坐标不得居中");
+
+        // 1c. 验证半砖/农田/地毯 A* 目标格提升（避免 BlockPos.containing 落回 CELL_SOLID 断链）
+        assertEq(64, com.angelavatar.mods.capability.modules.LocomotionCapabilities.resolvePathfindGoalY(63, true, false, true),
+                "半砖/农田/地毯等非完整实心方块顶面（63.5→63）应提升为 y=64 空气站立格");
+        assertEq(64, com.angelavatar.mods.capability.modules.LocomotionCapabilities.resolvePathfindGoalY(64, false, false, true),
+                "完整方块顶面（64.0→64 空气）保持 y=64 不重复提升");
+        assertEq(63, com.angelavatar.mods.capability.modules.LocomotionCapabilities.resolvePathfindGoalY(63, true, true, true),
+                "可攀爬方块（梯子/藤蔓）保持原格不提升");
+
+        // 1d. 验证 G2 原地跳跃/下落振荡不得清零 stuck（仅水平位移、爬梯/游泳或落地高度实质变化算进展）
+        assertTrue(!com.angelavatar.mods.capability.modules.LocomotionCapabilities.hasMoveProgressed(
+                0.0D, 0.42D, 0.0D, false, 64.42D, 64.0D, false),
+                "普通原地起跳（无水平位移）不得算作移动进展");
+        assertTrue(!com.angelavatar.mods.capability.modules.LocomotionCapabilities.hasMoveProgressed(
+                0.0D, -0.35D, 0.0D, false, 64.0D, 64.0D, true),
+                "原地跳回同一高度落地不得算作移动进展");
+        assertTrue(com.angelavatar.mods.capability.modules.LocomotionCapabilities.hasMoveProgressed(
+                0.1D, 0.42D, 0.0D, false, 64.42D, 64.0D, false),
+                "带水平推进的起跳应算作移动进展");
+        assertTrue(com.angelavatar.mods.capability.modules.LocomotionCapabilities.hasMoveProgressed(
+                0.0D, 0.2D, 0.0D, true, 64.2D, 64.0D, false),
+                "爬梯子/水中上浮垂直位移应算作移动进展");
+        assertTrue(com.angelavatar.mods.capability.modules.LocomotionCapabilities.hasMoveProgressed(
+                0.0D, -0.05D, 0.0D, false, 65.0D, 64.0D, true),
+                "落地高度相对上次落地实质提升（如跨上 1 格台阶）应算作移动进展");
+
         // 2. 验证到达判定：ground 精准模式 vs fuzzy 模糊模式
         double tx = 10.5D, ty = 65.0D, tz = 20.5D;
         assertTrue(com.angelavatar.mods.capability.modules.LocomotionCapabilities.isTargetReached(
@@ -1201,6 +1234,12 @@ public final class CapabilityFrameworkTest {
         cells[(1 * sz + 1) * sx + 2] = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_SOLID;
         assertTrue(!com.angelavatar.mods.capability.modules.LocalAStarPathfinder.canStepDirectlyInGrid(
                 grid, 1, 1, 1, 2, 1, 2), "侧格为实心方块时对角直连应被拒绝");
+        // 斜向下/斜向上对角步均应被拒绝（禁止切角）
+        cells[(1 * sz + 1) * sx + 2] = com.angelavatar.mods.capability.modules.LocalAStarPathfinder.CELL_OPEN;
+        assertTrue(!com.angelavatar.mods.capability.modules.LocalAStarPathfinder.canStepDirectlyInGrid(
+                grid, 1, 2, 1, 2, 1, 2), "斜向下对角直连（dx=1,dz=1,dy=-1）应被拒绝");
+        assertTrue(!com.angelavatar.mods.capability.modules.LocalAStarPathfinder.canStepDirectlyInGrid(
+                grid, 1, 1, 1, 2, 2, 2), "斜向上对角直连（dx=1,dz=1,dy=1）应被拒绝");
 
         // 2. 验证最高建筑层（y=319 及上方天空头顶层 y=320..321）可正常入网格并寻路
         int topMinY = 317;
