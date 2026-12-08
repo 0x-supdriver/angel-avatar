@@ -9,6 +9,15 @@
 - **低 Token 可配置数据采集**：通过 `telemetry.yml` 自由组合定时、变更与主动查询（`query` / `query_result`），内置限速、防抖、去重与空闲退避降级。
 - **按需软兼容**：自动适配 `tpa_anywhere`、`warputils` 传送指令及 `curios` 死亡保留饰品，未安装时零依赖、零开销。
 
+## 相关项目与实现说明
+
+本项目为独立实现，仓库不包含 [Numen](https://github.com/Dwinovo/minecraft-numen) 的代码或依赖。两者方向相近，但分工相反：Numen 把智能体放在模组内，AngelAvatar 把大脑放在外部（AstrBot），模组只负责身体、能力 RPC 与遥测。架构代码层对比与开发时间线详见 [相关项目对比与开发时间线](./docs/RELATED_PROJECTS.md)。
+
+- **Numen / 言出法随**：模组内 Agent + Lua 沙箱；本项目为外置大脑 + 内置 Java 能力原语，无代码依赖。
+- **MineAstr**：AstrBot + Mineflayer 子进程；本项目改用服务端假玩家。
+- **Mindcraft / Voyager**：LLM 在 Minecraft 中行动的先驱。
+- **Carpet**：假人连接层参考其 `EntityPlayerMPFake`（MIT，见 [`NOTICE`](./NOTICE)）。
+
 ## 快速开始
 
 1. **（可选）** 如需 3D 模型渲染，安装 **Yes Steve Model (YSM)**（推荐，MC 26.1.2 NeoForge）或 **Fox Model Loader: Revival**；不安装也能直接以 2D 皮肤启动运行。
@@ -41,10 +50,6 @@ python3 scripts/test_server_v02.py --groups all
 
 - 感谢 **Alan Becker（艾伦·贝克尔）** 及其创作的系列动画 **《火柴人 VS 我的世界》（*Animation vs. Minecraft*）**，为本模组中假人的动作表现与互动细节提供了重要灵感。
 - 感谢 B 站 UP 主 **月影Yancie**，为“杀戮光环（`kill_aura`）”原地高速转圈连点整活能力提供了灵感。
-
-## 免责声明
-
-本项目（AngelAvatar / 天使化身）为独立设计与实现的开源项目。尽管在“让 AI 伙伴进入 Minecraft 一同游玩”这一方向上与 **Numen** 等同类项目有相似之处，但本项目在整体架构、通信协议、假人实体机制与本地行为实现上均与 Numen 项目完全不同，代码均为独立编写，不存在任何抄袭或搬运行为。
 
 ## 许可
 

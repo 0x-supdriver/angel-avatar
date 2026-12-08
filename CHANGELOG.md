@@ -199,7 +199,7 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - `runtime` telemetry dynamically attaches `active_targets` (`name`, `pos`, `dist`, `dy`, `los`) whenever running primitives target a player or mob.
   - `sight_player` (optional `player_hands` map) and `surroundings` now report non-empty `main_hand` / `off_hand` item IDs, non-survival `game_mode`, `blocked: true` when line-of-sight is obstructed, and nearby active `furnaces` status/progress (all omitted when empty/normal to stay token-thrifty).
   - Added `game_mode_change` and aggregated `player_crouch_spam` events (detects >=3 rapid Shift presses within 2s with a 5s cooldown and sends one summarized event with `distance` & `facing_you` to nearby avatars within 16 blocks, avoiding raw Shift event storms).
-- **Lively `IDLE` Channel, Combat/Survival Primitives & Strict FIFO Queueing (39 Built-in Capabilities)**:
+- **Lively `IDLE` Channel, Combat/Survival Primitives & Strict FIFO Queueing**:
   - Added lowest-priority `CapabilityChannel.IDLE` (instantly preempted by any real task, excluded from LLM tool schema and `done_task_q`) driving 3 natural idle micro-behaviors (`behavior.yml` `idle_fidget`): look-down 2-tick bag fidget with gaze restoration, look around at nearby entities, and container peeking (real chest/barrel open/close visuals & sounds without moving items or reporting contents).
   - Added `frenzy_attack` (indiscriminate melee clearing that shouts the skill name in chat and seamlessly chains to the nearest alive target) and `shield_creeper` (instant shield equip + creeper-facing guard, also wired into `SurvivalReflex` for automatic close-range creeper defense).
   - Upgraded `use_item` with optional `slot`, `target` (3D A* LOS repositioning + ballistic aim), `shots` (`1..16` multi-shot), automatic crossbow load-and-fire (Quick Charge & offhand fireworks aware), loyalty trident return waiting, and honest `PASS`/`FAIL` error reporting.
@@ -245,7 +245,7 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
   - `runtime` 高频上报在动作原语带有 `target`（玩家或生物）时自动附带 `active_targets`（实时 `name`/`pos`/`dist`/`dy`/`los`）。
   - `sight_player`（可选 `player_hands`）与 `surroundings` 现按需上报附近玩家主/副手物品、非生存 `game_mode`、视线遮挡标记 `blocked: true` 及附近非空/燃烧中的 `furnaces` 熔炉状态与进度（默认省略空值，保持极低 Token）。
   - 新增 `game_mode_change` 与汇总型 `player_crouch_spam` 事件（检测真实玩家 2 秒内连按 Shift >= 3 次后按 5 秒冷却汇总为单条事件通知 16 格内假人，附带距离与是否面对自己，避免裸 Shift 事件风暴）。
-- **活人感 `IDLE` 待机、战斗/保命原语与严格 FIFO 任务队列（内置能力扩展至 39 项）**：
+- **活人感 `IDLE` 待机、战斗/保命原语与严格 FIFO 任务队列**：
   - 新增最低优先级 `CapabilityChannel.IDLE`（不占 LLM 能力清单 Token、不污染 `done_task_q`、任意真实任务瞬间打断），在 `behavior.yml` 的 `idle_fidget` 策略下随机触发 3 种自然待机动作：低头看手 2t 顺序翻包并抬头复原、四处张望、随机翻箱倒柜（真实箱子/木桶开关动画与音效，不拿不放不上报）。
   - 新增 `frenzy_attack`（疯狗攻击：公屏大喊技能名，近战无差别连斩并无缝切下一个最近目标）与 `shield_creeper`（苦力怕贴脸切盾面向举盾，同步接入 `SurvivalReflex` 自动本地防爆反射）。
   - 升级 `use_item`：支持 `slot` 直接切槽、`target` 远程 3D A* 绕障找视野与抛物线瞄准、`shots`（`1..16`）连射、弩自动「装填+发射」（兼容快速装填与副手烟花火箭）、忠诚三叉戟连投自动等飞回，以及对不可右键物品（`PASS`）如实报错。
@@ -270,10 +270,10 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
 
 ### English
 - Initial public beta release for Minecraft `26.1.2` (NeoForge `26.1.2.130+`).
-- High-fidelity `ServerPlayer` fake players with 33 built-in action primitives, zero-latency local survival reflexes, low-token configurable WebSocket telemetry bridge (`query` / `query_result` + idle exponential backoff), and lightweight client rendering (Unicode nametags & 2D skin fallback).
+- High-fidelity `ServerPlayer` fake players with built-in action primitives, zero-latency local survival reflexes, low-token configurable WebSocket telemetry bridge (`query` / `query_result` + idle exponential backoff), and lightweight client rendering (Unicode nametags & 2D skin fallback).
 - Verified through full Mock WebSocket regression (Groups A–G) and 7h+ real AstrBot + LLM soak testing (1,004 valid rounds, 0 business failures).
 
 ### 中文
 - 面向 Minecraft `26.1.2`（NeoForge `26.1.2.130+`）的首个公开 Beta 版本。
-- 提供高拟真 `ServerPlayer` 假人、33 项内置动作原语、零延迟本地保命反射、低 Token 可配置 WebSocket 遥测桥接（含 `query` 主动查询与空闲指数退避），以及轻量客户端渲染增强（中文头顶名牌与 2D 皮肤兜底）。
+- 提供高拟真 `ServerPlayer` 假人、内置动作原语、零延迟本地保命反射、低 Token 可配置 WebSocket 遥测桥接（含 `query` 主动查询与空闲指数退避），以及轻量客户端渲染增强（中文头顶名牌与 2D 皮肤兜底）。
 - 已通过 Mock WebSocket 全量回归（A–G 组）与 7 小时以上真实 AstrBot + 大模型长稳压测（1,004 个有效轮次、0 业务失败）。
