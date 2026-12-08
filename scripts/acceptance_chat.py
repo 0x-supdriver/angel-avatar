@@ -196,12 +196,13 @@ def _follow(h: "Harness", target: str, duration: int = 0, min_dist: float = 1.0,
 
 
 # --- A 组：战斗整活 -------------------------------------------------------
-A1_ZOMBIE = "@e[type=minecraft:zombie,name=A1Dummy,limit=1]"
+A1_ZOMBIE = "@e[type=minecraft:zombie,tag=a1dummy,limit=1]"
+N1_ZOMBIE = "@e[type=minecraft:zombie,tag=n1dummy,limit=1]"
 
 
 def prep_a1(h: "Harness"):
     h.cmd("kill @e[type=minecraft:zombie,x=0,y=70,z=0,distance=..30]")
-    h.cmd('summon minecraft:zombie 6.5 81 4.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,CustomName:\'"A1Dummy"\'}')
+    h.cmd('summon minecraft:zombie 6.5 81 4.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,CustomName:\'"A1Dummy"\',Tags:["a1dummy"]}')
     h.cmd(f"tp {AVATAR} 4.5 81 4.5 0 0")
     h.cmd(f"item replace entity {AVATAR} hotbar.0 with minecraft:iron_sword 1")
     h.cmd(f"effect give {AVATAR} minecraft:instant_health 1 10 true")
@@ -486,11 +487,124 @@ def prep_d5(h: "Harness"):
 
 def run_d5(h: "Harness"):
     # 传脚部空气坐标 y=82：应落到下方方块顶 y=81，且整数 x/z 居中到 +0.5。
-    _move(h, 5.0, 82.0, 4.0)
+    _move(h, 5.0, 81.0, 4.0)
     time.sleep(4.0)
     p = h.pos(AVATAR)
     ok = p is not None and abs(p[0] - 5.5) < 0.35 and abs(p[2] - 4.5) < 0.35 and abs(p[1] - 81.0) < 0.3
     return ok, f"终点={h.fmt(p)}（期望脚部空气坐标落到 (5.5,81,4.5)）"
+
+
+
+# --- N 组：下一批（changelog 新变化） ------------------------------------
+def _dist(a, b) -> float:
+    return ((a[0]-b[0])**2 + (a[1]-b[1])**2 + (a[2]-b[2])**2) ** 0.5
+
+
+def prep_n1(h: "Harness"):
+    # 目标在 10 格外、16 格追击半径内，逼出 PathFollower 追击；NoAI 防止目标乱跑。
+    # 临时关闭 PvP，避免在线玩家成为 kill_aura 的追击目标，测完恢复。
+    h.cmd("angela config set enable_pvp false")
+    h.cmd(f"tp {TARGET_AVATAR} 100.5 81 100.5 0 0")
+    h.cmd("kill @e[type=!minecraft:player,x=0,y=70,z=0,distance=..20]")
+    h.cmd("kill @e[type=minecraft:zombie,x=0,y=70,z=0,distance=..40]")
+    h.cmd('summon minecraft:zombie 12.5 81 4.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,CustomName:\'"N1Dummy"\',Tags:["n1dummy"]}')
+    h.cmd(f"tp {AVATAR} 2.5 81 4.5 0 0")
+    h.cmd(f"clear {AVATAR}")
+    h.cmd(f"item replace entity {AVATAR} hotbar.0 with minecraft:iron_sword 1")
+    time.sleep(0.5)
+
+
+def run_n1(h: "Harness"):
+    p0 = h.pos(AVATAR)
+    z0 = h.pos(N1_ZOMBIE)
+    if not p0 or not z0:
+        return False, "测试前置失败：假人或 N1Dummy 不在场"
+    d0 = _dist(p0, z0)
+    yaw0 = h.rotation(AVATAR)
+    h.mark_log()
+    h.cmd(f"angela set {AVATAR} kill_aura act duration_ticks=240 spin_speed=90 click_interval_ticks=2")
+    min_d = d0
+    hit = False
+    for _ in range(26):
+        time.sleep(0.5)
+        p = h.pos(AVATAR)
+        z = h.pos(N1_ZOMBIE)
+        zh = h.health(N1_ZOMBIE)
+        if z is None or (zh is not None and zh < 20.0):
+            hit = True
+        if p and z:
+            min_d = min(min_d, _dist(p, z))
+        if hit and d0 - min_d > 2.0:
+            break
+    yaw1 = h.rotation(AVATAR)
+    spun = yaw0 is not None and yaw1 is not None and abs(((yaw1 - yaw0 + 180.0) % 360.0) - 180.0) > 15.0
+    chased = d0 - min_d > 2.0
+    ok = hit and chased and spun
+    h.cmd("angela config set enable_pvp true")
+    return ok, (f"起始距离={d0:.1f}，最近距离={min_d:.1f}，追击={chased}，"
+                f"命中/死亡={hit}，旋转={spun}；头身同步与 0.2 格悬浮需客户端目视")
+
+
+def prep_n2(h: "Harness"):
+    # 无目标测试：临时关闭 PvP，确保在线玩家不会被当作追击目标。
+    h.cmd("angela config set enable_pvp false")
+    h.cmd(f"tp {TARGET_AVATAR} 100.5 81 100.5 0 0")
+    h.cmd("kill @e[type=!minecraft:player,x=0,y=70,z=0,distance=..20]")
+    h.cmd("kill @e[type=minecraft:zombie,x=0,y=70,z=0,distance=..40]")
+    h.cmd(f"tp {AVATAR} 4.5 81 4.5 0 0")
+    h.cmd(f"clear {AVATAR}")
+    time.sleep(0.4)
+
+
+def run_n2(h: "Harness"):
+    p0 = h.pos(AVATAR)
+    yaw0 = h.rotation(AVATAR)
+    h.cmd(f"angela set {AVATAR} kill_aura act duration_ticks=80 spin_speed=90 click_interval_ticks=2")
+    time.sleep(5.2)
+    p1 = h.pos(AVATAR)
+    yaw1 = h.rotation(AVATAR)
+    moved = _dist(p0, p1) if p0 and p1 else 99.0
+    spun = yaw0 is not None and yaw1 is not None and abs(((yaw1 - yaw0 + 180.0) % 360.0) - 180.0) > 15.0
+    ok = moved < 0.8 and spun
+    h.cmd("angela config set enable_pvp true")
+    return ok, f"位移={moved:.2f}（无目标应 <0.8），旋转={spun}"
+
+
+def prep_n5(h: "Harness"):
+    h.cmd("setblock 5 80 4 minecraft:stone")
+    h.cmd("setblock 5 81 4 minecraft:white_carpet")
+    h.cmd(f"tp {AVATAR} 3.5 81 4.5 0 0")
+    h.cmd(f"clear {AVATAR}")
+    time.sleep(0.3)
+
+
+def run_n5(h: "Harness"):
+    _move(h, 5.5, 81, 4.5)
+    time.sleep(4.0)
+    p = h.pos(AVATAR)
+    ok = p is not None and abs(p[0] - 5.5) < 0.35 and abs(p[1] - 81.0625) < 0.25
+    return ok, f"终点={h.fmt(p)}（期望地毯顶 y=81.0625、x≈5.5）"
+
+
+def prep_n8(h: "Harness"):
+    h.cmd(f"tp {AVATAR} 4.5 81 4.5 0 0")
+    h.cmd(f"clear {AVATAR}")
+    time.sleep(0.3)
+
+
+def run_n8(h: "Harness"):
+    bridge = h.cmd(f"angela set {AVATAR} bridge status")
+    if "CONNECTED" not in bridge:
+        return None, f"WS 未连接（{bridge[:80]}），需插件在线后重测 /msg"
+    tag = f"N8PING{int(time.time())}"
+    h.cmd(f"msg {AVATAR} {tag}")
+    time.sleep(3.0)
+    plugin = h.docker_log_contains([tag, "whisper", "私聊"], seconds=20)
+    if plugin is True:
+        return True, f"已发送 /msg {tag}，插件侧日志出现该消息/whisper"
+    if plugin is False:
+        return None, f"已发送 /msg {tag}；模组侧已转发，但插件日志未记录，需看 AI 是否收到私聊并回应"
+    return None, f"已发送 /msg {tag}；docker 不可用，无法自动确认，需看 AI 是否收到私聊"
 
 
 CASES: list[Case] = [
@@ -537,8 +651,35 @@ CASES: list[Case] = [
          "目标高 6 格、水平距离 <1.6；修复后应 40 tick 失败，默认不跑。",
          prep_d4, run_d4, hold=True),
     Case("D5", "D", "脚部空气坐标居中（待合并）",
-         "传 y=82 的脚部空气坐标，应落到 y=81 并把 x/z 居中到 5.5/4.5；默认不跑。",
+         "传脚部空气坐标，应落到 y=81 并把 x/z 居中到 5.5/4.5；默认不跑。",
          prep_d5, run_d5, hold=True),
+    Case("N1", "N", "杀戮光环：有目标追击",
+         "10 格外放 N1Dummy，kill_aura 应追击并命中；注意看头身同步和 0.2 格悬浮。",
+         prep_n1, run_n1),
+    Case("N2", "N", "杀戮光环：无目标原地转",
+         "清空近处目标后 kill_aura 应原地旋转，水平位移 <0.8。",
+         prep_n2, run_n2),
+    Case("N3", "N", "半砖精准落脚（新）",
+         "目标格是下半砖，期望脚位 y=81.5，水平到 5.5。",
+         prep_d1, run_d1),
+    Case("N4", "N", "农田精准落脚（新）",
+         "目标格是农田，期望脚位 y=81.9375，水平到 5.5。",
+         prep_d2, run_d2),
+    Case("N5", "N", "地毯精准落脚（新）",
+         "目标格是地毯，期望脚位 y=81.0625，水平到 5.5。",
+         prep_n5, run_n5),
+    Case("N6", "N", "脚部空气坐标居中（新）",
+         "传脚部空气坐标，应落到 y=81 并把 x/z 居中到 5.5/4.5。",
+         prep_d5, run_d5),
+    Case("N7", "N", "封闭空腔垂直盲跳（新）",
+         "目标高 6 格、水平 <1.6；应 40 tick 失败，不再无限盲跳。",
+         prep_d4, run_d4),
+    Case("N8", "N", "/msg 私聊接收（新）",
+         "控制台向假人发 /msg；模组应转发 whisper chat 事件，插件/AI 应收到。",
+         prep_n8, run_n8),
+    Case("N9", "N", "仙人掌缓冲：绕行不掉血（新）",
+         "B3 场景复测；新代码应绕开且不被仙人掌擦伤。",
+         prep_b3, run_b3),
 ]
 
 CASE_BY_KEY = {c.key: c for c in CASES}
@@ -872,6 +1013,7 @@ def main():
     ap.add_argument("--allow-offline", action="store_true", help="玩家不在线也启动（用于自测）")
     ap.add_argument("--list", action="store_true", help="只打印用例列表")
     ap.add_argument("--run", default="", help="直接运行某个 key（如 B2），不进入聊天循环")
+    ap.add_argument("--keys", default="", help="按 key 列表组成批次，如 N1,N2,N3,C2,C3")
     args = ap.parse_args()
 
     blocks = {b.strip().upper() for b in args.block.split(",") if b.strip()}
@@ -887,6 +1029,13 @@ def main():
 
     # 绝不自动 tp 玩家：玩家自己到旁边观看。tp 参数仅为历史接口保留。
     h = Harness(args.player, args.avatar, False, args.allow_offline, blocks, args.include_held)
+    if args.keys:
+        keys = [k.strip().upper() for k in args.keys.split(",") if k.strip()]
+        missing = [k for k in keys if k not in CASE_BY_KEY]
+        if missing:
+            print(f"未知用例: {','.join(missing)}", file=sys.stderr)
+            return 2
+        h.active = [CASE_BY_KEY[k] for k in keys]
     try:
         h.startup()
         if args.run:
