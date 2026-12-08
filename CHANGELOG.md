@@ -22,12 +22,16 @@ Each release provides bilingual notes (**English first, followed by Chinese**) r
 - **Hybrid Repair-A\* 3D Pathfinding Upgrade (`LocalAStarPathfinder`, `LocomotionCapabilities`)**:
   - Replaced boxed `HashMap<Long, Double>` / `PriorityQueue<Node>` with a `ThreadLocal` flat-array workspace (`stamp` O(1) reset) and primitive binary min-heap using a 3D Octile heuristic (~5× faster under multi-avatar concurrency with near-zero GC).
   - Adopted D\*-inspired local awareness & incremental repair: lightweight lookahead waypoint validation (`findFirstBlockedWaypoint`) triggers small-window local patch replanning (`repairPathAsync`, falling back to full replan only when the local window has no solution) and moving-target tail appending (`appendGoalTailAsync`) in `PathFollower`, cutting main-thread voxel snapshot scanning by 50–70%.
+- **New Playful Attack Primitive: `kill_aura` (`InteractionCapabilities`)**:
+  - Added `0x36` `kill_aura` (inspired by Bilibili creator 月影Yancie): spins rapidly in place and simulates a left-click auto-clicker swinging indiscriminately at mobs within vanilla melee reach (default 10 CPS / 2-tick interval, no teammate friendly-fire, respects `enable_pvp`). Strictly follows modern Minecraft weapon cooldown (empty swings also reset the attack ticker) — not strong, just hilarious.
 
 ### 中文
 
 > 基于 `1.1.1-beta` 的任务运行时与稳定性修复补丁（完全复用现有协议字段，无需插件侧联动更新）。
 
 #### 修复与优化
+- **新增整活攻击原语 `kill_aura`（杀戮光环，`InteractionCapabilities`）**：
+  - 新增 `0x36` `kill_aura`（灵感来自 B 站 UP 主月影Yancie）：假人原地高速转圈并模拟鼠标连点左键（默认每 2 tick 点一次，对多人服负载极低），无差别攻击原版近战触及范围内的周围生物（不误伤队友假人、遵循 `enable_pvp`）；严格遵循高版本武器攻击冷却 CD 结算（挥空同样重置冷却），连点时 CD 转不出来——不强，但很好玩。
 - **准确上报多 tick 任务业务失败（`Task` / `RuntimeContext` / `LocomotionCapabilities`）**：
   - 为 `Task` 新增 `markFailed(String reason)` / `clearFailure()`，在不破坏 `CapabilityHandler.tick()` 签名的前提下支持业务失败显式上报为 `CompletedTask.Outcome.FAILED`（附带失败原因并更新 `CapabilityEntry.lastError`）。
   - `MoveHandler` 卡死满 `40` tick 与 `JumpHandler` 超时中止时改为上报 `FAILED` 与当前坐标/阶段，彻底消除“原地卡死却误报 `completed` 诱发 LLM 死循环重试”的问题；`WanderHandler` 在单段遇阻换点时自动清除失败标记。

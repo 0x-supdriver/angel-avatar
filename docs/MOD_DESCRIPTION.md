@@ -35,6 +35,7 @@ AngelAvatar is a client-and-server NeoForge mod for Minecraft 26.1.2. It adds an
 
 #### Fun Little Details
 - **Frenzy Attack**: When surrounded, they can shout `<Name> 疯狗攻击！` in chat and charge into nearby mobs with sprint combos and jump-crits (without hitting fellow companions).
+- **Kill Aura**: Spins rapidly in place while mimicking a left-click auto-clicker to swing at every mob within melee reach (excluding fellow companions). Because it strictly follows modern Minecraft's weapon attack cooldown, clicking that fast never lets the bar recharge — not strong at all, just hilarious to watch.
 - ***Animation vs. Minecraft*-style hotbar flipping**: When switching items, they visibly scroll slot by slot through their hotbar before snapping the target item into their main hand.
 - **Kiting & cliff-edge braking**: In melee combat, they weave back while attacks are on cooldown, brake and sidestep immediately if there's a cliff or lava behind them, and time jump-crits on the way down.
 - **Crafting table showmanship**: When crafting, they face the crafting table, cycle through ingredients in hand with little swings before holding up the finished item, and can step through prerequisite recipes automatically.
@@ -59,7 +60,8 @@ AngelAvatar is a client-and-server NeoForge mod for Minecraft 26.1.2. It adds an
 
 ### Acknowledgements
 
-Special thanks to **Alan Becker** and the ***Animation vs. Minecraft*** series for inspiring many of the companion's animations and playful in-game touches.
+- Special thanks to **Alan Becker** and the ***Animation vs. Minecraft*** series for inspiring many of the companion's animations and playful in-game touches.
+- Thanks to Bilibili creator **月影Yancie** for inspiring the playful "Kill Aura" auto-clicker spin gag.
 
 ### Privacy, Network & AI Disclosure
 
@@ -106,6 +108,7 @@ AngelAvatar 是一款面向 Minecraft 26.1.2 的 NeoForge **双端模组**。它
 
 #### 作者塞进去的一堆小巧思
 - **疯狗攻击**：被围攻或想清场时，会先在公屏大喊一声 `<假人名> 疯狗攻击！`，然后自动锁最近的活物冲刺连斩加跳劈暴击，清场也不会误伤队友假人。
+- **杀戮光环**：原地高速陀螺转圈并模拟鼠标连点左键，无差别挥砍周围近战范围内的生物（不误伤队友假人）；伤害严格按高版本武器攻击冷却结算，连点太快武器 CD 根本转不出来——不强，但是很好玩。
 - **《火柴人 VS 我的世界》式翻包切手**：切物品时会像动画里那样一格一格翻过去预览，最后“啪”地切到主手。
 - **风筝走位与悬崖急刹跳劈**：近战冷却没好且离怪太近时会边拉扯边后撤，发现身后是悬崖或岩浆立刻刹停改横移，还会卡着下落时机打跳劈暴击。
 - **真打开工作台翻原料的合成演出**：合成时会先面向工作台停顿，再把原料和中间产物挨个切出来挥手比划，最后亮出成品；缺前置材料时还能一层层自动合出来。
@@ -130,7 +133,8 @@ AngelAvatar 是一款面向 Minecraft 26.1.2 的 NeoForge **双端模组**。它
 
 ### 致谢
 
-特别感谢 **Alan Becker（艾伦·贝克尔）** 及其系列动画 **《火柴人 VS 我的世界》（*Animation vs. Minecraft*）**，为本模组中的动作演出与互动小巧思提供了重要灵感。
+- 特别感谢 **Alan Becker（艾伦·贝克尔）** 及其系列动画 **《火柴人 VS 我的世界》（*Animation vs. Minecraft*）**，为本模组中的动作演出与互动小巧思提供了重要灵感。
+- 感谢 B 站 UP 主 **月影Yancie** 为“杀戮光环”原地高速转圈连点整活提供了灵感。
 
 ### 网络、隐私与 AI 声明
 

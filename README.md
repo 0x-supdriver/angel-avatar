@@ -39,7 +39,8 @@ python3 scripts/test_server_v02.py --groups all
 
 ## 致谢
 
-感谢 **Alan Becker（艾伦·贝克尔）** 及其创作的系列动画 **《火柴人 VS 我的世界》（*Animation vs. Minecraft*）**，为本模组中假人的动作表现与互动细节提供了重要灵感。
+- 感谢 **Alan Becker（艾伦·贝克尔）** 及其创作的系列动画 **《火柴人 VS 我的世界》（*Animation vs. Minecraft*）**，为本模组中假人的动作表现与互动细节提供了重要灵感。
+- 感谢 B 站 UP 主 **月影Yancie**，为“杀戮光环（`kill_aura`）”原地高速转圈连点整活能力提供了灵感。
 
 ## 免责声明
 

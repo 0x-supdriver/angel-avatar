@@ -34,6 +34,7 @@ public final class InteractionCapabilities {
     public static final int ID_ATTACK = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x03);
     public static final int ID_KITE = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x04);
     public static final int ID_FRENZY_ATTACK = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x05);
+    public static final int ID_KILL_AURA = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x06);
 
     private InteractionCapabilities() {
     }
@@ -138,6 +139,22 @@ public final class InteractionCapabilities {
                         ParamSchema.optional("jump_crit", ParamSchema.ParamType.BOOL, false, "true|false")
                 ),
                 new FrenzyAttackHandler()
+        ));
+
+        registry.register(new Capability(
+                ID_KILL_AURA,
+                "kill_aura",
+                "【杀戮光环】原地高速转圈并模拟鼠标连点左键，无差别攻击近战范围内的周围生物（灵感来自B站UP主月影Yancie；严格遵循高版本武器攻击冷却CD结算伤害，连点过快时CD转不出来因此伤害很低——不强，但很好玩；默认不误伤队友假人且遵循 enable_pvp）",
+                CapabilityChannel.HAND,
+                true,
+                true,
+                20,
+                List.of(
+                        ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 100, "20..600"),
+                        ParamSchema.optional("spin_speed", ParamSchema.ParamType.FLOAT, 54.0, "15..120"),
+                        ParamSchema.optional("click_interval_ticks", ParamSchema.ParamType.INT, 2, "1..10")
+                ),
+                new KillAuraHandler()
         ));
     }
 
@@ -1043,6 +1060,123 @@ public final class InteractionCapabilities {
                     .filter(e -> matchesEntityTarget(e, targetName))
                     .min(Comparator.comparingDouble(e -> eyeDistanceToBox(eye, e.getBoundingBox())))
                     .orElse(null);
+        }
+    }
+
+    /**
+     * 杀戮光环处理器（灵感来自 B 站 UP 主月影Yancie）：
+     * 假人原地高速旋转并模拟鼠标连点左键，无差别攻击原版近战触及范围内的周围生物。
+     * 严格遵循高版本（1.9+）武器攻击冷却 CD 结算伤害（连点时挥空同样重置冷却），
+     * 单次点击仅命中 1 个目标，对多人服务端无额外负载——不强，但很好玩。
+     */
+    private static final class KillAuraHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+        private static final String KEY_START_TICK = "ka_start_tick";
+        private static final String KEY_END_TICK = "ka_end_tick";
+        private static final String KEY_SPIN_SPEED = "ka_spin_speed";
+        private static final String KEY_CLICK_INTERVAL = "ka_click_interval";
+        private static final String KEY_YAW = "ka_yaw";
+        private static final String KEY_RR_INDEX = "ka_rr_index";
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null) {
+                return CapabilityResult.failed("假人未上线。");
+            }
+            int duration = args.get("duration_ticks") instanceof Number n
+                    ? Math.max(20, Math.min(600, n.intValue())) : 100;
+            float spinSpeed = args.get("spin_speed") instanceof Number n
+                    ? Math.max(15.0F, Math.min(120.0F, n.floatValue())) : 54.0F;
+            int clickInterval = args.get("click_interval_ticks") instanceof Number n
+                    ? Math.max(1, Math.min(10, n.intValue())) : 2;
+
+            var server = player.level().getServer();
+            if (server != null) {
+                String speaker = player.getDisplayName().getString();
+                server.getPlayerList().broadcastSystemMessage(
+                        net.minecraft.network.chat.Component.literal("<" + speaker + "> 杀戮光环！"),
+                        false
+                );
+            }
+
+            long now = ctx.gameTime();
+            task.putState(KEY_START_TICK, now);
+            task.putState(KEY_END_TICK, now + duration);
+            task.putState(KEY_SPIN_SPEED, spinSpeed);
+            task.putState(KEY_CLICK_INTERVAL, clickInterval);
+            task.putState(KEY_YAW, player.getYRot());
+            task.putState(KEY_RR_INDEX, 0);
+            return CapabilityResult.accepted(task.uuid(),
+                    "已发动【杀戮光环】！原地高速转圈连点（" + duration + " tick，间隔 " + clickInterval + " tick）...");
+        }
+
+        @Override
+        public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            AngelFakePlayer player = ctx.fakePlayer();
+            if (player == null || !player.isAlive()) {
+                return true;
+            }
+            Long endTick = task.getState(KEY_END_TICK, Long.class);
+            if (endTick != null && ctx.gameTime() >= endTick) {
+                return true;
+            }
+
+            player.setSprinting(false);
+
+            Float spinObj = task.getState(KEY_SPIN_SPEED, Float.class);
+            float spinSpeed = spinObj != null ? spinObj : 54.0F;
+            Float yawObj = task.getState(KEY_YAW, Float.class);
+            float nextYaw = net.minecraft.util.Mth.wrapDegrees((yawObj != null ? yawObj : player.getYRot()) + spinSpeed);
+            GameInteractionHelper.applyLook(player, nextYaw, 0.0F);
+            task.putState(KEY_YAW, nextYaw);
+
+            Long startObj = task.getState(KEY_START_TICK, Long.class);
+            long startTick = startObj != null ? startObj : ctx.gameTime();
+            Integer intervalObj = task.getState(KEY_CLICK_INTERVAL, Integer.class);
+            int clickInterval = Math.max(1, intervalObj != null ? intervalObj : 2);
+
+            if ((ctx.gameTime() - startTick) % clickInterval == 0L) {
+                player.swing(InteractionHand.MAIN_HAND, true);
+                List<LivingEntity> targets = findKillAuraTargets(player);
+                if (!targets.isEmpty()) {
+                    Integer rrObj = task.getState(KEY_RR_INDEX, Integer.class);
+                    int rr = rrObj != null ? rrObj : 0;
+                    LivingEntity target = targets.get(Math.floorMod(rr, targets.size()));
+                    task.putState(KEY_RR_INDEX, rr + 1);
+                    // 直接走原版 player.attack(target)：自动按当前 getAttackStrengthScale(0.5F) 结算低蓄力伤害并重置武器 CD
+                    player.attack(target);
+                } else {
+                    // 模拟原版左键挥空同样重置武器攻击冷却，防止空转攒出满蓄力违背连点器设定
+                    player.resetAttackStrengthTicker();
+                }
+            }
+            return false;
+        }
+
+        private static List<LivingEntity> findKillAuraTargets(AngelFakePlayer player) {
+            Vec3 eye = player.getEyePosition();
+            double maxReach = player.entityInteractionRange();
+            AABB searchBox = new AABB(eye, eye).inflate(maxReach + 1.0D);
+            boolean allowPvp = com.angelavatar.mods.config.AvatarConfig.effectiveEnablePvp(player.getPlayerId());
+            return player.level().getEntitiesOfClass(
+                    LivingEntity.class,
+                    searchBox,
+                    e -> {
+                        if (e == player || !e.isAlive()) {
+                            return false;
+                        }
+                        if (eyeDistanceToBox(eye, e.getBoundingBox()) > maxReach) {
+                            return false;
+                        }
+                        if (e instanceof AngelFakePlayer) {
+                            return false;
+                        }
+                        if (e instanceof net.minecraft.world.entity.player.Player && !allowPvp) {
+                            return false;
+                        }
+                        return true;
+                    }
+            );
         }
     }
 }
