@@ -133,7 +133,9 @@ public final class CapabilitySet {
         if (entry.state() == CapabilityEntry.State.COOLDOWN) {
             if (!preempt) {
                 Task queued = new Task(capabilityId, normalizedArgs, resolvedStart, resolvedEnd, false);
-                runtime.enqueue(queued);
+                if (!runtime.enqueue(queued)) {
+                    return CapabilityResult.rejected("任务队列已满（上限 64），能力 " + cap.name() + " 冷却中，请稍后重试。");
+                }
                 long remain = Math.max(1L, entry.cooldownUntilTick() - now);
                 return CapabilityResult.accepted(queued.uuid(),
                         "能力 " + cap.name() + " 冷却中（剩余 " + remain + " tick），已按顺序入队等待冷却结束执行。");

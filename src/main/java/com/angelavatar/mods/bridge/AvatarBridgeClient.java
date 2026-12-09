@@ -8,10 +8,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -39,6 +42,15 @@ public final class AvatarBridgeClient {
     private static final long MAX_RECONNECT_SEC = 60L;
     private static final long HEARTBEAT_INTERVAL_SEC = 10L;
 
+    /** P07：单帧 {@code tasks} 数量上限，超限整帧拒绝。 */
+    private static final int MAX_TASKS_PER_FRAME = 16;
+    /** P06/P07：单帧与 {@code textBuffer} 上限（256 KB）。 */
+    private static final int MAX_FRAME_BYTES = 256 * 1024;
+    /** P06：下行 JSON 最大嵌套深度。 */
+    private static final int MAX_JSON_DEPTH = 32;
+    /** P09：每客户端发送队列上限（满了丢弃并记日志，绝不阻塞调用线程）。 */
+    private static final int OUTBOUND_QUEUE_CAPACITY = 256;
+
     public enum State {
         DISCONNECTED,
         CONNECTING,
@@ -46,6 +58,10 @@ public final class AvatarBridgeClient {
         CONNECTED,
         AUTH_REJECTED,
         STOPPED
+    }
+
+    /** P09：待发送帧（绑定发送时的 socket，重连后旧帧自动丢弃）。 */
+    private record Outbound(WebSocket socket, String json) {
     }
 
     /** 下行单条任务规格，交由主线程路由至 {@code CapabilitySet}。 */
@@ -72,7 +88,11 @@ public final class AvatarBridgeClient {
 
     private final HttpClient httpClient;
     private final ScheduledExecutorService scheduler;
-    private final Object sendLock = new Object();
+
+    /** P09：单 writer 发送队列，网络发送全部移到独立线程，主线程只入队。 */
+    private final BlockingQueue<Outbound> outboundQueue = new LinkedBlockingQueue<>(OUTBOUND_QUEUE_CAPACITY);
+    private volatile boolean writerStarted;
+    private volatile Runnable disconnectListener;
 
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicLong seqCounter = new AtomicLong(0L);
@@ -178,11 +198,16 @@ public final class AvatarBridgeClient {
         }
         state = State.STOPPED;
         cancelScheduledTasks();
+        outboundQueue.clear();
         closeActiveSocket("client shutdown");
         scheduler.shutdownNow();
     }
 
-    /** 线程安全地串行发送信封；仅在 {@link State#CONNECTED}（或鉴权帧）时发送。 */
+    /**
+     * 线程安全地发送信封：只把帧压入单 writer 队列，绝不在调用线程（可能是 MC 主线程）等待网络。
+     *
+     * <p>仅在 {@link State#CONNECTED}（或鉴权帧）时发送；队列满时丢弃并记日志（P09）。
+     */
     public boolean sendEnvelope(BridgeEnvelope envelope) {
         WebSocket ws = this.webSocket;
         if (ws == null || closed.get()) {
@@ -191,14 +216,54 @@ public final class AvatarBridgeClient {
         if (state != State.CONNECTED && !BridgeEnvelope.TYPE_AUTH.equals(envelope.type())) {
             return false;
         }
-        String json = envelope.toJson();
-        synchronized (sendLock) {
+        ensureWriter();
+        boolean queued = outboundQueue.offer(new Outbound(ws, envelope.toJson()));
+        if (!queued) {
+            LOGGER.warn("假人 {} 发送队列已满（{} 帧），丢弃 {} 帧", playerId, OUTBOUND_QUEUE_CAPACITY, envelope.type());
+        }
+        return queued;
+    }
+
+    /** 注册断线回调（用于清空等待队列等收尾动作）。 */
+    public void setDisconnectListener(Runnable disconnectListener) {
+        this.disconnectListener = disconnectListener;
+    }
+
+    private void ensureWriter() {
+        if (writerStarted) {
+            return;
+        }
+        synchronized (this) {
+            if (writerStarted) {
+                return;
+            }
+            writerStarted = true;
+            Thread writer = new Thread(this::writerLoop, "angelavatar-bridge-writer-" + playerId);
+            writer.setDaemon(true);
+            writer.start();
+        }
+    }
+
+    private void writerLoop() {
+        while (!closed.get()) {
+            Outbound item;
             try {
-                ws.sendText(json, true).join();
-                return true;
+                item = outboundQueue.poll(500L, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (item == null) {
+                continue;
+            }
+            if (item.socket() != this.webSocket) {
+                // 连接已更换/断开：丢弃上一代 socket 的积压帧，避免把旧指令发到新连接
+                continue;
+            }
+            try {
+                item.socket().sendText(item.json(), true).join();
             } catch (RuntimeException e) {
-                LOGGER.warn("假人 {} 发送 WS 消息 {} 失败：{}", playerId, envelope.type(), e.toString());
-                return false;
+                LOGGER.warn("假人 {} 异步发送 WS 帧失败：{}", playerId, e.toString());
             }
         }
     }
@@ -246,6 +311,16 @@ public final class AvatarBridgeClient {
             return;
         }
 
+        // P06：非本机地址必须走 wss://，否则 token 与会话内容明文过网
+        String scheme = wsUri.getScheme() == null ? "" : wsUri.getScheme().toLowerCase(Locale.ROOT);
+        if (!"wss".equals(scheme) && !isLoopbackHost(wsUri.getHost())) {
+            state = State.AUTH_REJECTED;
+            lastError = "非本机 astrbot_url 必须使用 wss://（当前 " + wsUri + "）";
+            LOGGER.error("假人 {}（astrbot_id={}）的 astrbot_url 为非加密 ws:// 且非本机地址，拒绝连接：{}",
+                    playerId, astrbotId, wsUri);
+            return;
+        }
+
         state = State.CONNECTING;
         LOGGER.info("假人 {} 正在连接 AstrBot WS：{}（astrbot_id={}）", playerId, wsUri, astrbotId);
         httpClient.newWebSocketBuilder()
@@ -284,6 +359,22 @@ public final class AvatarBridgeClient {
             env = BridgeEnvelope.parse(raw);
         } catch (IllegalArgumentException e) {
             LOGGER.warn("假人 {} 收到非法 WS 信封：{}", playerId, e.getMessage());
+            return;
+        }
+
+        // P06：只接受 s2c 方向；除 auth_result 外，只有已鉴权成功（CONNECTED）的连接才允许产生副作用
+        if (!BridgeEnvelope.DIR_S2C.equals(env.dir())) {
+            LOGGER.warn("假人 {} 丢弃方向非 s2c 的下行帧：dir={} type={}", playerId, env.dir(), env.type());
+            return;
+        }
+        boolean authResult = BridgeEnvelope.TYPE_AUTH_RESULT.equals(env.type());
+        if (authResult) {
+            if (state != State.AUTHENTICATING) {
+                LOGGER.warn("假人 {} 在状态 {} 收到 auth_result，已丢弃。", playerId, state);
+                return;
+            }
+        } else if (state != State.CONNECTED) {
+            LOGGER.warn("假人 {} 在状态 {} 丢弃未鉴权下行帧：type={}", playerId, state, env.type());
             return;
         }
 
@@ -382,6 +473,12 @@ public final class AvatarBridgeClient {
         List<IncomingTask> tasks = new ArrayList<>();
         Object rawTasks = payload.get("tasks");
         if (rawTasks instanceof List<?> list) {
+            // P07：单帧任务数硬上限，避免一帧把主线程拖死
+            if (list.size() > MAX_TASKS_PER_FRAME) {
+                LOGGER.warn("假人 {} 单帧 tasks 数量 {} 超过上限 {}，整帧拒绝。",
+                        playerId, list.size(), MAX_TASKS_PER_FRAME);
+                return;
+            }
             for (Object item : list) {
                 if (item instanceof Map<?, ?> map) {
                     IncomingTask parsed = parseSingleTask((Map<String, Object>) map);
@@ -465,12 +562,85 @@ public final class AvatarBridgeClient {
     private void closeActiveSocket(String reason) {
         WebSocket ws = this.webSocket;
         this.webSocket = null;
+        outboundQueue.clear();
         if (ws != null) {
             try {
                 ws.sendClose(WebSocket.NORMAL_CLOSURE, reason);
             } catch (RuntimeException ignored) {
                 ws.abort();
             }
+        }
+    }
+
+    /** P06：超限帧直接断开当前连接，并由 onClose/onError 触发自动重连。 */
+    private void dropOversizedFrame(WebSocket ws, String reason) {
+        LOGGER.error("假人 {} 收到超限 WS 帧（{}），主动断开连接。", playerId, reason);
+        lastError = "oversized_frame: " + reason;
+        this.webSocket = null;
+        outboundQueue.clear();
+        cancelHeartbeat();
+        if (state != State.STOPPED && state != State.AUTH_REJECTED) {
+            state = State.DISCONNECTED;
+        }
+        try {
+            ws.abort();
+        } catch (RuntimeException ignored) {
+            // socket 已关闭
+        }
+        notifyDisconnected();
+        if (!closed.get() && state == State.DISCONNECTED) {
+            scheduleReconnect();
+        }
+    }
+
+    /** P06：粗粒度 JSON 深度检查（跳过字符串内容），防止深层嵌套撑爆解析栈。 */
+    private static boolean exceedsMaxDepth(String raw, int maxDepth) {
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inString = true;
+            } else if (c == '{' || c == '[') {
+                depth++;
+                if (depth > maxDepth) {
+                    return true;
+                }
+            } else if (c == '}' || c == ']') {
+                depth--;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isLoopbackHost(String host) {
+        if (host == null) {
+            return false;
+        }
+        String h = host.toLowerCase(Locale.ROOT);
+        return "localhost".equals(h) || "::1".equals(h) || "[::1]".equals(h) || h.startsWith("127.");
+    }
+
+    private void notifyDisconnected() {
+        Runnable listener = this.disconnectListener;
+        if (listener == null) {
+            return;
+        }
+        try {
+            listener.run();
+        } catch (RuntimeException e) {
+            LOGGER.warn("假人 {} 断线回调异常：{}", playerId, e.toString());
         }
     }
 
@@ -481,10 +651,19 @@ public final class AvatarBridgeClient {
         @Override
         public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
             textBuffer.append(data);
+            // P06/P07：单帧与累积缓冲上限，超限直接断开（不把超长文本留在内存里）
+            if (textBuffer.length() > MAX_FRAME_BYTES) {
+                dropOversizedFrame(webSocket, "frame>" + MAX_FRAME_BYTES + "B");
+                return CompletableFuture.completedFuture(null);
+            }
             if (last) {
                 String full = textBuffer.toString();
                 textBuffer.setLength(0);
-                handleIncomingText(full);
+                if (exceedsMaxDepth(full, MAX_JSON_DEPTH)) {
+                    LOGGER.warn("假人 {} 丢弃嵌套过深的下行 JSON 帧（>{} 层）。", playerId, MAX_JSON_DEPTH);
+                } else {
+                    handleIncomingText(full);
+                }
             }
             webSocket.request(1);
             return CompletableFuture.completedFuture(null);
@@ -501,6 +680,7 @@ public final class AvatarBridgeClient {
             } else if (!closed.get() && state != State.AUTH_REJECTED) {
                 state = State.DISCONNECTED;
                 LOGGER.warn("假人 {} WS 连接关闭 ({}): {}", playerId, statusCode, reason);
+                notifyDisconnected();
                 scheduleReconnect();
             }
             return CompletableFuture.completedFuture(null);
@@ -514,6 +694,7 @@ public final class AvatarBridgeClient {
                 lastError = error.getMessage() == null ? error.toString() : error.getMessage();
                 state = State.DISCONNECTED;
                 LOGGER.warn("假人 {} WS 连接异常：{}", playerId, lastError);
+                notifyDisconnected();
                 scheduleReconnect();
             }
         }

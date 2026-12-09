@@ -70,6 +70,13 @@ public final class BridgeManager {
                 return res;
             });
             client.setPluginPolicyConsumer(policy -> server.execute(() -> checkPluginPolicyConflicts(server, playerId, policy)));
+            // P07：断线即清空该假人的等待队列，避免重连后执行一堆过期指令
+            client.setDisconnectListener(() -> server.execute(() -> AvatarManager.findByPlayerId(playerId).ifPresent(p -> {
+                int cleared = p.getCapabilitySet().runtime().clearQueuedTasks();
+                if (cleared > 0) {
+                    LOGGER.info("假人 {} 断线，已清空 {} 个排队任务。", playerId, cleared);
+                }
+            })));
             CLIENTS.put(playerId, client);
             client.start();
         }

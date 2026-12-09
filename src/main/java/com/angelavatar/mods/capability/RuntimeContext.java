@@ -29,6 +29,8 @@ public final class RuntimeContext {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson COMPACT_GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final int MAX_DONE_QUEUE_SIZE = 32;
+    /** P07：每客户端等待队列上限，满时拒绝入队并回传错误，避免无限堆积。 */
+    private static final int MAX_QUEUE_SIZE = 64;
 
     private final LinkedList<Task> taskQ = new LinkedList<>();
     private final List<Task> curTaskQ = new ArrayList<>();
@@ -132,11 +134,33 @@ public final class RuntimeContext {
                 .orElse(CapabilityId.formatHex(capabilityId));
     }
 
-    /** 将任务加入等待队列并刷新 {@code next_task_uuid} 链。 */
-    public void enqueue(Task task) {
+    /**
+     * 将任务加入等待队列并刷新 {@code next_task_uuid} 链。
+     *
+     * @return 入队成功返回 true；队列已达上限（64）时返回 false（P07）
+     */
+    public boolean enqueue(Task task) {
+        if (taskQ.size() >= MAX_QUEUE_SIZE) {
+            LOGGER.warn("任务队列已满（上限 {}），拒绝入队：{}", MAX_QUEUE_SIZE, CapabilityId.formatHex(task.capabilityId()));
+            return false;
+        }
         task.setState(Task.State.IDLE);
         taskQ.addLast(task);
         refreshNextLinks();
+        return true;
+    }
+
+    /** 断线/重连时清空等待队列，返回被清掉的任务数（P07）。 */
+    public int clearQueuedTasks() {
+        int cleared = taskQ.size();
+        taskQ.clear();
+        refreshNextLinks();
+        return cleared;
+    }
+
+    /** 当前等待队列长度（供上限断言/状态上报）。 */
+    public int queuedCount() {
+        return taskQ.size();
     }
 
     /**
@@ -162,7 +186,9 @@ public final class RuntimeContext {
             Capability conflictCap = set.registry().findById(conflict.capabilityId()).orElse(null);
             boolean conflictProtected = conflictCap != null && !conflictCap.interruptible();
             if (!task.preempt() || conflictProtected) {
-                enqueue(task);
+                if (!enqueue(task)) {
+                    return CapabilityResult.rejected("任务队列已满（上限 " + MAX_QUEUE_SIZE + "），请稍后重试。");
+                }
                 if (capability.channel() != CapabilityChannel.IDLE) {
                     LOGGER.debug("假人 {} 任务 {} ({}) 入队等待（通道={}，运行={}，排队={}）",
                             set.ownerPlayerId(), task.uuid(), capability.name(),
@@ -173,7 +199,9 @@ public final class RuntimeContext {
             }
             cancelRunningTask(conflict, set, ctx, "被同通道新任务抢占");
         } else if (!task.preempt() && hasQueuedChannelTask(capability.channel(), set.registry())) {
-            enqueue(task);
+            if (!enqueue(task)) {
+                return CapabilityResult.rejected("任务队列已满（上限 " + MAX_QUEUE_SIZE + "），请稍后重试。");
+            }
             if (capability.channel() != CapabilityChannel.IDLE) {
                 LOGGER.debug("假人 {} 任务 {} ({}) 入队等待（通道={}，运行={}，排队={}）",
                         set.ownerPlayerId(), task.uuid(), capability.name(),
