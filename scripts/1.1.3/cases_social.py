@@ -131,7 +131,7 @@ def run_v20(h):
 
 
 def run_v21(h):
-    """伤害 source 语义：窒息应给 damage_type，而不是把 inWall 当攻击者塞 source。"""
+    """伤害 source 语义：窒息应给"环境(窒息)"，而不是把 inWall 当攻击者塞 source。"""
     if h.mock is None:
         return manual("未接入 bridge_mock，读不到 damage 事件")
     h.mock.policy(AVATAR, "normal")
@@ -155,10 +155,10 @@ def run_v21(h):
     frames = h.mock.frames(AVATAR, type_="event", event="damage", since=t0, limit=120)
     damages = [(f.get("payload") or {}).get("data") or {} for f in frames]
     sources = [str(d.get("source")) for d in damages if d.get("source") is not None]
-    types = [d.get("damage_type") for d in damages if "damage_type" in d]
+    extra_fields = sorted({k for d in damages for k in ("damage_type", "damage_type_display") if k in d})
     ev = [f"窒息前后血量 {hp0}→{hp1}",
           f"damage 事件 {len(damages)} 条，source 取值={sorted(set(sources))}",
-          f"damage_type={sorted(set(map(str, types)))}"]
+          f"多余字段={extra_fields or '无'}"]
     hurt = hp0 is not None and hp1 is not None and hp1 < hp0 - 0.5
     if not damages:
         if hurt:
@@ -166,14 +166,20 @@ def run_v21(h):
                        + "；".join(ev), ev)
         return manual("2.6 秒窒息没造成掉血（可能被无敌/抗性/位置判定挡了），没测到。", ev)
 
-    env_sources = [s for s in sources if s in ENV_DAMAGE_IDS]
-    if env_sources:
-        return bad("环境伤害把伤害类型塞进了 source，AI 会把 inWall/fall 当攻击者："
+    bare_ids = [s for s in sources if s in ENV_DAMAGE_IDS]
+    if bare_ids:
+        return bad("环境伤害直接把伤害类型塞进了 source，AI 会把 inWall/fall 当攻击者："
                    + "；".join(ev), ev)
-    if not types:
-        return weak("source 看起来没被污染，但也没有独立 damage_type 字段（只修了一半）。"
+    if extra_fields:
+        return bad("owner 口径是不新增字段（谁弄伤的看 source），事件里不该出现"
+                   f" {extra_fields}：" + "；".join(ev), ev)
+    readable = [s for s in sources if s.startswith("环境(") and s.endswith(")") and len(s) > 3]
+    if not readable:
+        return weak("source 没再冒充实体名，但也不是可读的'环境(窒息)'形式：" + "；".join(ev), ev)
+    if not any("窒息" in s for s in readable):
+        return weak("看到了环境伤害来源，但没有窒息字样（可能同时混入了别的伤害）："
                     + "；".join(ev), ev)
-    return ok("环境伤害的 source 不再冒充实体名，且带了独立 damage_type。" + "；".join(ev), ev)
+    return ok("环境伤害的 source 是'环境(窒息)'这种可读来源，未新增字段。" + "；".join(ev), ev)
 
 
 CASES = [
@@ -202,10 +208,10 @@ CASES = [
          fix="装 Fox/YSM + apply_model 后再验：触发/到期停/非法 anim/抢骨骼。"),
     Case("V21", "附录-A", "伤害事件 source 语义错位",
          ("rcon", "bridge"),
-         "把假人封在石头里 2.6 秒制造 inWall 窒息：damage 事件的 source 不应是 inWall，"
-         "应是独立 damage_type 字段。",
+         "把假人封在石头里 2.6 秒制造 inWall 窒息：damage 事件的 source 不应是裸 id inWall，"
+         "应读成'环境(窒息)'，且不新增 damage_type 字段。",
          run_v21,
-         fix="source 只放真实攻击者；新增 damage_type(+display)；与 onLivingDeath.damage_source 对齐。",
+         fix="source 只放真实攻击者；无攻击者时映射成'环境(<中文名>)'，未知 id 原样放括号里。",
          destructive=True),
 ]
 

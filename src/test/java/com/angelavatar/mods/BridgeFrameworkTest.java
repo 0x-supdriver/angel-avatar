@@ -36,7 +36,25 @@ public final class BridgeFrameworkTest {
         testWsAuthSuccessAndCapabilitiesRuntimeAndTasks();
         testWsAuthRejected();
         testTelemetrySchedulerBackoffIgnoresVolatileClock();
-        System.out.println("ALL 5 v0.3 BRIDGE FRAMEWORK TESTS PASSED.");
+        testDamageSourceEnvironmentMapping();
+        System.out.println("ALL 6 v0.3 BRIDGE FRAMEWORK TESTS PASSED.");
+    }
+
+    /** P16：环境伤害 source 必须读得懂（环境(窒息)），且未知 id 不丢信息。 */
+    private static void testDamageSourceEnvironmentMapping() {
+        assertEq("环境(窒息)", com.angelavatar.mods.bridge.GameEventForwarder.environmentSource("inWall"),
+                "inWall 应映射为 环境(窒息)");
+        assertEq("环境(摔落)", com.angelavatar.mods.bridge.GameEventForwarder.environmentSource("fall"),
+                "fall 应映射为 环境(摔落)");
+        assertEq("环境(岩浆块)", com.angelavatar.mods.bridge.GameEventForwarder.environmentSource("hotFloor"),
+                "hotFloor 应映射为 环境(岩浆块)");
+        assertEq("环境(未知)", com.angelavatar.mods.bridge.GameEventForwarder.environmentSource("generic"),
+                "generic 不应输出裸 id");
+        assertEq("环境(未知)", com.angelavatar.mods.bridge.GameEventForwarder.environmentSource(null),
+                "null 不应输出 环境(null)");
+        assertEq("环境(modded:weird_hazard)",
+                com.angelavatar.mods.bridge.GameEventForwarder.environmentSource("modded:weird_hazard"),
+                "未知 id 应原样保留在括号内");
     }
 
     private static void testEnvelopeCodecAndValidation() {

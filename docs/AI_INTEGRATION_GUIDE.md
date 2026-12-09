@@ -270,12 +270,12 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `event` | 触发时机 | `data` 字段 |
 |---|---|---|
 | `chat` | 真实玩家发送公屏聊天（已过滤假人自身发言，无回环） | `sender_name`, `sender_id`, `text`, `channel` (`"global"`) |
-| `damage` | 假人受到伤害（每次受击触发） | `amount` (float), `health_after` (float), `max_hp` (float), `food` (int), `armor` (int), `source` (攻击者名或伤害源 ID), 可选 `nearby[]`（8 格内最多 5 个实体） |
+| `damage` | 假人受到伤害（每次受击触发） | `amount` (float), `health_after` (float), `max_hp` (float), `food` (int), `armor` (int), `source`（有实体攻击者时是实体名；环境伤害是 `环境(<中文名>)`，如 `环境(窒息)`、`环境(摔落)`，未知 id 放进括号原样保留）, 可选 `nearby[]`（8 格内最多 5 个实体） |
 | `death` | 假人死亡 | `message` (本地化死亡消息) |
 | `join` | 真实玩家加入服务器 | `player_name` |
 | `leave` | 真实玩家离开服务器 | `player_name` |
 | `sight_player` | 16 格内真实玩家列表变化/定时触发（受 `telemetry.yml` 控制） | `players` (`string[]`，已排序的玩家名列表) |
-| `task_finished` | 显式开启结束通知的任务进入终态时触发（大部分任务默认静默，仅写入 `runtime.done`；当前已接入 `follow` 的自然超时结束） | `action`, `task_id`, `status` (`completed`/`timeout`/`failed`/`cancelled`/`skipped`), `tick`, 可选 `reason` 及原语扩展字段（如 `target`、`duration_ticks`、`finish_cause`、`text`） |
+| `task_finished` | 显式开启结束通知的任务进入终态时触发（大部分任务默认静默，仅写入 `runtime.done`；当前已接入 `follow` 的自然超时结束） | `action`, `task_id`, `status` (`completed`/`timeout`/`failed`/`cancelled`/`skipped`/`preempted`), `tick`, 可选 `reason`（`status=preempted` 时为 `被 <动作名> 抢占`）及原语扩展字段（如 `target`、`duration_ticks`、`finish_cause`、`text`） |
 
 ### 6.2 状态上报（`c2s` `state_report`）
 

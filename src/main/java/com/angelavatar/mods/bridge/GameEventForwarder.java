@@ -93,14 +93,77 @@ public final class GameEventForwarder {
         data.put("max_hp", Math.round(fake.getMaxHealth() * 10.0F) / 10.0F);
         data.put("food", fake.getFoodData().getFoodLevel());
         data.put("armor", fake.getArmorValue());
-        var attacker = event.getSource().getEntity();
-        data.put("source", attacker != null ? attacker.getName().getString() : event.getSource().getMsgId());
+        var source = event.getSource();
+        var attacker = source.getEntity();
+        // source 对 AI 只表达"谁/什么弄伤的"：有实体攻击者给实体名；环境伤害把原版伤害消息 id
+        // 映射成中文并标上"环境"，例如 inWall → 环境(窒息)。避免把 inWall/fall 拟人化成偷袭者，
+        // 也不额外加字段（插件侧格式化成"受到来自 环境(窒息) 的 1 点伤害"即可读）。
+        data.put("source", attacker != null
+                ? attacker.getName().getString()
+                : environmentSource(source.getMsgId()));
         var nearby = TelemetryCollectors.collectSurroundings(fake, Map.of("radius", 8.0D));
         Object entitiesObj = nearby.get("entities");
         if (entitiesObj instanceof java.util.List<?> list && !list.isEmpty()) {
             data.put("nearby", list.size() > 5 ? list.subList(0, 5) : list);
         }
         BridgeManager.sendGameEvent(fake.getPlayerId(), "damage", data);
+    }
+
+    /**
+     * 环境伤害（无实体攻击者）在 {@code damage.source} 里的展示名，形如 {@code 环境(窒息)}。
+     *
+     * <p>保留"环境"前缀是为了让 AI 一眼分清"被实体打"和"踩到世界机制"，避免把 {@code inWall}
+     * 之类 id 拟人化成偷袭者；括号内是 {@link #describeDamageType} 的中文短名。
+     */
+    public static String environmentSource(String msgId) {
+        return "环境(" + describeDamageType(msgId) + ")";
+    }
+
+    /**
+     * 把原版伤害消息 id（{@code DamageSource#getMsgId()}）翻译成中文短名。
+     *
+     * <p>只用于 {@code damage.source} 里"环境(...)"括号内的展示；未知 id 原样返回，保留排查信息。
+     */
+    static String describeDamageType(String msgId) {
+        if (msgId == null || msgId.isBlank()) {
+            return "未知";
+        }
+        return switch (msgId) {
+            case "inWall" -> "窒息";
+            case "cramming" -> "挤压";
+            case "drown" -> "溺水";
+            case "starve" -> "饥饿";
+            case "cactus" -> "仙人掌";
+            case "fall" -> "摔落";
+            case "flyIntoWall" -> "动能撞击";
+            case "outOfWorld" -> "虚空";
+            case "magic" -> "魔法";
+            case "indirectMagic" -> "间接魔法";
+            case "wither" -> "凋零";
+            case "dragonBreath" -> "龙息";
+            case "dryOut" -> "干涸";
+            case "sweetBerryBush" -> "甜浆果丛";
+            case "freeze" -> "冰冻";
+            case "stalagmite" -> "石笋";
+            case "fallingBlock" -> "掉落方块";
+            case "fallingAnvil" -> "铁砧";
+            case "onFire" -> "着火";
+            case "inFire" -> "火焰";
+            case "lava" -> "岩浆";
+            case "hotFloor" -> "岩浆块";
+            case "campfire" -> "营火";
+            case "lightningBolt" -> "雷击";
+            case "fireworks" -> "烟花";
+            case "sting" -> "蛰伤";
+            case "thorns" -> "荆棘反伤";
+            case "explosion" -> "爆炸";
+            case "sonicBoom" -> "音爆";
+            case "outsideBorder" -> "世界边界";
+            case "spit" -> "龙息弹";
+            case "badRespawnPoint" -> "重生点爆炸";
+            case "generic", "genericKill" -> "未知";
+            default -> msgId;
+        };
     }
 
     @SubscribeEvent

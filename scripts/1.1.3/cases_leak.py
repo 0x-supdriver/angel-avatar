@@ -134,7 +134,7 @@ def run_v11(h):
 
 
 def run_v12(h):
-    """N12：surroundings 不应把附近玩家的手持/副手/游戏模式报给 AI。"""
+    """N12（owner 已定：这三个字段是特意加的）——surroundings 必须报手持/副手。"""
     if h.mock is None:
         return manual("未接入 bridge_mock，无法发 surroundings 查询")
     h.mock.policy(AVATAR, "normal")
@@ -159,18 +159,27 @@ def run_v12(h):
     data = q.get("data") or {}
     entities = data.get("entities") or []
     players = [e for e in entities if str(e.get("type", "")).endswith(":player")]
-    leaked = []
-    for e in players:
-        for key in ("main_hand", "off_hand", "game_mode"):
-            if key in e:
-                leaked.append(f"{e.get('name', '?')}.{key}={e[key]}")
-    ev = [f"附近玩家条目 {len(players)} 个；泄露字段={leaked or '无'}",
+    target_entry = next((e for e in players if e.get("name") == TARGET), None)
+    ev = [f"附近玩家条目 {len(players)} 个",
+          ("002 条目=" + json.dumps(target_entry, ensure_ascii=False)[:240]) if target_entry else "002 条目=缺失",
           "响应样例=" + json.dumps(players[:2], ensure_ascii=False)[:240]]
-    if leaked:
-        return bad("surroundings 仍上报装备/游戏模式，AI 可以挑软柿子：" + "；".join(leaked), ev)
     if not players:
         return weak("查询响应里没有玩家条目（002 可能不在半径内/未在线），没测到。", ev)
-    return ok("surroundings 不再带主手/副手/游戏模式字段。" + "；".join(ev))
+    if target_entry is None:
+        return weak("半径内没有 002 的条目，无法确认手持字段。", ev)
+    problems = []
+    if "diamond_sword" not in str(target_entry.get("main_hand", "")):
+        problems.append(f"主手={target_entry.get('main_hand')!r}（应报钻石剑）")
+    if "shield" not in str(target_entry.get("off_hand", "")):
+        problems.append(f"副手={target_entry.get('off_hand')!r}（应报盾牌）")
+    if problems:
+        return bad("surroundings 丢了 owner 特意加的手持装备字段（AI 判不出对方有没有武器）："
+                   + "；".join(problems), ev)
+    if "game_mode" in target_entry:
+        return weak("手持字段正常，但生存模式玩家也带了 game_mode（应只对非生存上报）："
+                    + "；".join(ev), ev)
+    return ok("surroundings 正常上报附近玩家主手/副手，生存玩家不带 game_mode。"
+              + "；".join(ev), ev)
 
 
 CASES = [
@@ -186,12 +195,12 @@ CASES = [
          "GUI 快照脱敏需 OP2 客户端，记 MANUAL。",
          run_v11,
          fix="按 owner 决定：OP2 快照不脱敏，只做 GUI 掩码展示；日志/帧不得出现 token。"),
-    Case("V12", "N12", "surroundings 泄露装备与游戏模式",
+    Case("V12", "N12", "surroundings 手持装备字段保留",
          ("rcon", "bridge"),
-         "让 002 持钻石剑+盾站在 8 格内，查询 001 的 surroundings：玩家条目不应带"
-         " main_hand/off_hand/game_mode。",
+         "让 002 持钻石剑+盾站在 8 格内，查询 001 的 surroundings：玩家条目必须带"
+         " main_hand/off_hand（owner 特意加的），生存玩家不带 game_mode。",
          run_v12,
-         fix="装备/游戏模式默认关闭或加 reveal_equipment 策略；只给距离/方位。"),
+         fix="保留手持字段；game_mode 只对非生存玩家上报。"),
 ]
 
 core.register(*CASES)

@@ -2,9 +2,11 @@
 
 ## [1.1.3-beta] - 2026-12-09
 
-> 安全与稳定性修复版本。**协议字段暂未变更**：`task_finished` 新字段、伤害事件 `damage_type`、
-> coop 通知身份、`surroundings` / `active_targets` 字段裁剪等协议改动已按 owner 要求回滚，
-> 待插件侧协议讨论定稿后再合入。
+> 安全与稳定性修复版本。协议只动两处，都向后兼容、插件不改也能跑：
+> `task_finished` 在被同通道新指令顶掉时给 `status=preempted`，被谁顶掉拼进**已有**的 `reason`
+> （形如 `被 move 抢占`，不新增 `preempted_by` 字段）；`damage` 的环境伤害把原版消息 id 映射成
+> `source="环境(窒息)"` 这种可读形式（不新增 `damage_type`）。
+> 死亡事件、协作通知身份、`surroundings` 手持/游戏模式、`active_targets.pos` 一律保持不变。
 
 ### 中文
 
@@ -14,23 +16,24 @@
 - **参数校验硬化**：拒绝 `NaN`/`Infinity`/INT 溢出；`len:min..max` 真正生效（按 code point，STRING 兜底 1024）；schema 外未知键拒绝，调度键走白名单强类型校验，时间窗钳制在 1 小时内。
 - **桥接鉴权闸门**：只接受 `dir=s2c` 且已鉴权成功（CONNECTED）的下行帧；非 loopback 强制 `wss://`；单帧/缓冲上限 256 KB、JSON 深度 32，超限断开重连。
 - **三道上限**：单帧 `tasks` ≤16、每实例等待队列 ≤64、断线清空队列。
-- **say / emote / debug chat**：`say` 剥 `§` 与控制字符并按 100 tick / 3 条限速；`emote` 仅限制 UTF-8 256 字节（不做白名单），YSM 改走假人命令源并始终转义参数；`/angela debug chat` 仅限控制台/RCON 并打审计日志。
+- **say / emote / debug chat**：`say` 剥 `§` 与控制字符、`text` ≤500 字，限速默认**关闭**（`limits.yml` 里 `say_rate_limit_max_messages` 设正数才限速）；`emote` 仅限制 UTF-8 256 字节（不做白名单），YSM 改走假人命令源并始终转义参数；`/angela debug chat` 仅限控制台/RCON 并打审计日志。
 - **定位距离**：`look_at` 32 格、`follow` 64 格、`drop_item` 4.5 格；桥接下行改走实例 `CommandSet`，绕过 registry 名字即拒绝。
 
 #### 稳定性 / 正确性
 - **死亡重建死循环**：载入 playerdata 后清洗死亡残留；**落盘前**（`saveWithoutId`）对死亡态强制清洗（生命值置 1、deathTime/hurtTime/落差归零、清 buff）；同一 player_id 10 秒内重建 >3 次熔断并置 OFFLINE。
 - **主线程不再等网络**：`sendEnvelope` 改为有界队列 + 单 writer 线程（发送 future 不 join，避免对端半关时卡死 writer）。
 - **移动/世界门禁**：`move`/`sneak_move` 水平距离 ≤256 格、`wander` 中心 ≤256 格、移动任务时长 ≤6000 tick；`store_items` 仅箱子/木桶并校验 `stillValid`/`canOpen`/`mayInteract`；`mine`/`place`/`bury_shelter`/`seal_entrance` 统一受 `allow_world_modify` 约束，被取消时记 `failed`。
+- **限制项外置**：新增 `config/angelavatar/limits.yml`（不进 GUI），移动/跟随/看向/丢弃距离、移动任务时长、`say` 限速、`look_at track` 时长、`query_blocks` 冷却均可调，`/angela config reload` 热生效。
 - **PvP**：`enable_pvp=false` 时只拦假人本体造成的近战/横扫；箭、投掷三叉戟、投掷药水保留友伤。
 - **苦力怕举盾反射**：排队态去重、苦力怕远离时释放 HAND 通道、日志 40 tick 节流、轮询 2→4 tick。
 
 #### 验收
 - 新增 `V23`（compat 注入）、`V24`（死亡重建）、`V08a`/`V08b`（PvP 近战必修 / 远程可选），套件共 25 条。
-- 协议字段相关断言（V06/V12/V14/V21 中的字段级判定）在协议定稿前为预期红，不作为回归。
+- `V21`（环境伤害 `source` 读成 `环境(窒息)`）与 `V12`（`surroundings` 保留手持装备）已按定稿口径改成正向断言；`V14`（即时失败补发 `task_finished`）仍待协议定稿，暂不作为回归。
 
 ### English
 
-Security & stability release. **Wire-protocol fields are unchanged in this build**: the earlier `task_finished` additions, damage `source`/`damage_type` rework, coop notice identity, and `surroundings`/`active_targets` field trimming were rolled back at the owner's request pending a dedicated plugin-side protocol discussion. What remains: removed `run_command` (0x03 slot now a read-only `query_blocks`, final decision pending), hardened compat command assembly (validated usernames/names, Brigadier dispatch, config + GUI toggle), `ParamSchema` hardening (`NaN`/`Infinity`/overflow, real `len:` limits, strict scheduler-key whitelist), the bridge auth gate plus frame/queue caps and a non-blocking single-writer sender, death-respawn sanitization on both load and save plus a circuit breaker, world-modify gating, melee-only PvP blocking (projectiles keep friendly fire), and creeper-shield reflex log throttling.
+Security & stability release. **Two backward-compatible wire changes**: `task_finished` now reports `status=preempted` when a new same-channel command tops an older one, with the preemptor folded into the **existing** `reason` field (`被 move 抢占`) instead of a new `preempted_by` field; `damage.source` now renders environmental damage as `环境(窒息)` (message id mapped to a Chinese label) instead of a bare id, with no new `damage_type` field. Death events, coop notice identity, `surroundings` hand/game-mode fields and `active_targets.pos` are deliberately unchanged. What remains: removed `run_command` (0x03 slot now a read-only `query_blocks`, final decision pending), hardened compat command assembly (validated usernames/names, Brigadier dispatch, config + GUI toggle), `ParamSchema` hardening (`NaN`/`Infinity`/overflow, real `len:` limits, strict scheduler-key whitelist), the bridge auth gate plus frame/queue caps and a non-blocking single-writer sender, death-respawn sanitization on both load and save plus a circuit breaker, world-modify gating, melee-only PvP blocking (projectiles keep friendly fire), externalized `limits.yml`, and creeper-shield reflex log throttling.
 
 ## [1.1.2-beta] - 2026-12-09
 
