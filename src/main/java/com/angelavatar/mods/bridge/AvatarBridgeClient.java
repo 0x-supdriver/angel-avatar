@@ -8,7 +8,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -319,16 +318,6 @@ public final class AvatarBridgeClient {
             return;
         }
 
-        // P06：非本机地址必须走 wss://，否则 token 与会话内容明文过网
-        String scheme = wsUri.getScheme() == null ? "" : wsUri.getScheme().toLowerCase(Locale.ROOT);
-        if (!"wss".equals(scheme) && !isLoopbackHost(wsUri.getHost())) {
-            state = State.AUTH_REJECTED;
-            lastError = "非本机 astrbot_url 必须使用 wss://（当前 " + wsUri + "）";
-            LOGGER.error("假人 {}（astrbot_id={}）的 astrbot_url 为非加密 ws:// 且非本机地址，拒绝连接：{}",
-                    playerId, astrbotId, wsUri);
-            return;
-        }
-
         state = State.CONNECTING;
         LOGGER.info("假人 {} 正在连接 AstrBot WS：{}（astrbot_id={}）", playerId, wsUri, astrbotId);
         httpClient.newWebSocketBuilder()
@@ -630,14 +619,6 @@ public final class AvatarBridgeClient {
             }
         }
         return false;
-    }
-
-    private static boolean isLoopbackHost(String host) {
-        if (host == null) {
-            return false;
-        }
-        String h = host.toLowerCase(Locale.ROOT);
-        return "localhost".equals(h) || "::1".equals(h) || "[::1]".equals(h) || h.startsWith("127.");
     }
 
     private void notifyDisconnected() {

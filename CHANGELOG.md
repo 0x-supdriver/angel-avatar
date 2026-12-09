@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.1.4-beta] - 2026-12-09
+
+### English
+
+> Fix release for 1.1.3-beta.
+
+#### Fixes
+- **Dedicated-server startup crash fixed**: `snakeyaml` is now embedded in the mod jar via JarJar. On servers that do not provide the library, 1.1.3 crashed during startup with `NoClassDefFoundError: org/yaml/snakeyaml/Yaml` in `TelemetryConfig.loadOrCreate`.
+- **Plaintext `ws://` restored**: the "non-loopback endpoints must use `wss://`" check introduced in 1.1.3 is removed, so LAN endpoints such as `ws://192.168.x.x:6199/` connect again, matching 1.1.2 behavior.
+
+---
+
+### 中文
+
+> 1.1.3-beta 的修复版本。
+
+#### 修复
+- **修复专用服务器启动崩溃**：`snakeyaml` 改为通过 JarJar 随 jar 内嵌。1.1.3 在不提供该库的服务器上会于 `TelemetryConfig.loadOrCreate` 抛 `NoClassDefFoundError: org/yaml/snakeyaml/Yaml`，导致服务器无法启动。
+- **恢复明文 `ws://`**：移除 1.1.3 引入的“非 loopback 强制 `wss://`”校验，`ws://192.168.x.x:6199/` 等局域网地址恢复可用，与 1.1.2 行为一致。
+
 ## [1.1.3-beta] - 2026-12-09
 
 ### English
@@ -8,7 +28,7 @@
 
 #### Security & Permissions
 - **`run_command` removed**: the AI/bridge no longer has a "run arbitrary command" entry point. The `0x03` slot is now a read-only `query_blocks` (radius `1..4`, default 2) returning non-air counts, distinct block types, the top `24` types and up to `16` sample offsets, with a per-avatar cooldown of `20` ticks (configurable/disableable in `limits.yml`).
-- **Bridge auth gate and caps**: downstream frames are accepted only when `dir=s2c` and the client is CONNECTED; non-loopback endpoints must use `wss://`; frames/buffers are capped at `256 KB` and JSON nesting at `32`; at most `16` tasks per frame and `64` queued tasks per instance (cleared on disconnect); outbound queue of `256` serviced by a single writer thread that never `join`s the socket (`orTimeout 5s`).
+- **Bridge auth gate and caps**: downstream frames are accepted only when `dir=s2c` and the client is CONNECTED; frames/buffers are capped at `256 KB` and JSON nesting at `32`; at most `16` tasks per frame and `64` queued tasks per instance (cleared on disconnect); outbound queue of `256` serviced by a single writer thread that never `join`s the socket (`orTimeout 5s`).
 - **Hardened parameter validation**: `NaN`/`Infinity`/INT overflow rejected; `len:min..max` is now enforced by code point (STRING default cap `1024`); unknown schema keys rejected; scheduler keys (`queue`, `preempt`, `start_time`, `end_time`, `timeout_ticks`) are strictly typed and whitelisted, with `timeout_ticks` in `1..72000` ticks and start/end clamped to one hour.
 - **Compat commands contained**: `target` is resolved to a real online username before charset validation (`^[A-Za-z0-9_]{1,16}$`), `name` must match `^[A-Za-z0-9_-]{1,32}$`, and commands run through the Brigadier dispatcher with the return value checked. Enabled by default when the teleport mod is installed; can be disabled via `common.yml` (`compat_teleport_enabled`), the global config GUI or `/angela config set`.
 - **World-modify gating**: `mine`, `place`, `bury_shelter`, `seal_entrance` and furnace writes honor `behavior.survival_reflex.allow_world_modify` (default `true`, i.e. not blocked); `store_items` only accepts chests/barrels and re-checks `stillValid`, rejecting hoppers, droppers, furnaces and other containers.
@@ -47,7 +67,7 @@
 
 #### 安全与权限
 - **移除 `run_command`**：不再向 AI/桥接暴露"整条指令"入口；`0x03` 槽位改为只读 `query_blocks`——半径 `1..4` 格（默认 2），返回非空气方块数、方块种类数、出现最多的 `24` 种方块与最多 `16` 个样本坐标，每假人冷却默认 `20` tick（`limits.yml` 可关）。
-- **桥接鉴权与上限**：只接受 `dir=s2c` 且已鉴权成功（CONNECTED）的下行帧，鉴权前一律丢弃；非 loopback 强制 `wss://`；单帧/缓冲上限 `256 KB`、JSON 深度 `32` 层；单帧 `tasks` ≤`16` 条、每实例等待队列 ≤`64` 条（断线清空）；出站队列 `256` 条 + 单 writer 线程（发送不 `join`，`orTimeout 5s`），主线程不再等网络。
+- **桥接鉴权与上限**：只接受 `dir=s2c` 且已鉴权成功（CONNECTED）的下行帧，鉴权前一律丢弃；单帧/缓冲上限 `256 KB`、JSON 深度 `32` 层；单帧 `tasks` ≤`16` 条、每实例等待队列 ≤`64` 条（断线清空）；出站队列 `256` 条 + 单 writer 线程（发送不 `join`，`orTimeout 5s`），主线程不再等网络。
 - **参数校验硬化**：拒绝 `NaN` / `Infinity` / INT 溢出；`len:min..max` 真正生效（按 code point 计，STRING 未声明时上限 `1024`）；schema 外未知键拒绝；`queue`/`preempt`/`start_time`/`end_time`/`timeout_ticks` 走白名单强类型校验，`timeout_ticks` 限制在 `1..72000` tick，开始/结束时间钳制在 1 小时内。
 - **compat 收口**：`tpa_request` / `tpa_respond` / `warp_teleport` 的 `target` 先解析为在线玩家真实 username 再校验字符集（`^[A-Za-z0-9_]{1,16}$`），`name` 校验 `^[A-Za-z0-9_-]{1,32}$`，改走 Brigadier dispatcher 并按返回值判成败；默认随模组安装启用，`common.yml` 的 `compat_teleport_enabled`、全局配置 GUI 或 `/angela config set` 可关闭。
 - **世界修改门禁**：`mine` / `place` / `bury_shelter` / `seal_entrance` / 熔炉写取统一受 `behavior.survival_reflex.allow_world_modify` 约束（默认 `true`，不拦截）；`store_items` 仅允许箱子/木桶并校验 `stillValid`，漏斗、发射器、熔炉等一律拒绝直写。

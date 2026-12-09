@@ -142,8 +142,10 @@ dependencies {
     // 打开假人背包界面时自动隐藏 JEI 覆盖层，避免遮挡右侧状态栏与任务队列面板。
     compileOnly "mezz.jei:jei-26.1.2-common-api:29.47.0.110"
 
-    // YAML 配置解析
-    implementation 'org.yaml:snakeyaml:2.2'
+    // YAML 配置解析：必须随 jar 内嵌（JarJar）。专用服务器不提供 snakeyaml，
+    // 仅用 implementation 会在 onServerStarted 阶段 NoClassDefFoundError。
+    // 固定版本而非区间：本机构建走 --offline，离线模式无法解析动态版本清单。
+    jarJar(implementation('org.yaml:snakeyaml:2.2'))
 
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
