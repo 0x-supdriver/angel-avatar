@@ -95,14 +95,15 @@ public final class CompatCapabilities {
         if (player == null || player.level().getServer() == null) {
             return CapabilityResult.failed("假人未上线或服务端不可用。");
         }
-        if (!isModLoaded(MOD_TPA_ANYWHERE) && !isModLoaded(MOD_WARPUTILS)) {
-            return CapabilityResult.failed("未检测到 tpa_anywhere 或 warputils 模组。");
-        }
+        // 先做参数强校验（注入串在这里就被挡下），再判模组是否可用，避免"没装模组"掩盖校验缺口
         MinecraftServer server = player.level().getServer();
         String rawTarget = args.get("target") == null ? "" : String.valueOf(args.get("target")).trim();
         String target = resolveOnlinePlayerName(server, rawTarget);
         if (target == null || !PLAYER_NAME.matcher(target).matches()) {
             return CapabilityResult.failed("目标玩家不存在或不在线，或名称非法：" + rawTarget);
+        }
+        if (!isModLoaded(MOD_TPA_ANYWHERE) && !isModLoaded(MOD_WARPUTILS)) {
+            return CapabilityResult.failed("未检测到 tpa_anywhere 或 warputils 模组。");
         }
         String mode = String.valueOf(args.getOrDefault("mode", "tpa")).trim().toLowerCase();
         String cmd = ("tpahere".equals(mode) ? "tpahere " : "tpa ") + target;
@@ -114,11 +115,6 @@ public final class CompatCapabilities {
         if (player == null || player.level().getServer() == null) {
             return CapabilityResult.failed("假人未上线或服务端不可用。");
         }
-        boolean hasTpaAnywhere = isModLoaded(MOD_TPA_ANYWHERE);
-        boolean hasWarpUtils = isModLoaded(MOD_WARPUTILS);
-        if (!hasTpaAnywhere && !hasWarpUtils) {
-            return CapabilityResult.failed("未检测到 tpa_anywhere 或 warputils 模组。");
-        }
         boolean accept = Boolean.TRUE.equals(args.get("accept"));
         String rawTarget = args.get("target") == null ? "" : String.valueOf(args.get("target")).trim();
         String target = "";
@@ -127,6 +123,11 @@ public final class CompatCapabilities {
             if (target == null || !PLAYER_NAME.matcher(target).matches()) {
                 return CapabilityResult.failed("目标玩家不存在或不在线，或名称非法：" + rawTarget);
             }
+        }
+        boolean hasTpaAnywhere = isModLoaded(MOD_TPA_ANYWHERE);
+        boolean hasWarpUtils = isModLoaded(MOD_WARPUTILS);
+        if (!hasTpaAnywhere && !hasWarpUtils) {
+            return CapabilityResult.failed("未检测到 tpa_anywhere 或 warputils 模组。");
         }
 
         String cmd;
@@ -143,13 +144,13 @@ public final class CompatCapabilities {
         if (player == null || player.level().getServer() == null) {
             return CapabilityResult.failed("假人未上线或服务端不可用。");
         }
-        if (!isModLoaded(MOD_WARPUTILS)) {
-            return CapabilityResult.failed("未检测到 warputils 模组。");
-        }
         String mode = String.valueOf(args.get("mode")).trim().toLowerCase();
         String name = args.get("name") == null ? "" : String.valueOf(args.get("name")).trim();
         if (!name.isEmpty() && !HOME_WARP_NAME.matcher(name).matches()) {
             return CapabilityResult.failed("家/warp 名称非法（仅允许字母、数字、下划线、短横线，1..32 字符）：" + name);
+        }
+        if (!isModLoaded(MOD_WARPUTILS)) {
+            return CapabilityResult.failed("未检测到 warputils 模组。");
         }
         String cmd = switch (mode) {
             case "home" -> name.isEmpty() ? "home" : "home " + name;

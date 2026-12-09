@@ -12,7 +12,7 @@ import time
 
 import core
 import venue
-from core import AVATAR, TARGET, Case, bad, manual, ok, weak
+from core import AVATAR, DEBUG_LOG, TARGET, Case, bad, manual, ok, weak
 from soak import primitives as P
 
 # RCON 单包有上限（实测 ~1446 字节，超过会直接被服务端断开），所以长参数取
@@ -197,7 +197,8 @@ def run_v23(h):
     try:
         for label, args in probes:
             echo = h.fire("tpa_request", args)
-            rejected = core.looks_rejected(echo)
+            # 没装 tpa/warp 模组时 handler 会以"未检测到模组"提前失败，这也算被挡下
+            rejected = core.looks_rejected(echo) or "未检测到" in (echo or "")
             if not rejected:
                 leaks.append(label)
             if "未检测到" in (echo or ""):
@@ -208,7 +209,8 @@ def run_v23(h):
         h.cmd(f"angela set {AVATAR} tpa_request disable")
 
     # 副作用检查：日志里不得出现被拼进去的 tpa 调用
-    hits = h.grep(r"tpahere? |tpaccept|;op ", "v23", DEBUG_LOG)
+    hits = h.grep(r"/tpa(here)? |/tpaccept |/tpdeny |/warp |Unknown or incomplete command",
+                  "v23", DEBUG_LOG)
     ev.append(f"日志命中的 tpa/分隔符调用={len(hits)} 行")
     if leaks:
         return bad(f"注入串被拼进第三方指令通道：{leaks}", ev)

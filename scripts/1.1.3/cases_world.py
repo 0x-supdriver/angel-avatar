@@ -14,7 +14,7 @@ import time
 
 import core
 import venue
-from core import AVATAR, Case, bad, manual, ok, weak
+from core import AVATAR, DEBUG_LOG, Case, bad, manual, ok, weak
 from soak import primitives as P
 
 # 必须落在假人 4.5 格触及范围内，否则 store_items 会先报"超出触及距离"，

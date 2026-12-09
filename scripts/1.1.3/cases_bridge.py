@@ -215,6 +215,12 @@ def run_v18(h):
     h.stop_all()
     h.tp(AVATAR, P.X, P.GROUND, P.Z)
     time.sleep(0.5)
+    # 上一条用例（V07 背压/大帧）可能刚把连接打断：先等 mock 侧登记好新连接再下发，
+    # 否则 send_action 会落在旧连接上被丢弃，测出来的是"连接没起来"而不是"原语校验"
+    for _ in range(8):
+        if h.mock.query(AVATAR, "runtime", timeout=5.0).get("ok"):
+            break
+        time.sleep(0.5)
     base = h.pos(AVATAR)
     h.mark("v18")
     ev = []
@@ -224,7 +230,7 @@ def run_v18(h):
     time.sleep(1.0)
     p = h.pos(AVATAR)
     moved = (base is not None and p is not None and venue.dist2d(base, p) > 0.5)
-    still = _connected(h)
+    still = _connected(h) or venue.wait_until(lambda: _connected(h), 5.0)
     warns = h.grep(r"未知动作原语|unknown action", "v18")
     ev.append(f"非法 action 名 5 条后：位移={moved}，仍 CONNECTED={still}，"
               f"未知原语日志={len(warns)} 行")

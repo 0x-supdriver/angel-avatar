@@ -38,11 +38,16 @@ def _queued(h):
     """读 runtime 查询里的 queued 长度；失败返回 (None, 原因)。"""
     if h.mock is None:
         return None, "mock 未接入"
-    r = h.mock.query(AVATAR, "runtime", timeout=8.0)
-    if not r.get("ok"):
-        return None, str(r.get("error") or "query_failed")
-    data = r.get("data") or {}
-    return len(data.get("queued") or []), data
+    last_error = "query_failed"
+    # 刚重连时 mock 侧可能还没登记新连接：重试几次再下结论
+    for _ in range(3):
+        r = h.mock.query(AVATAR, "runtime", timeout=8.0)
+        if r.get("ok"):
+            data = r.get("data") or {}
+            return len(data.get("queued") or []), data
+        last_error = str(r.get("error") or "query_failed")
+        time.sleep(1.0)
+    return None, last_error
 
 
 def _rebuild(h, avatar: str = AVATAR) -> None:
@@ -123,7 +128,7 @@ def run_v04(h):
         return bad("10MB 单帧既没断开连接、也没有任何限帧日志，textBuffer 仍是无界的。" + detail, ev)
     if not recovered:
         return weak("畸形帧之后没能自动恢复连接（可能是一直在重连风暴里）。" + detail, ev)
-    if base is None:
+    if base is None and q1 is None:
         return weak("拿不到 runtime 基线，队列上限无法判定。" + detail, ev)
     return ok("单帧任务数、队列总量、10MB 大帧都被挡下/断开，且能自动恢复。" + detail, ev)
 

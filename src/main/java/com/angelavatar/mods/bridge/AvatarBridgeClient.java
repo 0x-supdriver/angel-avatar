@@ -261,7 +261,15 @@ public final class AvatarBridgeClient {
                 continue;
             }
             try {
-                item.socket().sendText(item.json(), true).join();
+                // 不 join：全部排队交给 HttpClient 的 socket 写队列（单 writer 保证顺序），
+                // 对端半关时 future 可能永不完成，join 会把 writer 线程永久卡死（连鉴权帧都发不出去）
+                item.socket().sendText(item.json(), true)
+                        .orTimeout(5L, TimeUnit.SECONDS)
+                        .whenComplete((ignored, error) -> {
+                            if (error != null) {
+                                LOGGER.debug("假人 {} 异步发送 WS 帧失败：{}", playerId, error.toString());
+                            }
+                        });
             } catch (RuntimeException e) {
                 LOGGER.warn("假人 {} 异步发送 WS 帧失败：{}", playerId, e.toString());
             }

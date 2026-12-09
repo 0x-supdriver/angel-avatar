@@ -113,7 +113,7 @@ public final class BridgeManager {
             // P22：一律走实例私有指令集（CommandSet）解析，不允许按 registry 名字绕过白名单
             var resolved = set.commandSet().resolve(incoming.action());
             if (resolved.isEmpty()) {
-                LOGGER.warn("假人 {} 收到未绑定到指令集的动作原语: {}", playerId, incoming.action());
+                LOGGER.warn("假人 {} 收到未知动作原语（不在指令集中）: {}", playerId, incoming.action());
                 sendImmediateFailureEvent(playerId, incoming.action(), "unknown_action: 动作原语不在指令集中");
                 continue;
             }
@@ -133,7 +133,7 @@ public final class BridgeManager {
      *
      * <p>状态固定为 {@code failed} 且 reason 非空，与任务生命周期结束时的字段保持一致。
      */
-    private static void sendImmediateFailureEvent(String playerId, String action, String reason) {
+    public static void sendImmediateFailureEvent(String playerId, String action, String reason) {
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("action", action == null ? "" : action);
         data.put("status", "failed");

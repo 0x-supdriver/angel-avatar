@@ -199,11 +199,15 @@ public final class WorldCapabilities {
             Level level = player.level();
             if (!GameInteractionHelper.isWithinBlockReach(player, pos)) {
                 level.destroyBlockProgress(player.getId(), pos, -1);
+                // P14：中途超距不是"完成"
+                task.markFailed("out_of_reach: 目标方块已超出 4.5 格触及距离");
                 return true;
             }
             BlockState state = level.getBlockState(pos);
             if (state.isAir() || state.getDestroySpeed(level, pos) < 0.0F) {
                 level.destroyBlockProgress(player.getId(), pos, -1);
+                // P14：方块在中途被别人挖掉/变成不可破坏，不能记 completed
+                task.markFailed("block_lost: 目标方块已被移除或变为不可破坏");
                 return true;
             }
             HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
@@ -299,11 +303,17 @@ public final class WorldCapabilities {
                 return true;
             }
             Level level = player.level();
-            if (!GameInteractionHelper.isWithinBlockReach(player, pos) || !level.getBlockState(pos).canBeReplaced()) {
+            if (!GameInteractionHelper.isWithinBlockReach(player, pos)) {
+                task.markFailed("out_of_reach: 目标位置已超出 4.5 格触及距离");
+                return true;
+            }
+            if (!level.getBlockState(pos).canBeReplaced()) {
+                task.markFailed("blocked: 目标位置已被其他方块占用");
                 return true;
             }
             var supportOpt = RealisticBlockHelper.findSupportFace(level, pos);
             if (supportOpt.isEmpty()) {
+                task.markFailed("no_support: 目标位置失去相邻支撑面");
                 return true;
             }
             Vec3 hitLoc = supportOpt.get().hitLocation();
@@ -481,20 +491,20 @@ public final class WorldCapabilities {
             // P11：只允许箱子/木桶；漏斗、发射器、酿酒台、熔炉等一律拒绝，避免直写绕过保护
             if (!(be instanceof net.minecraft.world.level.block.entity.ChestBlockEntity)
                     && !(be instanceof net.minecraft.world.level.block.entity.BarrelBlockEntity)) {
-                return CapabilityResult.failed("目标位置不是箱子或木桶（漏斗/发射器/熔炉等容器不允许直写）。");
+                return CapabilityResult.failed("不支持该容器：仅允许箱子或木桶，漏斗/发射器/熔炉等不允许直写。");
             }
             if (!(be instanceof net.minecraft.world.Container container)) {
-                return CapabilityResult.failed("目标容器不可用。");
+                return CapabilityResult.failed("不可用：目标容器类型不受支持。");
             }
             if (!container.stillValid(player)) {
-                return CapabilityResult.failed("目标容器已失效或被破坏。");
+                return CapabilityResult.failed("不可用：目标容器已失效或被破坏。");
             }
             if (be instanceof net.minecraft.world.level.block.entity.BaseContainerBlockEntity lockable
                     && !lockable.canOpen(player)) {
-                return CapabilityResult.failed("目标容器被锁（lock）或假人无权打开。");
+                return CapabilityResult.failed("不可用：目标容器被锁（lock）或假人无权打开。");
             }
             if (!player.mayInteract(player.level(), pos)) {
-                return CapabilityResult.failed("当前无权与该容器交互（可能受领地/保护限制）。");
+                return CapabilityResult.failed("不可用：当前无权与该容器交互（可能受领地/保护限制）。");
             }
             if (be instanceof net.minecraft.world.RandomizableContainer lootContainer) {
                 // 首次交互未开启过的地牢/村庄等战利品箱时先触发战利品表生成，避免误判为空箱
@@ -603,7 +613,7 @@ public final class WorldCapabilities {
         }
         var be = player.level().getBlockEntity(pos);
         if (!(be instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity furnace)) {
-            return CapabilityResult.failed("目标位置不是熔炉/高炉/烟熏炉。");
+            return CapabilityResult.failed("不支持：目标位置不是熔炉/高炉/烟熏炉。");
         }
         String action = String.valueOf(args.get("action")).trim().toLowerCase();
         // P11：熔炉写入（放/取）属于容器改动，受 allow_world_modify 约束；inspect 只读始终允许

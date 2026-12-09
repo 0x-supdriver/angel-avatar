@@ -167,13 +167,18 @@ public final class AngelAvatarCommands {
 
     /** 直接向指定 {@link CapabilitySet} 分发指令（便于单元测试不依赖在线实体）。 */
     public static CapabilityResult dispatchTo(AvatarCommand command, CapabilitySet set, AvatarRuntimeContext ctx) {
-        return switch (command.act()) {
+        CapabilityResult result = switch (command.act()) {
             case ACT -> set.executeByAction(command.action(), command.args(), ctx);
             case STOP -> set.stopByAction(command.action(), ctx);
             case ENABLE -> set.setEnabledByAction(command.action(), true, ctx);
             case DISABLE -> set.setEnabledByAction(command.action(), false, ctx);
             case STATUS -> set.statusByAction(command.action(), ctx.gameTime());
         };
+        // P14：没有进入任务生命周期的"即时失败/拒绝"也要给插件侧回执，否则 AI 只看到 RCON 回显
+        if (command.act() == AvatarCommand.Act.ACT && !result.isOk()) {
+            BridgeManager.sendImmediateFailureEvent(set.ownerPlayerId(), command.action(), result.message());
+        }
+        return result;
     }
 
     private static int handleActionCommand(CommandContext<CommandSourceStack> context, String rawArgs) {

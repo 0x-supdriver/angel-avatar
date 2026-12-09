@@ -147,7 +147,13 @@ def run_v12(h):
     h.cmd(f"item replace entity {TARGET} weapon.mainhand with minecraft:diamond_sword 1")
     h.cmd(f"item replace entity {TARGET} weapon.offhand with minecraft:shield 1")
     time.sleep(0.5)
-    q = h.mock.query(AVATAR, "surroundings", {"radius": 8.0}, timeout=8.0)
+    # 刚重连时 mock 侧可能还没登记新连接：重试几次再判 MANUAL
+    q = {}
+    for _ in range(5):
+        q = h.mock.query(AVATAR, "surroundings", {"radius": 8.0}, timeout=8.0)
+        if q.get("ok"):
+            break
+        time.sleep(1.0)
     if not q.get("ok"):
         return manual(f"surroundings 查询失败：{q.get('error')}")
     data = q.get("data") or {}

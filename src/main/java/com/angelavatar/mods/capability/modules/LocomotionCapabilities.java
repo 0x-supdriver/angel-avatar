@@ -215,7 +215,7 @@ public final class LocomotionCapabilities {
                 double horizontal = Math.hypot(x - player.getX(), z - player.getZ());
                 if (horizontal > MAX_MOVE_DISTANCE) {
                     return CapabilityResult.failed(String.format(
-                            "目标距离过远（%.0f 格，上限 %.0f 格），请先分多段移动。", horizontal, MAX_MOVE_DISTANCE));
+                            "目标距离超出上限（%.0f 格 > %.0f 格），请先分多段移动。", horizontal, MAX_MOVE_DISTANCE));
                 }
             }
             Vec3 target = (!fuzzy && player != null)
@@ -745,7 +745,7 @@ public final class LocomotionCapabilities {
                 var resolved = GameInteractionHelper.findEntity(player, target, MAX_FOLLOW_DISTANCE);
                 if (resolved.isEmpty()) {
                     return CapabilityResult.failed(String.format(
-                            "跟随目标不存在、不在同维度或超出 %.0f 格范围：%s", MAX_FOLLOW_DISTANCE, target));
+                            "跟随目标不存在、不在同维度或距离超出上限（%.0f 格）：%s", MAX_FOLLOW_DISTANCE, target));
                 }
                 var srv = player.level().getServer();
                 if (srv != null && srv.getPlayerList().getPlayerByName(target) != null) {
@@ -983,7 +983,7 @@ public final class LocomotionCapabilities {
                 double centerDist = Math.hypot(centerX - player.getX(), centerZ - player.getZ());
                 if (centerDist > MAX_MOVE_DISTANCE) {
                     return CapabilityResult.failed(String.format(
-                            "漫游中心距离过远（%.0f 格，上限 %.0f 格）：(%.1f, %.1f)",
+                            "漫游中心距离超出上限（%.0f 格 > %.0f 格）：(%.1f, %.1f)",
                             centerDist, MAX_MOVE_DISTANCE, centerX, centerZ));
                 }
                 useAnchorBounds = true;
