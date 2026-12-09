@@ -40,6 +40,8 @@ public final class AvatarCoopCoordinator {
     public static final long LEADER_RESET_DECAY_INTERVAL_MS = 120_000L;
     /** 协作系统通知的 {@code sender_name}：模组内硬编码魔数，防止 AI 猜中后在文本里冒充系统。 */
     public static final String COOP_SYSTEM_SENDER_NAME = "协作系统0x1050";
+    /** 协作状态轮询的 {@code sender_name}：同上，独立魔数，不与通知共用。 */
+    public static final String COOP_POLL_SENDER_NAME = "系统0x1051";
 
     private static final class AvatarFenceState {
         int count = 0;
@@ -91,7 +93,8 @@ public final class AvatarCoopCoordinator {
         }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("channel", "system_coop_poll");
-        data.put("sender_name", "系统");
+        // 同 COOP_SYSTEM_SENDER_NAME：硬编码魔数，不给 AI 猜中冒充的机会
+        data.put("sender_name", COOP_POLL_SENDER_NAME);
         data.put("message", "[协作状态轮询] 当前仍处于组队状态"
                 + (goal.isBlank() ? "" : "（目标：" + goal + "）")
                 + "。若任务已完成或不再需要协作，请及时调用 coop(action=end) 退出组队广播。");

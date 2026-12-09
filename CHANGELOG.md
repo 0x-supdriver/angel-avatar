@@ -3,11 +3,11 @@
 ## [1.1.3-beta] - 2026-12-09
 
 > 安全与稳定性修复版本。协议只动两处，都向后兼容、插件不改也能跑：
-> `task_finished` 在被同通道新指令顶掉时给 `status=preempted`，被谁顶掉拼进**已有**的 `reason`
-> （形如 `被 move 抢占`，不新增 `preempted_by` 字段）；`damage` 的无攻击者伤害把 id 映射成
-> `source="环境(窒息)"`（原版机制）或 `source="模组(acid)"`（模组自定义伤害类型），不新增 `damage_type`。
-> 协作通知的 `sender_name` 从 `协作系统` 改成模组内硬编码魔数 `协作系统0x1050`，其余字段不变。
-> 死亡事件、`surroundings` 手持/游戏模式、`active_targets.pos` 一律保持不变。
+> `damage` 的无攻击者伤害把 id 映射成 `source="环境(窒息)"`（原版机制）或 `source="模组(acid)"`
+> （模组自定义伤害类型），不新增 `damage_type`；协作通知与协作状态轮询的 `sender_name` 从
+> 可猜的自然语言改成模组内硬编码魔数（`协作系统0x1050` / `系统0x1051`），其余字段不变。
+> `task_finished` 保持原样（只服务 `follow` 到点唤醒，不因抢占多发事件），
+> 死亡事件、`surroundings` 手持/游戏模式、`active_targets.pos` 同样保持不变。
 
 ### 中文
 
@@ -30,11 +30,11 @@
 
 #### 验收
 - 新增 `V23`（compat 注入）、`V24`（死亡重建）、`V08a`/`V08b`（PvP 近战必修 / 远程可选），套件共 25 条。
-- `V21`（环境伤害 `source` 读成 `环境(窒息)`）与 `V12`（`surroundings` 保留手持装备）已按定稿口径改成正向断言；`V14`（即时失败补发 `task_finished`）仍待协议定稿，暂不作为回归。
+- `V21`（环境伤害 `source` 读成 `环境(窒息)`）与 `V12`（`surroundings` 保留手持装备）已按定稿口径改成正向断言；`V14`（即时失败补发 `task_finished`）按 owner 口径不做，`task_finished` 只保留 `follow` 到点唤醒。
 
 ### English
 
-Security & stability release. **Two backward-compatible wire changes**: `task_finished` now reports `status=preempted` when a new same-channel command tops an older one, with the preemptor folded into the **existing** `reason` field (`被 move 抢占`) instead of a new `preempted_by` field; `damage.source` now renders attacker-less damage as `环境(窒息)` for vanilla mechanics or `模组(acid)` for modded damage types instead of a bare id, with no new `damage_type` field; the coop notice identity became the hardcoded magic `协作系统0x1050` (was a guessable natural-language name). Death events, `surroundings` hand/game-mode fields and `active_targets.pos` are deliberately unchanged. What remains: removed `run_command` (0x03 slot now a read-only `query_blocks`, final decision pending), hardened compat command assembly (validated usernames/names, Brigadier dispatch, config + GUI toggle), `ParamSchema` hardening (`NaN`/`Infinity`/overflow, real `len:` limits, strict scheduler-key whitelist), the bridge auth gate plus frame/queue caps and a non-blocking single-writer sender, death-respawn sanitization on both load and save plus a circuit breaker, world-modify gating, melee-only PvP blocking (projectiles keep friendly fire), externalized `limits.yml`, and creeper-shield reflex log throttling.
+Security & stability release. **Two backward-compatible wire changes**: `damage.source` now renders attacker-less damage as `环境(窒息)` for vanilla mechanics or `模组(acid)` for modded damage types instead of a bare id, with no new `damage_type` field; the coop notice/poll identities became hardcoded magics (`协作系统0x1050` / `系统0x1051`) instead of guessable natural-language names. `task_finished` stays exactly as it was (follow time-out wake-ups only), and death events, `surroundings` hand/game-mode fields and `active_targets.pos` are deliberately unchanged. What remains: removed `run_command` (0x03 slot now a read-only `query_blocks`, final decision pending), hardened compat command assembly (validated usernames/names, Brigadier dispatch, config + GUI toggle), `ParamSchema` hardening (`NaN`/`Infinity`/overflow, real `len:` limits, strict scheduler-key whitelist), the bridge auth gate plus frame/queue caps and a non-blocking single-writer sender, death-respawn sanitization on both load and save plus a circuit breaker, world-modify gating, melee-only PvP blocking (projectiles keep friendly fire), externalized `limits.yml`, and creeper-shield reflex log throttling.
 
 ## [1.1.2-beta] - 2026-12-09
 

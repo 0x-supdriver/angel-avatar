@@ -73,9 +73,7 @@ public final class RuntimeContext {
         if (doneTaskQ.size() >= MAX_DONE_QUEUE_SIZE) {
             doneTaskQ.pollFirst();
         }
-        // 失败与被抢占都要保留原因：前者解释"为什么没做成"，后者解释"被谁顶掉"
-        String compactReason = outcome == CompletedTask.Outcome.FAILED
-                || outcome == CompletedTask.Outcome.PREEMPTED ? reason : "";
+        String compactReason = outcome == CompletedTask.Outcome.FAILED ? reason : "";
         CompletedTask completed = new CompletedTask(actionName, outcome, tick, compactReason);
         doneTaskQ.addLast(completed);
         return completed;
@@ -199,7 +197,7 @@ public final class RuntimeContext {
                 return CapabilityResult.accepted(task.uuid(),
                         "通道 " + capability.channel() + " 忙碌，任务已按顺序入队等待。");
             }
-            cancelRunningTask(conflict, set, ctx, "被同通道新任务抢占", capability.name());
+            cancelRunningTask(conflict, set, ctx, "被同通道新任务抢占");
         } else if (!task.preempt() && hasQueuedChannelTask(capability.channel(), set.registry())) {
             if (!enqueue(task)) {
                 return CapabilityResult.rejected("任务队列已满（上限 " + MAX_QUEUE_SIZE + "），请稍后重试。");
@@ -423,7 +421,7 @@ public final class RuntimeContext {
             }
         }
         for (Task idle : idleTasks) {
-            cancelRunningTask(idle, set, ctx, "被高优先级任务打断", null);
+            cancelRunningTask(idle, set, ctx, "被高优先级任务打断");
         }
     }
 
@@ -453,8 +451,7 @@ public final class RuntimeContext {
         return false;
     }
 
-    private void cancelRunningTask(Task task, CapabilitySet set, AvatarRuntimeContext ctx, String reason,
-                                   String preemptedBy) {
+    private void cancelRunningTask(Task task, CapabilitySet set, AvatarRuntimeContext ctx, String reason) {
         curTaskQ.remove(task);
         Capability cap = set.registry().findById(task.capabilityId()).orElse(null);
         if (cap != null) {
@@ -462,13 +459,7 @@ public final class RuntimeContext {
             finishEntry(set, cap, ctx.gameTime(), false, null);
         }
         task.setState(Task.State.IDLE);
-        if (preemptedBy != null && !preemptedBy.isBlank()) {
-            // P25：谁被顶掉要可观测。只新增 status=preempted，被谁顶掉拼进既有 reason，不新增字段
-            finishAndNotify(cap, task, CompletedTask.Outcome.PREEMPTED, ctx.gameTime(),
-                    "被 " + preemptedBy + " 抢占", set, ctx);
-        } else {
-            finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "", set, ctx);
-        }
+        finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "", set, ctx);
         LOGGER.debug("假人 {} 任务 {} 已取消：{}", set.ownerPlayerId(), task.uuid(), reason);
     }
 

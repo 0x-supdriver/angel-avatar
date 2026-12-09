@@ -275,7 +275,7 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `join` | 真实玩家加入服务器 | `player_name` |
 | `leave` | 真实玩家离开服务器 | `player_name` |
 | `sight_player` | 16 格内真实玩家列表变化/定时触发（受 `telemetry.yml` 控制） | `players` (`string[]`，已排序的玩家名列表) |
-| `task_finished` | 显式开启结束通知的任务进入终态时触发（大部分任务默认静默，仅写入 `runtime.done`；当前已接入 `follow` 的自然超时结束） | `action`, `task_id`, `status` (`completed`/`timeout`/`failed`/`cancelled`/`skipped`/`preempted`), `tick`, 可选 `reason`（`status=preempted` 时为 `被 <动作名> 抢占`）及原语扩展字段（如 `target`、`duration_ticks`、`finish_cause`、`text`） |
+| `task_finished` | 显式开启结束通知的任务进入终态时触发（大部分任务默认静默，仅写入 `runtime.done`；当前已接入 `follow` 的自然超时结束） | `action`, `task_id`, `status` (`completed`/`timeout`/`failed`/`cancelled`/`skipped`), `tick`, 可选 `reason` 及原语扩展字段（如 `target`、`duration_ticks`、`finish_cause`、`text`） |
 
 ### 6.2 状态上报（`c2s` `state_report`）
 

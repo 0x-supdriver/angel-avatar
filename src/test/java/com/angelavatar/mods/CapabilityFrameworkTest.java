@@ -13,7 +13,6 @@ import com.angelavatar.mods.capability.CapabilityId;
 import com.angelavatar.mods.capability.CapabilityRegistry;
 import com.angelavatar.mods.capability.CapabilityResult;
 import com.angelavatar.mods.capability.CapabilitySet;
-import com.angelavatar.mods.capability.CompletedTask;
 import com.angelavatar.mods.capability.ParamSchema;
 import com.angelavatar.mods.capability.Task;
 import com.angelavatar.mods.capability.modules.BuiltinCapabilities;
@@ -378,16 +377,6 @@ public final class CapabilityFrameworkTest {
         assertEq(CapabilityResult.Status.ACCEPTED, set.executeByAction("move_b", Map.of(), ctx).status(), "move_b 抢占 move_a");
         assertEq(1, cancelCount.get(), "move_a 应触发 onCancel");
         assertEq(2, set.runtime().currentTasks().size(), "cur_task_q 仍应为 move_b + look_a 共 2 个任务");
-
-        // P25：被顶掉的任务必须可观测——status=preempted，被谁顶掉拼进既有 reason（不新增字段）
-        CompletedTask preempted = set.runtime().drainCompletedTasks().stream()
-                .filter(t -> "move_a".equals(t.action()))
-                .findFirst().orElseThrow(() -> new AssertionError("move_a 应留下完成态记录"));
-        assertEq(CompletedTask.Outcome.PREEMPTED, preempted.outcome(), "move_a 终态应为 PREEMPTED");
-        assertEq("被 move_b 抢占", preempted.reason(), "抢占者应拼进 reason");
-        assertEq("preempted", preempted.toCompactMap().get("status"), "紧凑态 status 应为 preempted");
-        assertEq("被 move_b 抢占", preempted.toCompactMap().get("reason"),
-                "runtime.done 里也要带 reason，插件不用额外字段");
     }
 
     private static void testNonInterruptibleQueueAndNextTaskLinks() {
