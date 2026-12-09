@@ -20,7 +20,10 @@ import acceptance_chat as ac
 ERROR_RE = re.compile(r"\[(?:Server thread|WorkerMain|modlog)[^\]]*/(?:ERROR|FATAL)\]|Exception|FATAL")
 IGNORE_RE = re.compile(
     r"RCON|Accepting RCON|jline|Terminal|com\.mojang\.brigundy|"
-    r"Failed to save.*(session\.lock)",
+    r"Failed to save.*(session\.lock)|"
+    # 原语组会主动停掉 AI 插件容器（隔离），桥接客户端每 20s 重连一次并以
+    # WARN 记一条 ConnectException；这是测试自造的预期噪音，不是服务器异常。
+    r"AvatarBridgeClient[^\n]*(?:ConnectException|连接 ws://)",
     re.IGNORECASE,
 )
 

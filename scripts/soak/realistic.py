@@ -68,7 +68,8 @@ def _hp(h: "ac.Harness", avatar: str) -> Optional[float]:
 
 def _bridge_online(h: "ac.Harness") -> bool:
     st = h.cmd(f"angela set {A} bridge status") or ""
-    return "CONNECTED" in st
+    # "DISCONNECTED" 含 "CONNECTED" 子串，必须先排掉断开态
+    return "CONNECTED" in st and "DISCONNECTED" not in st
 
 
 def _tell(h: "ac.Harness", avatar: str, text: str) -> str:

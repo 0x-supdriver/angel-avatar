@@ -92,6 +92,12 @@ def _bridge_state() -> str:
         return f"<探测失败: {exc}>"
 
 
+def _is_connected(st: str) -> bool:
+    """桥接是否在线。注意 "DISCONNECTED" 里也含 "CONNECTED" 子串，
+    用裸 `in` 会把断开误判成在线（实机踩过：隔离判断直接失效）。"""
+    return "CONNECTED" in st and "DISCONNECTED" not in st
+
+
 def _ensure_ai(on: bool) -> bool:
     """起停 AI 插件容器并等桥接到位，返回是否达到目标状态。"""
     if not _docker("start" if on else "stop"):
@@ -100,7 +106,7 @@ def _ensure_ai(on: bool) -> bool:
     deadline = time.time() + AI_WAIT_S
     while time.time() < deadline:
         st = _bridge_state()
-        if ("CONNECTED" in st) == on:
+        if _is_connected(st) == on:
             print(f"[soak] 桥接已{want}：{st[:80]}", flush=True)
             return True
         time.sleep(5.0)
@@ -162,7 +168,7 @@ def main() -> int:
     if args.phase == "primitives":
         if args.ai in ("off", "auto") and not _ensure_ai(False):
             print("[soak] ⚠ AI 容器未能停掉，原语结果可能被自发动作污染", flush=True)
-        elif args.ai == "keep" and "CONNECTED" in _bridge_state():
+        elif args.ai == "keep" and _is_connected(_bridge_state()):
             print("[soak] ⚠ 桥接在线：AI 自发动作可能顶掉原语命令（N6 已实证），"
                   "建议 --ai off", flush=True)
         return _run_phase("原语组", prim_keys, args.duration, args.interval,
@@ -186,7 +192,7 @@ def main() -> int:
     if args.ai in ("off", "auto"):
         if not _ensure_ai(False):
             print("[soak] ⚠ AI 容器未能停掉，原语结果可能被自发动作污染", flush=True)
-    elif "CONNECTED" in _bridge_state():
+    elif _is_connected(_bridge_state()):
         print("[soak] ⚠ 桥接在线：AI 自发动作可能顶掉原语命令（N6 已实证），"
               "建议 --ai auto", flush=True)
     code |= _run_phase("原语组", prim_keys, args.duration, args.interval,
