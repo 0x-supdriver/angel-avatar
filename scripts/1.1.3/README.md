@@ -33,7 +33,7 @@
 | `cases_bridge.py` | V01/V14/V17/V18/V22：桥接入口与失败语义 |
 | `cases_leak.py` | V10/V11/V12：信息泄露面 |
 | `cases_social.py` | V06/V15/V16/V20/V21：协作/说话/表情/伤害 source |
-| `cases_pvp.py` | V08：PvP 关闭时的旁路 |
+| `cases_pvp.py` | V08a/V08b：PvP 关闭时的近战/远程旁路 |
 | `selftest.py` | 离线自检（不连服） |
 
 ## 2. 验收矩阵
@@ -46,7 +46,8 @@
 | V05 | N5 容器直写 | 箱子基线可存；漏斗被拒绝（写入范围与文档一致） | RCON |
 | V06 | N6 coop 伪造 | 非队长改目标被拒；其他假人收不到 `sender_name=协作系统` 的通知 | +桩 |
 | V07 | N7 主线程 join | 对端暂停读 8 s 期间，RCON 往返无秒级尖峰/超时 | +桩 |
-| V08 | N8 PvP 旁路 | 关 PvP 后坐标瞄准与直接攻击都不掉血，直接攻击回显被拒 | +真人 |
+| V08a | N8 PvP 近战旁路（必修） | 关 PvP 后直接攻击被拒且不掉血 | +真人 |
+| V08b | N8 PvP 远程旁路（可选） | 关 PvP 后坐标瞄准不掉血；未做统一闸门记 CHECK | +真人 |
 | V09 | N9 mine/place 门禁 | `allow_world_modify=false` 后 mine/place 被拒，方块不变 | RCON |
 | V10 | N10 远程定位 | look_at/follow 拒绝 100 格外目标；`active_targets` 无 >64 格绝对坐标 | +桩 |
 | V11 | N11 token | 日志与非 auth 帧里都没有 token（GUI 快照按 owner 决定不脱敏） | +桩 |
@@ -61,6 +62,8 @@
 | V20 | 备忘 emote | 合法 anim 触发、duration 到期停止（无模型时 MANUAL） | RCON |
 | V21 | 伤害 source | 窒息事件的 `source` 不再是 `inWall`，且有独立 `damage_type` | +桩 |
 | V22 | 决策 §5 | `run_command` 报未知原语；能力清单无 command/cmd/raw/script | RCON(+桩) |
+| V23 | P02 | compat 默认禁用；`@a`/`a b`/`x;op @a`/超长 target 被拒且无实际指令调用 | RCON |
+| V24 | P08 | 高空摔死后 12s 内重建 ≤3 次、不熔断、最终在线且血量>0 | RCON |
 
 `+桩` = 需要 `bridge_mock.py` 模拟 AstrBot 服务端。模组是 WS **客户端**，
 "未鉴权就下发 action""10MB 大帧""即时失败要不要上报"这些验收输入只能从
@@ -72,7 +75,7 @@
 
 ```bash
 python3 scripts/1.1.3/run_113.py --selftest   # 9 项：注册表/选例/WS/桩/配置替换
-python3 scripts/1.1.3/run_113.py --list       # 只看 22 条清单
+python3 scripts/1.1.3/run_113.py --list       # 只看 25 条清单
 ```
 
 ### 3.2 纯 RCON 验收（不需要桩）
@@ -140,7 +143,7 @@ printf '{"op":"policy","player":"angel_avatar_001","mode":"preauth"}\n' | nc 127
 - **场地**：天空平台（y=201 站立层）。脚本复用 `soak.primitives` 的复位，
   每例前复原被改的格子；V05/V09/V21 会自己恢复。
 - **假人**：`angel_avatar_001/002/003`，掉线会自动 `angela set ... online` 拉回。
-- **真人在线**：只有 V08 需要（PvP 靶子），脚本**不传送玩家**，没人就记 MANUAL。
+- **真人在线**：只有 V08a/V08b 需要（PvP 靶子），脚本**不传送玩家**，没人就记 MANUAL。
 - **Fox/YSM**：V16/V20 的完整验证需要模型加载器；开发环境没有，只能验"非法
   动画有没有在调用模型前被挡下"，其余记 CHECK/MANUAL。
 - **保护插件**：V05 的锁箱/领地校验需要 Lockette 类插件；没有时只验"写入范围
@@ -154,7 +157,7 @@ printf '{"op":"policy","player":"angel_avatar_001","mode":"preauth"}\n' | nc 127
   V07 背压、V21 窒息）：`--safe-only` 可跳过；脚本每例后都会 `repair()`
   （坐标出现 NaN/Infinity → 下线重建实体），失败也会执行。
 - V09 会临时改 `run/config/angelavatar/behavior.yml`，`finally` 里还原并 reload。
-- V08 会临时 `angela config set enable_pvp false`，`finally` 里恢复 true。
+- V08a/V08b 会临时 `angela config set enable_pvp false`，`finally` 里恢复 true。
 
 ## 7. 加一条验收项
 

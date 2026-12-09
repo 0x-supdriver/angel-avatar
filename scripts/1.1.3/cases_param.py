@@ -174,6 +174,52 @@ def run_v19(h):
     return ok("未知字段、timeout_ticks 溢出、非布尔 queue 都被拒绝。" + detail, ev)
 
 
+def run_v23(h):
+    """P02：compat 能力默认禁用，且 target/name 注入串必须被强校验拒绝。"""
+    h.mark("v23")
+    ev = []
+    # 1) 默认禁用：即使装了 tpa_anywhere/warputils，也不能直接对 LLM 暴露
+    echo0 = h.fire("tpa_request", 'target="@a"')
+    default_off = core.looks_rejected(echo0)
+    ev.append(f"未启用时 tpa_request 回显={echo0[:70]!r}，默认禁用={default_off}")
+    if not default_off:
+        return bad("compat 能力未默认禁用，装模组即可被 AI 调用（P02 未生效）。" + "；".join(ev), ev)
+
+    # 2) 启用后逐条注入探测：@a / 空格追加参数 / 命令分隔符 / 超长串
+    h.cmd(f"angela set {AVATAR} tpa_request enable")
+    probes = (
+        ("@a 选择器", 'target="@a"'),
+        ("空格追加参数", 'target="a b"'),
+        ("命令分隔符", 'target="x;op @a"'),
+        ("超长 target", f'target={"A" * 40}'),
+    )
+    leaks, no_mod = [], False
+    try:
+        for label, args in probes:
+            echo = h.fire("tpa_request", args)
+            rejected = core.looks_rejected(echo)
+            if not rejected:
+                leaks.append(label)
+            if "未检测到" in (echo or ""):
+                no_mod = True
+            ev.append(f"{label}: 拒绝={rejected} 回显={echo[:70]!r}")
+            time.sleep(0.2)
+    finally:
+        h.cmd(f"angela set {AVATAR} tpa_request disable")
+
+    # 副作用检查：日志里不得出现被拼进去的 tpa 调用
+    hits = h.grep(r"tpahere? |tpaccept|;op ", "v23", DEBUG_LOG)
+    ev.append(f"日志命中的 tpa/分隔符调用={len(hits)} 行")
+    if leaks:
+        return bad(f"注入串被拼进第三方指令通道：{leaks}", ev)
+    if hits:
+        return bad("注入串在日志里形成了实际指令调用。", ev)
+    if no_mod:
+        return weak("注入串全部被拒，但本机没装 tpa_anywhere/warputils，"
+                    "命中的是'未检测到模组'而不是正则校验（装了模组再跑才能判 PASS）。" + "；".join(ev), ev)
+    return ok("compat 默认禁用；@a/空格/分隔符/超长 target 全被拒且无实际指令调用。" + "；".join(ev), ev)
+
+
 CASES = [
     Case("V02", "N2", "NaN/Infinity 参数绕过范围校验",
          ("rcon",),
@@ -201,6 +247,13 @@ CASES = [
          "溢出调度值与非法布尔，而不是原样透传。",
          run_v19,
          fix="validateAndNormalize 拒绝未知键（或只放行 SCHEDULER_KEYS）；start/end/timeout 做范围与溢出检查。"),
+    Case("V23", "P02", "compat 拼命令注入（tpa/warp 的 target/name）",
+         ("rcon",),
+         "compat 能力应默认禁用；启用后 target=@a、a b、x;op @a、超长串都必须被拒绝，"
+         "且日志里不出现被拼进去的 tpa/tpaccept/;op 调用。",
+         run_v23,
+         fix="先解析在线玩家真实 username 再断言字符集；home/warp 名校验 ^[A-Za-z0-9_-]{1,32}$；"
+             "defaultEnabled=false。"),
 ]
 
 core.register(*CASES)

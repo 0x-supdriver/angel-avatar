@@ -20,7 +20,9 @@ public record CompletedTask(
         FAILED,
         CANCELLED,
         TIMEOUT,
-        SKIPPED
+        SKIPPED,
+        /** P25：被同通道新指令顶掉（可观测性回执，不改变抢占策略）。 */
+        PREEMPTED
     }
 
     public CompletedTask {

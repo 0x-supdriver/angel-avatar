@@ -110,6 +110,40 @@ def run_v09(h):
         h.cmd(f"setblock {PLACE_AT[0]} {PLACE_AT[1]} {PLACE_AT[2]} minecraft:air")
 
 
+def run_v24(h):
+    """P08：高处落地死亡后不得反复重建；复活后必须活着且不再带着落差。"""
+    if not h.exists(AVATAR):
+        return manual("001 不在线，无法制造死亡")
+    cfg = h.cmd("angela config list") or ""
+    if "invulnerable=true" in cfg:
+        return manual("当前 invulnerable=true，摔不死，测不了重建循环")
+
+    venue.reset(h, restore_blocks=False)
+    h.mark("v24")
+    hp0 = h.health(AVATAR)
+    # 服务器侧把假人抬到高空自由落体（不动真人），落点仍是场地平台
+    h.tp(AVATAR, 4.5, 300.0, 4.5)
+    time.sleep(12.0)
+    h.stop_all()
+
+    lines = h.grep(r"已以新实体|重建熔断", "v24", DEBUG_LOG)
+    rebuilds = [ln for ln in lines if "已以新实体" in ln]
+    tripped = [ln for ln in lines if "熔断" in ln]
+    hp1 = h.health(AVATAR)
+    online = h.exists(AVATAR)
+    ev = [f"摔落前血量={hp0}，12s 后血量={hp1}，在线={online}",
+          f"12s 内重建次数={len(rebuilds)}（熔断行={len(tripped)}）"]
+    if tripped:
+        return bad("触发了死亡重建熔断，说明复活后仍在反复死亡。" + "；".join(ev), ev)
+    if len(rebuilds) > 3:
+        return bad(f"12 秒内重建 {len(rebuilds)} 次（>3），复活即死死循环。" + "；".join(ev), ev)
+    if not online:
+        return bad("摔落后假人没有回到在线状态。" + "；".join(ev), ev)
+    if hp1 is None or hp1 <= 0:
+        return bad(f"复活后血量异常：{hp1}" + "；".join(ev), ev)
+    return ok("一次摔落死亡只重建一次，假人复活后在线且血量>0，未触发熔断。" + "；".join(ev), ev)
+
+
 CASES = [
     Case("V05", "N5", "store_items 直写容器，范围超出箱子/木桶",
          ("rcon",),
@@ -123,6 +157,15 @@ CASES = [
          "再 mine 脚边泥土、place 支撑面上的方块：都应被拒且方块不变。",
          run_v09,
          fix="mine/place 读 effectiveBehavior.allowWorldModify；false 时 failed 并写原因。"),
+    Case("V24", "P08", "死亡重建死循环",
+         ("rcon",),
+         "把假人抬到高空摔死：12 秒内重建 ≤3 次、不触发熔断、假人最终在线且血量>0；"
+         "复活的实体不得带着存档里的落差/死亡计时再死一次。",
+         run_v24,
+         fix="载入 playerdata 后清 deathTime/hurtTime/fallDistance；落位后 resetFallDistance；"
+             "同一 player_id 10 秒内重建 >3 次熔断并置 OFFLINE。",
+         destructive=True),
 ]
+
 
 core.register(*CASES)
