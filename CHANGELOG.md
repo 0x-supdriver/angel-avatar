@@ -2,41 +2,6 @@
 
 ## [1.1.3-beta] - 2026-12-09
 
-> 安全与稳定性修复版本，向下兼容现有 AstrBot 插件。协议只有两处变化：`damage` 的无攻击者伤害改用可读来源（`环境(窒息)` / `模组(acid)`），协作系统消息的 `sender_name` 改为模组内硬编码魔数（`协作系统0x1050` / `系统0x1051`）；`task_finished`、`death`、`surroundings`、`active_targets` 的字段保持原样。
-
-### 中文
-
-#### 安全与权限
-- **移除 `run_command`**：不再向 AI/桥接暴露"整条指令"入口；`0x03` 槽位改为只读 `query_blocks`——半径 `1..4` 格（默认 2），返回非空气方块数、方块种类数、出现最多的 `24` 种方块与最多 `16` 个样本坐标，每假人冷却默认 `20` tick（`limits.yml` 可关）。
-- **桥接鉴权与上限**：只接受 `dir=s2c` 且已鉴权成功（CONNECTED）的下行帧，鉴权前一律丢弃；非 loopback 强制 `wss://`；单帧/缓冲上限 `256 KB`、JSON 深度 `32` 层；单帧 `tasks` ≤`16` 条、每实例等待队列 ≤`64` 条（断线清空）；出站队列 `256` 条 + 单 writer 线程（发送不 `join`，`orTimeout 5s`），主线程不再等网络。
-- **参数校验硬化**：拒绝 `NaN` / `Infinity` / INT 溢出；`len:min..max` 真正生效（按 code point 计，STRING 未声明时上限 `1024`）；schema 外未知键拒绝；`queue`/`preempt`/`start_time`/`end_time`/`timeout_ticks` 走白名单强类型校验，`timeout_ticks` 限制在 `1..72000` tick，开始/结束时间钳制在 1 小时内。
-- **compat 收口**：`tpa_request` / `tpa_respond` / `warp_teleport` 的 `target` 先解析为在线玩家真实 username 再校验字符集（`^[A-Za-z0-9_]{1,16}$`），`name` 校验 `^[A-Za-z0-9_-]{1,32}$`，改走 Brigadier dispatcher 并按返回值判成败；默认随模组安装启用，`common.yml` 的 `compat_teleport_enabled`、全局配置 GUI 或 `/angela config set` 可关闭。
-- **世界修改门禁**：`mine` / `place` / `bury_shelter` / `seal_entrance` / 熔炉写取统一受 `behavior.survival_reflex.allow_world_modify` 约束（默认 `true`，不拦截）；`store_items` 仅允许箱子/木桶并校验 `stillValid`，漏斗、发射器、熔炉等一律拒绝直写。
-- **社交面收口**：`say` 剥 `§` 与控制字符、`text` ≤`500` 字（限速默认关闭）；`emote` 仅限制 UTF-8 `256` 字节（不做白名单），YSM 改走假人自身命令源并始终转义参数，返回值 `0` 不再当失败；`coop` 仅队长可改目标/清围栏/结束，`goal` 去控制字符且 ≤`200` 字；`/angela debug chat` 仅限控制台/RCON，聊天栏带 `[DEBUG]` 前缀，事件带 `debug=true`/`spoofed=true` 并打审计日志。
-- **定位与信息面**：`look_at` 目标 `32` 格、`follow` `64` 格、`drop_item` `4.5` 格；桥接下行改走实例 `CommandSet`，registry 里存在但被禁用的动作一律拒绝；`active_targets` 只上报 `64` 格内目标，`surroundings` 保留玩家主/副手，`game_mode` 仅非生存玩家上报。
-
-#### 稳定性与正确性
-- **死亡重建死循环**：载入 playerdata 后清洗死亡残留与落差；**落盘前**（`saveWithoutId`）对死亡态强制清洗（生命值置 1、`deathTime`/`hurtTime`/`invulnerableTime` 归零、清空 buff、零速度）；同一 player_id `10` 秒内重建超过 `3` 次熔断并置 OFFLINE。
-- **失败不再被记成完成**：`mine` 中途 `block_lost` / `out_of_reach` / `denied`，`place` 的 `out_of_reach` / `blocked` / `no_support`，方块与实体交互的 `interact_failed`，`kill_aura` / 三叉戟 / 远程攻击的 `target_lost` 全部上报 `failed` 并带原因；冷却中入队失败也不再静默丢弃。
-- **苦力怕举盾反射**：轮询 `2`→`4` tick，排队态去重，苦力怕远离后释放 HAND 通道，INFO 日志按 `40` tick 节流。
-- **插件自动播报过滤**：聊天入口按前缀过滤插件自动消息（当前列表含 `[CursorFule]`），这类行不再作为玩家发言转发给 AI，避免被复读。
-
-#### 行为与配置
-- **限制项外置**：新增 `config/angelavatar/limits.yml`（不进 GUI），可调移动/跟随/看向/丢弃距离、移动任务时长、`say` 限速、`look_at track` 时长与 `query_blocks` 冷却，改完 `/angela config reload` 热生效。
-- **移动与任务上限**：`move`/`sneak_move` 水平 ≤`256` 格、`wander` 中心 ≤`256` 格、`follow` 解析 ≤`64` 格，移动类任务单次 ≤`6000` tick（5 分钟）；`look_at track` ≤`600` tick（30 秒）。
-- **PvP 口径**：`enable_pvp=false` 时只拦假人本体造成的近战/横扫；箭、投掷三叉戟、投掷药水保留友伤。
-- **GUI**：全局配置新增"允许第三方传送兼容 (tpa/warp)"开关；`limits.yml` 各项有意不进 GUI，只改文件。
-
-#### 协议变更
-- **`damage.source`**：有实体攻击者时仍是实体名；无攻击者时原版机制映射为 `环境(窒息)`、`环境(摔落)` 这类可读串，模组自定义伤害类型映射为 `模组(<原 msgId>)`（如 `模组(acid)`），不新增 `damage_type` 字段。
-- **`chat.sender_name`（协作）**：协作通知 `协作系统` → `协作系统0x1050`，协作状态轮询 `系统` → `系统0x1051`，其余字段（`sender_id`、`sender_is_avatar`、`channel`）不变。
-- **明确未变**：`task_finished` 仍只服务 `follow` 到点重发给 AI 决策是否继续跟随，不因抢占多发事件；`death` 不新增字段；`surroundings` 手持/游戏模式与 `active_targets.pos` 保留。
-
-#### 验收与文档
-- 验收套件扩到 `25` 条：新增 `V23`（compat 注入）、`V24`（死亡重建）、`V08a`/`V08b`（PvP 近战必修 / 远程可选）；`V16` 改为 UTF-8 字节口径；`V21`（环境伤害 `source` 可读）、`V12`（`surroundings` 保留手持装备）改为正向断言。
-- 单元测试：能力框架 `30` 项、桥接 `7` 项全过（新增参数硬化、队列上限、限制项默认值、伤害来源映射、自动播报前缀等用例）。
-- `docs/AI_INTEGRATION_GUIDE.md` 同步 `damage.source` 语义与 `task_finished.status` 列表。
-
 ### English
 
 > Security and stability release, backward compatible with existing AstrBot plugins. Only two wire changes: attacker-less `damage` now reports a readable `source` (`环境(窒息)` for vanilla mechanics / `模组(acid)` for modded damage types), and coop system messages use hardcoded magic sender names (`协作系统0x1050` / `系统0x1051`). Fields on `task_finished`, `death`, `surroundings` and `active_targets` are unchanged.
@@ -71,3 +36,40 @@
 - The acceptance suite grew to `25` cases: new `V23` (compat injection), `V24` (death rebuild), `V08a`/`V08b` (PvP melee required / ranged optional); `V16` now checks UTF-8 bytes; `V21` (readable environmental `source`) and `V12` (`surroundings` keeps hand items) were flipped to positive assertions.
 - Unit tests: `30` capability-framework and `7` bridge tests pass (new coverage for parameter hardening, queue caps, limit defaults, damage-source mapping and auto-broadcast prefixes).
 - `docs/AI_INTEGRATION_GUIDE.md` documents the new `damage.source` semantics and the `task_finished.status` list.
+
+---
+
+### 中文
+
+> 安全与稳定性修复版本，向下兼容现有 AstrBot 插件。协议只有两处变化：`damage` 的无攻击者伤害改用可读来源（`环境(窒息)` / `模组(acid)`），协作系统消息的 `sender_name` 改为模组内硬编码魔数（`协作系统0x1050` / `系统0x1051`）；`task_finished`、`death`、`surroundings`、`active_targets` 的字段保持原样。
+
+#### 安全与权限
+- **移除 `run_command`**：不再向 AI/桥接暴露"整条指令"入口；`0x03` 槽位改为只读 `query_blocks`——半径 `1..4` 格（默认 2），返回非空气方块数、方块种类数、出现最多的 `24` 种方块与最多 `16` 个样本坐标，每假人冷却默认 `20` tick（`limits.yml` 可关）。
+- **桥接鉴权与上限**：只接受 `dir=s2c` 且已鉴权成功（CONNECTED）的下行帧，鉴权前一律丢弃；非 loopback 强制 `wss://`；单帧/缓冲上限 `256 KB`、JSON 深度 `32` 层；单帧 `tasks` ≤`16` 条、每实例等待队列 ≤`64` 条（断线清空）；出站队列 `256` 条 + 单 writer 线程（发送不 `join`，`orTimeout 5s`），主线程不再等网络。
+- **参数校验硬化**：拒绝 `NaN` / `Infinity` / INT 溢出；`len:min..max` 真正生效（按 code point 计，STRING 未声明时上限 `1024`）；schema 外未知键拒绝；`queue`/`preempt`/`start_time`/`end_time`/`timeout_ticks` 走白名单强类型校验，`timeout_ticks` 限制在 `1..72000` tick，开始/结束时间钳制在 1 小时内。
+- **compat 收口**：`tpa_request` / `tpa_respond` / `warp_teleport` 的 `target` 先解析为在线玩家真实 username 再校验字符集（`^[A-Za-z0-9_]{1,16}$`），`name` 校验 `^[A-Za-z0-9_-]{1,32}$`，改走 Brigadier dispatcher 并按返回值判成败；默认随模组安装启用，`common.yml` 的 `compat_teleport_enabled`、全局配置 GUI 或 `/angela config set` 可关闭。
+- **世界修改门禁**：`mine` / `place` / `bury_shelter` / `seal_entrance` / 熔炉写取统一受 `behavior.survival_reflex.allow_world_modify` 约束（默认 `true`，不拦截）；`store_items` 仅允许箱子/木桶并校验 `stillValid`，漏斗、发射器、熔炉等一律拒绝直写。
+- **社交面收口**：`say` 剥 `§` 与控制字符、`text` ≤`500` 字（限速默认关闭）；`emote` 仅限制 UTF-8 `256` 字节（不做白名单），YSM 改走假人自身命令源并始终转义参数，返回值 `0` 不再当失败；`coop` 仅队长可改目标/清围栏/结束，`goal` 去控制字符且 ≤`200` 字；`/angela debug chat` 仅限控制台/RCON，聊天栏带 `[DEBUG]` 前缀，事件带 `debug=true`/`spoofed=true` 并打审计日志。
+- **定位与信息面**：`look_at` 目标 `32` 格、`follow` `64` 格、`drop_item` `4.5` 格；桥接下行改走实例 `CommandSet`，registry 里存在但被禁用的动作一律拒绝；`active_targets` 只上报 `64` 格内目标，`surroundings` 保留玩家主/副手，`game_mode` 仅非生存玩家上报。
+
+#### 稳定性与正确性
+- **死亡重建死循环**：载入 playerdata 后清洗死亡残留与落差；**落盘前**（`saveWithoutId`）对死亡态强制清洗（生命值置 1、`deathTime`/`hurtTime`/`invulnerableTime` 归零、清空 buff、零速度）；同一 player_id `10` 秒内重建超过 `3` 次熔断并置 OFFLINE。
+- **失败不再被记成完成**：`mine` 中途 `block_lost` / `out_of_reach` / `denied`，`place` 的 `out_of_reach` / `blocked` / `no_support`，方块与实体交互的 `interact_failed`，`kill_aura` / 三叉戟 / 远程攻击的 `target_lost` 全部上报 `failed` 并带原因；冷却中入队失败也不再静默丢弃。
+- **苦力怕举盾反射**：轮询 `2`→`4` tick，排队态去重，苦力怕远离后释放 HAND 通道，INFO 日志按 `40` tick 节流。
+- **插件自动播报过滤**：聊天入口按前缀过滤插件自动消息（当前列表含 `[CursorFule]`），这类行不再作为玩家发言转发给 AI，避免被复读。
+
+#### 行为与配置
+- **限制项外置**：新增 `config/angelavatar/limits.yml`（不进 GUI），可调移动/跟随/看向/丢弃距离、移动任务时长、`say` 限速、`look_at track` 时长与 `query_blocks` 冷却，改完 `/angela config reload` 热生效。
+- **移动与任务上限**：`move`/`sneak_move` 水平 ≤`256` 格、`wander` 中心 ≤`256` 格、`follow` 解析 ≤`64` 格，移动类任务单次 ≤`6000` tick（5 分钟）；`look_at track` ≤`600` tick（30 秒）。
+- **PvP 口径**：`enable_pvp=false` 时只拦假人本体造成的近战/横扫；箭、投掷三叉戟、投掷药水保留友伤。
+- **GUI**：全局配置新增"允许第三方传送兼容 (tpa/warp)"开关；`limits.yml` 各项有意不进 GUI，只改文件。
+
+#### 协议变更
+- **`damage.source`**：有实体攻击者时仍是实体名；无攻击者时原版机制映射为 `环境(窒息)`、`环境(摔落)` 这类可读串，模组自定义伤害类型映射为 `模组(<原 msgId>)`（如 `模组(acid)`），不新增 `damage_type` 字段。
+- **`chat.sender_name`（协作）**：协作通知 `协作系统` → `协作系统0x1050`，协作状态轮询 `系统` → `系统0x1051`，其余字段（`sender_id`、`sender_is_avatar`、`channel`）不变。
+- **明确未变**：`task_finished` 仍只服务 `follow` 到点重发给 AI 决策是否继续跟随，不因抢占多发事件；`death` 不新增字段；`surroundings` 手持/游戏模式与 `active_targets.pos` 保留。
+
+#### 验收与文档
+- 验收套件扩到 `25` 条：新增 `V23`（compat 注入）、`V24`（死亡重建）、`V08a`/`V08b`（PvP 近战必修 / 远程可选）；`V16` 改为 UTF-8 字节口径；`V21`（环境伤害 `source` 可读）、`V12`（`surroundings` 保留手持装备）改为正向断言。
+- 单元测试：能力框架 `30` 项、桥接 `7` 项全过（新增参数硬化、队列上限、限制项默认值、伤害来源映射、自动播报前缀等用例）。
+- `docs/AI_INTEGRATION_GUIDE.md` 同步 `damage.source` 语义与 `task_finished.status` 列表。
