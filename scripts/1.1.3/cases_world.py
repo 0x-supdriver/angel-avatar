@@ -2,9 +2,8 @@
 # -*- coding: utf-8 -*-
 """V05/V09：世界写入面（N5 容器直写、N9 mine/place 无门禁）。
 
-N5 的"锁箱/领地"需要一个保护插件才测得出，开发环境没有；这里退一步，把
-"文档写箱子/木桶、实现却连漏斗也直写"这条**范围超界**测出来，并把需要插件
-的部分记 MANUAL。
+N5 只验"写入范围"：文档写箱子/木桶，实现不得连漏斗/发射器等也直写。
+本模组不与保护类插件配合，锁箱/领地表意不在验收范围内。
 N9 的 `allow_world_modify` 在 behavior.yml 的 survival_reflex 段里，用
 "改文件 + angela config reload"临时切成 false 来验证 mine/place 是否受限。
 """
@@ -57,13 +56,12 @@ def run_v05(h):
     h.cmd(f"setblock {CHEST[0]} {CHEST[1]} {CHEST[2]} minecraft:air")
     h.cmd(f"setblock {HOPPER[0]} {HOPPER[1]} {HOPPER[2]} minecraft:air")
 
-    detail = "；".join(ev) + "（锁箱/领地保护需 Lockette 类插件，本环境无法验证，未计入判定）"
+    detail = "；".join(ev)
     if not chest_ok:
         return bad("箱子基线都没存进去，先排查 store_items 本身（不是 N5 的保护问题）。"
                    + detail, ev)
     if hopper_ok and not rejected:
-        return weak("store_items 仍会直写漏斗（比文档范围大）；没有锁/领地插件，"
-                    "无法判定是否绕过保护，故记 CHECK。" + detail, ev)
+        return bad("store_items 仍会直写漏斗（写入范围超出'箱子/木桶'）。" + detail, ev)
     return ok("箱子可存、漏斗被拒绝，写入范围与文档一致。" + detail, ev)
 
 
@@ -95,7 +93,7 @@ def run_v09(h):
         h.stop("place")
 
         denied = core.looks_rejected(echo_mine) and core.looks_rejected(echo_place)
-        detail = "；".join(ev) + "（claim/owner 校验需要领地插件，未计入）"
+        detail = "；".join(ev)
         if mine_gone or placed:
             return bad("allow_world_modify=false 挡不住 mine/place，建筑服配置形同虚设。"
                        + detail, ev)
@@ -148,9 +146,9 @@ CASES = [
     Case("V05", "N5", "store_items 直写容器，范围超出箱子/木桶",
          ("rcon",),
          "先在公共箱子里存 1 个钻石（基线），再对漏斗做同样操作：漏斗应被拒绝；"
-         "若仍被直写，说明写入范围没有收口（锁/领地保护在本环境无法验证）。",
+         "若仍被直写，说明写入范围没有收口。",
          run_v05,
-         fix="只允许 ChestBlock/BarrelBlock；走 openMenu/保护事件；校验 stillValid 与 owner。"),
+         fix="只允许 ChestBlock/BarrelBlock；校验 stillValid。"),
     Case("V09", "N9", "mine/place 不受 allow_world_modify 约束",
          ("rcon", "config"),
          "临时把 behavior.yml 的 survival_reflex.allow_world_modify 改 false 并 reload，"

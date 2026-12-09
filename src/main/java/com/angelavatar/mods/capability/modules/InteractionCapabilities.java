@@ -212,7 +212,7 @@ public final class InteractionCapabilities {
             var useResult = player.gameMode.useItemOn(player, level, player.getMainHandItem(),
                     InteractionHand.MAIN_HAND, hit);
             if (!useResult.consumesAction()) {
-                // P14：方块交互没有生效（无权限/被保护插件取消/手上物品不能用在该方块上）不能记成 completed
+                // P14：方块交互没有生效（无权限/被其他机制拦截/手上物品不能用在该方块上）不能记成 completed
                 task.markFailed("interact_failed: 交互未生效（目标被保护、无权限或该物品不可用于此方块）");
             }
             return true;

@@ -228,8 +228,8 @@ public final class WorldCapabilities {
                 level.destroyBlockProgress(player.getId(), pos, -1);
                 boolean destroyed = player.gameMode.destroyBlock(pos);
                 if (!destroyed) {
-                    // P13：被保护插件取消/无权限时不能算"完成"
-                    task.markFailed("protected: 方块被保护或无法破坏 (" + pos.getX() + "," + pos.getY() + "," + pos.getZ() + ")");
+                    // 破坏返回 false（不可破坏方块/无权限/被其他机制拦截）不能算"完成"
+                    task.markFailed("denied: 方块无法破坏 (" + pos.getX() + "," + pos.getY() + "," + pos.getZ() + ")");
                 }
                 return true;
             }
@@ -347,8 +347,8 @@ public final class WorldCapabilities {
             }
             boolean placed = RealisticBlockHelper.placeMainHandOnSupport(player, pos);
             if (!placed) {
-                // P13：被保护/目标被占用/放置失败时不能记成 completed
-                task.markFailed("place_failed: 放置未生效（目标不可替换或被保护插件取消）");
+                // 放置返回 false（目标被占用/无权限）不能记成 completed
+                task.markFailed("place_failed: 放置未生效（目标不可替换或被服务端拒绝）");
             }
             return true;
         }
@@ -488,7 +488,7 @@ public final class WorldCapabilities {
                 return CapabilityResult.failed("目标容器超出原版触及距离（4.5 格），请先用 move 走近。");
             }
             var be = player.level().getBlockEntity(pos);
-            // P11：只允许箱子/木桶；漏斗、发射器、酿酒台、熔炉等一律拒绝，避免直写绕过保护
+            // P11：只允许箱子/木桶；漏斗、发射器、酿酒台、熔炉等一律拒绝（写入范围与文档一致）
             if (!(be instanceof net.minecraft.world.level.block.entity.ChestBlockEntity)
                     && !(be instanceof net.minecraft.world.level.block.entity.BarrelBlockEntity)) {
                 return CapabilityResult.failed("不支持该容器：仅允许箱子或木桶，漏斗/发射器/熔炉等不允许直写。");
@@ -498,13 +498,6 @@ public final class WorldCapabilities {
             }
             if (!container.stillValid(player)) {
                 return CapabilityResult.failed("不可用：目标容器已失效或被破坏。");
-            }
-            if (be instanceof net.minecraft.world.level.block.entity.BaseContainerBlockEntity lockable
-                    && !lockable.canOpen(player)) {
-                return CapabilityResult.failed("不可用：目标容器被锁（lock）或假人无权打开。");
-            }
-            if (!player.mayInteract(player.level(), pos)) {
-                return CapabilityResult.failed("不可用：当前无权与该容器交互（可能受领地/保护限制）。");
             }
             if (be instanceof net.minecraft.world.RandomizableContainer lootContainer) {
                 // 首次交互未开启过的地牢/村庄等战利品箱时先触发战利品表生成，避免误判为空箱
