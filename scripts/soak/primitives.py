@@ -280,6 +280,10 @@ def reset_avatar(h: "ac.Harness"):
         h.cmd(f"angela set {a} stop_all act")
     h.cmd(f"kill @e[type=!minecraft:player,{kill_anchor(40)}]")
     h.cmd(f"kill @e[type=item,{kill_anchor(40)}]")
+    # 游商/羊驼是唯一会绕过 40 格清场范围的"自然来客"（锚点外的商队清不到），
+    # 羊驼会朝假人吐口水掉血，商人也可能挡路。全局清掉，不设距离限制。
+    h.cmd("kill @e[type=minecraft:wandering_trader]")
+    h.cmd("kill @e[type=minecraft:trader_llama]")
     # 站位格与头部格强制清空：任何场景复原失误都不能把假人封在方块里
     # （pillar_up 早期复原把 y=201/202 填成石头，假人持续窒息直到死亡）
     hx, hz = int(X), int(Z)

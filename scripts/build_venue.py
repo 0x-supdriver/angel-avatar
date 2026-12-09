@@ -112,7 +112,13 @@ def main() -> int:
     run(f"setworldspawn {SPAWN_X} {GROUND} {SPAWN_Z}")
     for a in ("angel_avatar_001", "angel_avatar_002", "angel_avatar_003"):
         run(f"spawnpoint {a} {SPAWN_X} {GROUND} {SPAWN_Z}")
-    run("gamerule spawnRadius 0")     # 26.1.2 无此 gamerule，失败仅提示
+    # 关掉自然刷怪：平台本来靠照明+围栏防怪，但游商不受光照限制，实测刷到过
+    # (38,201,28)，羊驼还会吐口水打假人。26.1 的 gamerule 改成 snake_case，
+    # 老版本是 CamelCase，两种都试，失败仅提示（summon 出来的测试怪不受影响）。
+    for rule, val in (("spawn_mobs", "false"), ("spawn_monsters", "false"),
+                      ("spawn_wandering_traders", "false"),
+                      ("doMobSpawning", "false"), ("spawnRadius", "0")):
+        run(f"gamerule {rule} {val}")
 
     # 7. 模组侧配置：假人死亡不掉落。
     # 假人死亡会走实体重建，掉落物散在平台上既可能被别的假人捡走，也会干扰
