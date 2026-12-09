@@ -315,12 +315,16 @@ def run_b2(h: "ac.Harness"):
 def prep_b3(h: "ac.Harness"):
     h.cmd("setblock 4 200 4 minecraft:sand")
     h.cmd("setblock 4 201 4 minecraft:cactus")
-    h.cmd(f"tp {ac.AVATAR} 3.5 201 3.5 0 0")
+    # 起点不能贴仙人掌：原先 (3.5,3.5) 到方块 (4,4) 中心仅 1.41 格，两边
+    # 碰撞箱间隙约 0.23，站定都可能蹭到 1 点伤害（R2 N9 实测 19.0），
+    # 那是起点摆位问题、不是寻路切角，会把用例判成"绕行掉血"。
+    h.cmd(f"tp {ac.AVATAR} 2.5 201 2.5 0 0")
     h.cmd(f"clear {ac.AVATAR}")
     time.sleep(0.3)
 
 
 def run_b3(h: "ac.Harness"):
+    hp0 = h.health(ac.AVATAR)
     ac._move(h, 5.5, 201, 5.5)
     st, el = P.wait_move_done(h)
     p = h.pos(ac.AVATAR)
@@ -329,7 +333,7 @@ def run_b3(h: "ac.Harness"):
           and hp is not None and hp >= 19.5)
     h.cmd("setblock 4 201 4 minecraft:air")
     h.cmd("setblock 4 200 4 minecraft:stone")
-    return ok, (f"终点={h.fmt(p)}，血量={hp}（期望绕过仙人掌，血量仍为 20；"
+    return ok, (f"终点={h.fmt(p)}，血量 {hp0}→{hp}（期望绕过仙人掌、不掉血；"
                 f"状态={st or '?'}，{el:.1f}s）")
 
 
