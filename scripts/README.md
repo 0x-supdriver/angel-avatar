@@ -10,6 +10,7 @@
 | `acceptance_chat.py` | 客户端验收用例 + RCON 客户端 + 日志解析基建 | **被 soak 复用，不要改** |
 | `soak_test.py` | 长稳（soak）入口：全量原语轮换压测 | 当前主力 |
 | `soak/` | 长稳实现（场景、执行器、监控、离线自检） | 当前主力 |
+| `watch_soak.py` | 只读跟读长稳日志，打印场景结果与进度带（不改测试） | 当前主力 |
 | `build_venue.py` | 搭建天空厚测试平台（含围栏/照明/鱼塘/重生点） | 一次即可，幂等 |
 | `soak_real_plugin.py` | 接真实 AstrBot 插件测响应延迟的稳态压测 | 独立老脚本 |
 | `test_server_v02.py` | v0.2 时的全量/分组测试（RCON + Mock WS） | 历史脚本 |
@@ -93,7 +94,7 @@ nohup python3 scripts/soak_test.py --duration 2 > run/soak_run.log 2>&1 &
 摘要里几个关键指标：
 
 - **CHECK**：脚本判定不正常。常见是回显被拒（冷却/参数）、动作没生效、状态卡 RUNNING。
-- **MANUAL**：环境不具备，不算失败（见第 9 节）。
+- **MANUAL**：环境不具备，不算失败（见第 10 节）。
 - **日志异常**：扫 `run/logs/latest.log` 里的 `ERROR/FATAL/Exception`，已过滤 RCON/jline 噪音。
 - **JVM RSS**：只统计服务端那个 JVM（不是所有 java 进程），报“起→终+增长百分比”，
   超过 +10% 会提示疑似泄漏——判断时要结合轮次数，别只看单轮。
@@ -165,7 +166,39 @@ nohup python3 scripts/soak_test.py --duration 2 > run/soak_run.log 2>&1 &
 前 `docker start` 并等桥接 CONNECTED。容器名/端口变了改 `soak_test.py` 顶部的
 `AI_CONTAINER`；`--ai keep` 则完全不动容器（若此时桥接在线，脚本会打印污染警告）。
 
-## 8. 测试场
+## 8. 实时看进度：`watch_soak.py`（只读，不打断）
+
+长稳一跑 2–4 小时，`tail -f` 原始日志会被逐条断言刷屏，也看不出整体进度。
+`watch_soak.py` 只读 `run/soak_main_*.log`：不连 RCON、不碰容器、不写测试目录，
+随时开随时关都不影响正在跑的那一份。
+
+```bash
+python3 scripts/watch_soak.py                 # 跟读最新日志：每个场景一行 + 30s 一条进度带
+python3 scripts/watch_soak.py --from-start    # 先把已跑完的回放一遍，再跟读
+python3 scripts/watch_soak.py --summary       # 一次性快照，适合脚本/汇报
+python3 scripts/watch_soak.py --every 15 --verbose
+python3 scripts/watch_soak.py --status-file run/soak/watch_status.json
+```
+
+输出长这样：
+
+```
+[14:24:35] R9 ✓ ITRB    interact_block 开门   1.6s
+[14:24:35] R9 ✋ EMOTE   无模型环境（…），需要 Fox/YSM 后人工确认   1.7s
+── 已跑 01:24:27/2.00h  第9轮  当前 R9▸COOPF（0s）  ✓723 ✗0 ✋32  8.8/分  预计 15:01 结束
+```
+
+- `✓ / ✗ / ✋` = PASS / CHECK / MANUAL，CHECK 标红、MANUAL 标黄；PASS 只显示场景标题，
+  加 `--verbose` 才看完整断言明细；
+- 进度带的「已跑 / 预计结束」来自结果 jsonl 第一条记录的时间戳（`[soak]` 行本身没时间戳），
+  阶段起点误差 10 秒内；多阶段（原语组 → 拟真组）会各自记一份；
+- 300 s 没有新结果会提示一次「疑似卡住」，可 `--stall 0` 关掉；
+- 日志被重写/轮转（服务端或长稳重启）自动从头续读，不会漏掉新阶段；
+- 后台常驻：`nohup python3 -u scripts/watch_soak.py > run/soak/watch.log 2>&1 &`
+  之后 `tail -f run/soak/watch.log`；
+- `--status-file` 落一份 JSON（阶段/轮次/当前场景/计数/预计结束），给状态栏或别的脚本读。
+
+## 9. 测试场
 
 `build_venue.py` 搭的是**天空厚平台**，参数与 `soak/primitives.py` 的常量一一对应：
 
@@ -186,7 +219,7 @@ nohup python3 scripts/soak_test.py --duration 2 > run/soak_run.log 2>&1 &
 改了平台尺寸或坐标，**三个地方要同步**：`build_venue.py` 顶部常量、
 `soak/primitives.py` 的 `FLOOR/GROUND/X/Z`、以及 `soak/prim_*.py` 里的道具点位。
 
-## 9. 已知环境限制（这些项会长期显示 MANUAL，不是失败）
+## 10. 已知环境限制（这些项会长期显示 MANUAL，不是失败）
 
 | 场景 | 原因 | 怎么才能真跑 |
 | :--- | :--- | :--- |
@@ -196,14 +229,14 @@ nohup python3 scripts/soak_test.py --duration 2 > run/soak_run.log 2>&1 &
 
 另外 `B4` 用的是**验收原版**（自带 y=318/319 世界顶层场地），不在天空平台上跑，这是有意的。
 
-## 10. 硬约束
+## 11. 硬约束
 
 - **不传送玩家**：脚本只操作假人（`angel_avatar_00x`），碰观看台也是 `tp` 假人。
 - **不自动输入聊天热键**：不在客户端注入 `1`/`2`/`#n`。
 - **不改产品源码**：`src/` 只读；脚本侧发现问题记进 `notes/`，不当场改。
 - **只走 RCON**：所有操作都是 `angela set ...` / 原版指令，不依赖客户端。
 
-## 11. 踩过的坑在哪查
+## 12. 踩过的坑在哪查
 
 改动脚本或排查怪现象前，先扫一眼：
 
