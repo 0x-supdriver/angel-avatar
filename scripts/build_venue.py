@@ -114,7 +114,13 @@ def main() -> int:
         run(f"spawnpoint {a} {SPAWN_X} {GROUND} {SPAWN_Z}")
     run("gamerule spawnRadius 0")     # 26.1.2 无此 gamerule，失败仅提示
 
-    # 7. 验证
+    # 7. 模组侧配置：假人死亡不掉落。
+    # 假人死亡会走实体重建，掉落物散在平台上既可能被别的假人捡走，也会干扰
+    # 后续场景的物品断言（S1 盾牌 2→1、USEIT 食物消耗之类）。这是模组自带
+    # 开关（不是原版 keepInventory）：die() 先保存并清空背包，重建后原样还原。
+    run("angela config set keep_inventory_on_death true")
+
+    # 8. 验证
     if not args.dry_run:
         checks = [
             ("顶层中心", f"execute if block 4 {Y_TOP} 4 minecraft:stone"),
@@ -133,7 +139,7 @@ def main() -> int:
             ok = (r or "").strip() == "Test passed"
             ok_all &= ok
             print(f"[verify] {name}: {'OK' if ok else 'FAIL ' + (r or '')[:60]}")
-        print(f"[venue] 完成，重生点已设为 (4, {GROUND}, 4)，"
+        print(f"[venue] 完成，重生点已设为 ({SPAWN_X}, {GROUND}, {SPAWN_Z})，"
               f"平台 x/z ∈ [{X0},{X1}]，厚 {Y_TOP - Y_BOTTOM + 1} 层")
         return 0 if ok_all else 1
     return 0
