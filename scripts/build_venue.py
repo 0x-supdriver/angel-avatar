@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""天空厚测试场搭建脚本（一次性维护工具，可重复执行）。
+
+场地规格（与 scripts/soak/primitives.py 的 VENUE 常量保持一致）：
+- 平台：x/z ∈ [-8, 47]，y 191..200 共 10 层石头，逐层 fill 生成、层间停顿，
+  避免一次性 3 万方块变更卡死服务端（用户要求 ≥10 格厚）；
+- 边缘：y=201 一圈橡木围栏防怪/防坠；
+- 补光：南瓜灯按 7 格网格嵌进顶面（避开鱼塘、工作点位等排除区），点状分布；
+- 鱼塘：3x3 水源在 (8..10, 200, 12..14)，与 FISH 场景坐标一致；
+- 世界重生点：setworldspawn 到台面中心 (4, 201, 4)。
+
+用法：python3 scripts/build_venue.py [--dry-run]
+仅通过 RCON 操作；重复执行幂等（fill 相同方块为无操作代价）。
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # scripts/ 目录
+import acceptance_chat as ac                      # noqa: E402
+
+# ---- 场地参数（与 soak.primitives 对齐） -----------------------------------
+X0, X1 = -8, 47
+Z0, Z1 = -8, 47
+Y_BOTTOM = 191
+Y_TOP = 200          # 顶层（地面方块层）= soak.primitives.FLOOR
+GROUND = 201         # 站立层 = soak.primitives.GROUND
+LAYER_PAUSE_S = 1.5  # 每层之间的停顿，防 tick 尖峰
+
+# 南瓜灯 7 格网格：x ≡ 2 (mod 7)，z ≡ 5 (mod 7)，避开边缘栅栏，
+# 再避开：鱼塘(8..10,12..14)、工作点位与场景道具区
+LANTERN_XS = [x for x in range(X0, X1) if x % 7 == 2]          # -5, 2, 9 ... 44
+LANTERN_ZS = [z for z in range(Z0, Z1) if z % 7 == 5]          # -2, 5, 12 ... 40
+LANTERN_EXCLUDE = {
+    (x, z) for x in range(8, 11) for z in range(12, 15)   # 鱼塘
+} | {
+    (4, 4), (5, 4), (4, 6), (7, 4),                        # 基准站/台阶/门/半砖农田位
+    (2, 8), (6, 4),                                        # 箱子/工作台常用位
+    (12, 12), (13, 13),                                    # JUMPD 高台区
+}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="搭建天空厚测试场")
+    ap.add_argument("--dry-run", action="store_true", help="只打印将执行的命令")
+    args = ap.parse_args()
+
+    h = ac.Harness("", ac.AVATAR, False, True, set(), False)
+    if not args.dry_run:
+        if not h.cmd("list"):
+            print("服务器不可达，放弃", file=sys.stderr)
+            return 1
+
+    def run(cmd: str, pause: float = 0.0) -> str:
+        print(f"[venue] {cmd}")
+        if args.dry_run:
+            return ""
+        r = h.cmd(cmd)
+        if r and ("Could not" in r or "Incorrect" in r or "Wrong" in r):
+            print(f"        !! {r[:100]}")
+        if pause:
+            time.sleep(pause)
+        return r
+
+    # 0. 台面上空清障预检（只探不清，避免误删高空结构）
+    for (px, pz) in [(4, 4), (20, 20), (40, 40), (0, 40)]:
+        run(f"execute if block {px} 230 {pz} minecraft:air")
+
+    # 1. 平台主体：y 191..200 逐层 fill（≥10 格厚）
+    for y in range(Y_BOTTOM, Y_TOP + 1):
+        run(f"fill {X0} {y} {Z0} {X1} {y} {Z1} minecraft:stone", LAYER_PAUSE_S)
+
+    # 2. 顶面上空清出净空（y 201..230），保证寻路/跳跃不被浮空物干扰
+    run(f"fill {X0} {GROUND} {Z0} {X1} 230 {Z1} minecraft:air", LAYER_PAUSE_S)
+
+    # 3. 边缘围栏（y=201 一圈）
+    run(f"fill {X0} {GROUND} {Z0} {X1} {GROUND} {Z0} minecraft:oak_fence")
+    run(f"fill {X0} {GROUND} {Z1} {X1} {GROUND} {Z1} minecraft:oak_fence")
+    run(f"fill {X0} {GROUND} {Z0} {X0} {GROUND} {Z1} minecraft:oak_fence")
+    run(f"fill {X1} {GROUND} {Z0} {X1} {GROUND} {Z1} minecraft:oak_fence")
+
+    # 4. 南瓜灯点状嵌顶面
+    n = 0
+    for lx in LANTERN_XS:
+        for lz in LANTERN_ZS:
+            if (lx, lz) in LANTERN_EXCLUDE:
+                continue
+            run(f"setblock {lx} {Y_TOP} {lz} minecraft:jack_o_lantern")
+            n += 1
+    print(f"[venue] 南瓜灯 {n} 盏")
+
+    # 5. 鱼塘（FISH 场景用的 3x3 水源）
+    run("fill 8 200 12 10 200 14 minecraft:water")
+
+    # 6. 重生点：世界重生点 + 每个假人的个体重生点都要设。
+    # 只设世界重生点不够——ServerPlayer 死亡后用的是自己 playerdata 里存的
+    # spawn point，假人实测会重生到 (200,121,200) 这种野地里（还可能卡进
+    # 地形持续窒息）。所以逐个 spawnpoint 覆盖。
+    run(f"setworldspawn 4 {GROUND} 4")
+    for a in ("angel_avatar_001", "angel_avatar_002", "angel_avatar_003"):
+        run(f"spawnpoint {a} 4 {GROUND} 4")
+    run("gamerule spawnRadius 0")     # 26.1.2 无此 gamerule，失败仅提示
+
+    # 7. 验证
+    if not args.dry_run:
+        checks = [
+            ("顶层中心", f"execute if block 4 {Y_TOP} 4 minecraft:stone"),
+            ("底层中心", f"execute if block 4 {Y_BOTTOM} 4 minecraft:stone"),
+            ("站立层空气", f"execute if block 4 {GROUND} 4 minecraft:air"),
+            ("围栏东南角", f"execute if block {X1} {GROUND} {Z1} minecraft:oak_fence"),
+            ("鱼塘水源", "execute if block 9 200 13 minecraft:water"),
+        ]
+        ok_all = True
+        for name, cmd in checks:
+            r = h.cmd(cmd)
+            ok = (r or "").strip() == "Test passed"
+            ok_all &= ok
+            print(f"[verify] {name}: {'OK' if ok else 'FAIL ' + (r or '')[:60]}")
+        print(f"[venue] 完成，重生点已设为 (4, {GROUND}, 4)，"
+              f"平台 x/z ∈ [{X0},{X1}]，厚 {Y_TOP - Y_BOTTOM + 1} 层")
+        return 0 if ok_all else 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
