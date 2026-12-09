@@ -125,6 +125,27 @@ def _zombie_hp(h: "ac.Harness", tag: str) -> Optional[float]:
     return float(m.group(1)) if m else None
 
 
+_GEAR = (
+    ("weapon.mainhand", "minecraft:iron_sword"),
+    ("armor.head", "minecraft:iron_helmet"),
+    ("armor.chest", "minecraft:iron_chestplate"),
+    ("armor.legs", "minecraft:iron_leggings"),
+    ("armor.feet", "minecraft:iron_boots"),
+)
+
+
+def _equip(h: "ac.Harness", avatars: tuple = ALL) -> None:
+    """把装备真正穿上，而不是 give 塞进背包。
+
+    假人出手用的是主手/护甲槽；`give` 只进背包，AI 不会自己换装，实机表现就是
+    "空手打僵尸"——R4 里 001/003 被两只 RCoop 僵尸反杀 8 次就是这么来的。
+    `keep_inventory_on_death` 已开，死亡重建也会把装备带回来。
+    """
+    for a in avatars:
+        for slot, item in _GEAR:
+            h.cmd(f"item replace entity {a} {slot} with {item} 1")
+
+
 def _park_all(h: "ac.Harness") -> None:
     """把三个假人各自归位、清背包、回血、停任务。"""
     for a in ALL:
@@ -187,6 +208,7 @@ def prep_r2(h: "ac.Harness"):
     h.cmd("angela config set enable_pvp false")
     _zombie(h, 9.5, 4.5, "RZOMB_A", "RZombieA")
     h.cmd(f"tp {A} 4.5 201 4.5 0 0")
+    _equip(h, (A,))
     time.sleep(0.4)
 
 
@@ -215,8 +237,8 @@ def prep_r3(h: "ac.Harness"):
     for a, (x, z) in ((A, (4.5, 4.5)), (B, (7.5, 4.5))):
         h.cmd(f"tp {a} {x} 201 {z} 0 0")
         h.cmd(f"clear {a}")
-        h.cmd(f"give {a} minecraft:iron_sword 1")
         h.cmd(f"effect give {a} minecraft:instant_health 1 10 true")
+    _equip(h, (A, B))
     h.cmd(f"tp {C} 40.5 201 40.5 0 0")
     time.sleep(0.5)
 
@@ -260,6 +282,7 @@ def prep_r4(h: "ac.Harness"):
     _zombie(h, 10.5, 12.5, "RCOOP_2", "RCoop2")
     h.cmd(f"tp {A} 5.5 201 4.5 0 0")
     h.cmd(f"tp {C} 10.5 201 4.5 0 0")
+    _equip(h, (A, C))
     time.sleep(0.4)
 
 
@@ -325,6 +348,7 @@ def prep_r6(h: "ac.Harness"):
     for i, x in enumerate((12.5, 16.5, 20.5), start=1):
         _zombie(h, x, 12.5, f"RSTOP_{i}", f"RStop{i}")
     h.cmd(f"tp {A} 4.5 201 4.5 0 0")
+    _equip(h, (A,))
     time.sleep(0.4)
 
 
@@ -372,6 +396,7 @@ def prep_r7(h: "ac.Harness"):
     _park_all(h)
     h.cmd("kill @e[type=minecraft:zombie]")
     h.cmd("angela config set enable_pvp false")
+    _equip(h)
 
 
 def run_r7(h: "ac.Harness"):

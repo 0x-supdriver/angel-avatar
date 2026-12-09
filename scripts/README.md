@@ -159,6 +159,11 @@ nohup python3 scripts/soak_test.py --duration 2 > run/soak_run.log 2>&1 &
 10~50 秒内会自己走位或开打。桥接未连接时 R 组一律记 MANUAL，不记 CHECK，
 避免把“没装插件”记成产品 bug。
 
+**战斗类用例要先穿装备**：`realistic.py` 的 `_equip()` 用
+`item replace entity <a> weapon.mainhand …` 把铁剑和整套铁甲**穿上**，而不是
+`give` 塞背包——假人出手读的是主手/护甲槽，`give` 之后它仍是空手，R4 里就是
+这么被两只僵尸反杀 8 次的。`keep_inventory_on_death` 打开后死亡重建也会把装备带回来。
+
 **为什么原语组要把 AI 停掉**：AI 会自发响应受伤事件并抢占同一个假人。实证是
 `N6`——假人被仙人掌扎了一下后，插件自己下了一条 `move (10,201,4.5)`，把场景
 正在执行的 `move (5,201,4)` 顶掉，终点停在 `(10.47,201,4.50)`，被断言误判成
