@@ -271,6 +271,16 @@ public final class GameInteractionHelper {
      * 按玩家名或实体 UUID 在服务端查找目标实体（优先匹配在线玩家，再查当前维度实体）。
      */
     public static Optional<Entity> findEntity(AngelFakePlayer self, String identifier) {
+        return findEntity(self, identifier, Double.MAX_VALUE);
+    }
+
+    /**
+     * 按名字/UUID/显示名解析同维度实体，并要求与假人的距离不超过 {@code maxDistance}（N10/P18）。
+     *
+     * <p>没有距离上限时，{@code look_at}/{@code follow} 等于跨墙远程雷达：目标解析只要求同维度，
+     * 任意远处的实体都能被"看到"。调用方应传入自己的交互 reach。
+     */
+    public static Optional<Entity> findEntity(AngelFakePlayer self, String identifier, double maxDistance) {
         if (self == null || identifier == null || identifier.isBlank()) {
             return Optional.empty();
         }
@@ -278,14 +288,15 @@ public final class GameInteractionHelper {
         var server = self.level().getServer();
         if (server != null) {
             ServerPlayer byName = server.getPlayerList().getPlayerByName(trimmed);
-            if (byName != null && byName != self && byName.level() == self.level()) {
+            if (byName != null && byName != self && byName.level() == self.level()
+                    && self.distanceTo(byName) <= maxDistance) {
                 return Optional.of(byName);
             }
         }
         try {
             UUID uuid = UUID.fromString(trimmed);
             Entity entity = self.level().getEntity(uuid);
-            if (entity != null && entity != self) {
+            if (entity != null && entity != self && self.distanceTo(entity) <= maxDistance) {
                 return Optional.of(entity);
             }
         } catch (IllegalArgumentException ignored) {
@@ -293,7 +304,8 @@ public final class GameInteractionHelper {
         }
         // 在当前维度按显示名兜底查找附近实体
         for (Entity entity : self.level().getAllEntities()) {
-            if (entity != self && trimmed.equalsIgnoreCase(entity.getName().getString())) {
+            if (entity != self && trimmed.equalsIgnoreCase(entity.getName().getString())
+                    && self.distanceTo(entity) <= maxDistance) {
                 return Optional.of(entity);
             }
         }

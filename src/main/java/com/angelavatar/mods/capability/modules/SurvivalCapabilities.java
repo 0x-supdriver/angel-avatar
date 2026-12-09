@@ -49,6 +49,11 @@ public final class SurvivalCapabilities {
     private SurvivalCapabilities() {
     }
 
+    /** P13：保命类世界修改（挖三填一/堵洞）同样受 behavior.allow_world_modify 约束。 */
+    private static boolean worldModifyAllowed(AngelFakePlayer player) {
+        return com.angelavatar.mods.config.AvatarConfig.effectiveBehavior(player.getPlayerId()).allowWorldModify();
+    }
+
     public static void registerAll(CapabilityRegistry registry) {
         registry.register(new Capability(
                 BURY_SHELTER,
@@ -134,6 +139,9 @@ public final class SurvivalCapabilities {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player == null) {
                 return CapabilityResult.failed("假人未上线。");
+            }
+            if (!worldModifyAllowed(player)) {
+                return CapabilityResult.failed("已禁用修改地形（allow_world_modify=false），拒绝挖三填一。");
             }
             Level level = player.level();
             if (findSolidBlockSlot(player) < 0) {
@@ -264,6 +272,9 @@ public final class SurvivalCapabilities {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player == null) {
                 return CapabilityResult.failed("假人未上线。");
+            }
+            if (!worldModifyAllowed(player)) {
+                return CapabilityResult.failed("已禁用修改地形（allow_world_modify=false），拒绝堵洞。");
             }
             int maxRange = args.get("max_range") instanceof Number n ? n.intValue() : 4;
             Optional<List<BlockPos>> entranceOpt = findNarrowEntrance(player, maxRange);

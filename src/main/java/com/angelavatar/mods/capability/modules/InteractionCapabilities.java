@@ -209,7 +209,12 @@ public final class InteractionCapabilities {
             Level level = player.level();
             BlockHitResult hit = new BlockHitResult(center, Direction.UP, pos, false);
             player.swing(InteractionHand.MAIN_HAND, true);
-            player.gameMode.useItemOn(player, level, player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+            var useResult = player.gameMode.useItemOn(player, level, player.getMainHandItem(),
+                    InteractionHand.MAIN_HAND, hit);
+            if (!useResult.consumesAction()) {
+                // P14：方块交互没有生效（无权限/被保护插件取消/手上物品不能用在该方块上）不能记成 completed
+                task.markFailed("interact_failed: 交互未生效（目标被保护、无权限或该物品不可用于此方块）");
+            }
             return true;
         }
     }
@@ -232,7 +237,7 @@ public final class InteractionCapabilities {
             return CapabilityResult.failed(String.format("%.1f 格内未找到可交互的实体，请先用 move 走近。", reach));
         }
         player.swing(InteractionHand.MAIN_HAND, true);
-        player.interactOn(chosen, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        var interactResult = player.interactOn(chosen, InteractionHand.MAIN_HAND, Vec3.ZERO);
         // 载具类交互状态兜底：船/矿车等交互后校验 isPassenger，未坐上时尝试 startRiding 兜底并如实反馈
         boolean isVehicleTarget = chosen instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat
                 || chosen instanceof net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
@@ -244,6 +249,10 @@ public final class InteractionCapabilities {
                 return CapabilityResult.failed("已交互载具 " + chosen.getName().getString() + "，但未能成功乘坐。");
             }
             return CapabilityResult.success("已坐上载具 " + chosen.getName().getString() + "。");
+        }
+        if (!interactResult.consumesAction()) {
+            return CapabilityResult.failed("interact_failed: 实体 " + chosen.getName().getString()
+                    + " 对该交互无响应（可能已死亡、被驯服或手上物品不可用）。");
         }
         return CapabilityResult.success("已交互实体 " + chosen.getName().getString() + "。");
     }
@@ -336,6 +345,8 @@ public final class InteractionCapabilities {
                 if (farTarget == null) {
                     player.setSprinting(false);
                     player.setShiftKeyDown(false);
+                    // P14：目标消失/走远必须报 failed，否则 AI 会把"没打到"当成打完了
+                    task.markFailed("target_lost: 目标已死亡、消失或超出 " + (int) AUTO_CHASE_RANGE + " 格");
                     return true;
                 }
                 double dist = player.position().distanceTo(farTarget.position());
@@ -671,6 +682,7 @@ public final class InteractionCapabilities {
                         }
                         return false;
                     } else {
+                        task.markFailed("trident_not_returned: 等待忠诚三叉戟返回超时");
                         return true;
                     }
                 }
@@ -682,12 +694,14 @@ public final class InteractionCapabilities {
                 if (targetName != null && !targetName.isEmpty()) {
                     if (rangedTarget == null) {
                         player.setSprinting(false);
+                        task.markFailed("target_lost: 远程目标已消失或超出搜索范围");
                         return true;
                     }
                     if (!player.hasLineOfSight(rangedTarget)) {
                         Long deadline = task.getState(KEY_LOS_DEADLINE, Long.class);
                         if (deadline != null && ctx.gameTime() >= deadline) {
                             player.setSprinting(false);
+                            task.markFailed("no_line_of_sight: 目标长时间不可见，放弃本发");
                             return true;
                         }
                         var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);

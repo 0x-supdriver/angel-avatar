@@ -38,6 +38,15 @@ public final class WorldCapabilities {
     private WorldCapabilities() {
     }
 
+    /** P13：显式世界修改（mine/place/容器写入）一律受 behavior.allow_world_modify 约束。 */
+    private static boolean worldModifyAllowed(AngelFakePlayer player) {
+        return com.angelavatar.mods.config.AvatarConfig.effectiveBehavior(player.getPlayerId()).allowWorldModify();
+    }
+
+    private static CapabilityResult worldModifyDenied() {
+        return CapabilityResult.failed("已禁用修改地形（allow_world_modify=false），拒绝该世界修改操作。");
+    }
+
     public static void registerAll(CapabilityRegistry registry) {
         registry.register(new Capability(
                 MINE,
@@ -159,6 +168,9 @@ public final class WorldCapabilities {
             if (player == null) {
                 return CapabilityResult.failed("假人未上线。");
             }
+            if (!worldModifyAllowed(player)) {
+                return worldModifyDenied();
+            }
             int x = ((Number) args.get("x")).intValue();
             int y = ((Number) args.get("y")).intValue();
             int z = ((Number) args.get("z")).intValue();
@@ -210,7 +222,11 @@ public final class WorldCapabilities {
             float next = (prev == null ? 0.0F : prev) + step;
             if (next >= 1.0F) {
                 level.destroyBlockProgress(player.getId(), pos, -1);
-                player.gameMode.destroyBlock(pos);
+                boolean destroyed = player.gameMode.destroyBlock(pos);
+                if (!destroyed) {
+                    // P13：被保护插件取消/无权限时不能算"完成"
+                    task.markFailed("protected: 方块被保护或无法破坏 (" + pos.getX() + "," + pos.getY() + "," + pos.getZ() + ")");
+                }
                 return true;
             }
             level.destroyBlockProgress(player.getId(), pos, Math.min(9, (int) (next * 10.0F)));
@@ -248,6 +264,9 @@ public final class WorldCapabilities {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player == null) {
                 return CapabilityResult.failed("假人未上线。");
+            }
+            if (!worldModifyAllowed(player)) {
+                return worldModifyDenied();
             }
             int x = ((Number) args.get("x")).intValue();
             int y = ((Number) args.get("y")).intValue();
@@ -316,7 +335,11 @@ public final class WorldCapabilities {
                 task.putState("place_aim_hold", nextHold);
                 return false;
             }
-            RealisticBlockHelper.placeMainHandOnSupport(player, pos);
+            boolean placed = RealisticBlockHelper.placeMainHandOnSupport(player, pos);
+            if (!placed) {
+                // P13：被保护/目标被占用/放置失败时不能记成 completed
+                task.markFailed("place_failed: 放置未生效（目标不可替换或被保护插件取消）");
+            }
             return true;
         }
 
@@ -455,9 +478,23 @@ public final class WorldCapabilities {
                 return CapabilityResult.failed("目标容器超出原版触及距离（4.5 格），请先用 move 走近。");
             }
             var be = player.level().getBlockEntity(pos);
-            if (!(be instanceof net.minecraft.world.Container container)
-                    || be instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity) {
-                return CapabilityResult.failed("目标位置不是可存入的箱子或木桶（熔炉请使用 use_furnace）。");
+            // P11：只允许箱子/木桶；漏斗、发射器、酿酒台、熔炉等一律拒绝，避免直写绕过保护
+            if (!(be instanceof net.minecraft.world.level.block.entity.ChestBlockEntity)
+                    && !(be instanceof net.minecraft.world.level.block.entity.BarrelBlockEntity)) {
+                return CapabilityResult.failed("目标位置不是箱子或木桶（漏斗/发射器/熔炉等容器不允许直写）。");
+            }
+            if (!(be instanceof net.minecraft.world.Container container)) {
+                return CapabilityResult.failed("目标容器不可用。");
+            }
+            if (!container.stillValid(player)) {
+                return CapabilityResult.failed("目标容器已失效或被破坏。");
+            }
+            if (be instanceof net.minecraft.world.level.block.entity.BaseContainerBlockEntity lockable
+                    && !lockable.canOpen(player)) {
+                return CapabilityResult.failed("目标容器被锁（lock）或假人无权打开。");
+            }
+            if (!player.mayInteract(player.level(), pos)) {
+                return CapabilityResult.failed("当前无权与该容器交互（可能受领地/保护限制）。");
             }
             if (be instanceof net.minecraft.world.RandomizableContainer lootContainer) {
                 // 首次交互未开启过的地牢/村庄等战利品箱时先触发战利品表生成，避免误判为空箱
@@ -569,6 +606,10 @@ public final class WorldCapabilities {
             return CapabilityResult.failed("目标位置不是熔炉/高炉/烟熏炉。");
         }
         String action = String.valueOf(args.get("action")).trim().toLowerCase();
+        // P11：熔炉写入（放/取）属于容器改动，受 allow_world_modify 约束；inspect 只读始终允许
+        if (!"inspect".equals(action) && !worldModifyAllowed(player)) {
+            return CapabilityResult.failed("已禁用修改地形（allow_world_modify=false），熔炉仅允许 inspect。");
+        }
         String query = args.get("item") != null ? String.valueOf(args.get("item")).trim().toLowerCase() : "";
         int reqCount = args.get("count") instanceof Number n ? Math.max(0, n.intValue()) : 0;
 

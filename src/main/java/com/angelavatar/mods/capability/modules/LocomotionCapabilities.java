@@ -38,6 +38,12 @@ public final class LocomotionCapabilities {
     private static final double ARRIVAL_EPSILON = 0.35D;
     private static final double ARRIVAL_Y_TOLERANCE_GROUND = 0.45D;
     private static final double DEFAULT_FUZZY_TOLERANCE = 2.0D;
+    /** P10：单次 move/sneak_move 的最大水平距离，超过直接拒绝（不允许"走过去加载远处区块"）。 */
+    private static final double MAX_MOVE_DISTANCE = 256.0D;
+    /** P10/P18：follow 目标的最大解析距离。 */
+    private static final double MAX_FOLLOW_DISTANCE = 64.0D;
+    /** P10：移动类任务的时长上限（1 小时 = 72000 tick 的一半）。 */
+    private static final int MAX_LOCOMOTION_DURATION_TICKS = 6000;
     private static final int MAX_STUCK_TICKS = 40;
 
     private LocomotionCapabilities() {
@@ -204,6 +210,14 @@ public final class LocomotionCapabilities {
                     ? Math.max(0.5D, Math.min(16.0D, num.doubleValue()))
                     : DEFAULT_FUZZY_TOLERANCE;
             AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null) {
+                // P10：目标距离硬上限，避免一路寻路把远处区块全部加载/生成
+                double horizontal = Math.hypot(x - player.getX(), z - player.getZ());
+                if (horizontal > MAX_MOVE_DISTANCE) {
+                    return CapabilityResult.failed(String.format(
+                            "目标距离过远（%.0f 格，上限 %.0f 格），请先分多段移动。", horizontal, MAX_MOVE_DISTANCE));
+                }
+            }
             Vec3 target = (!fuzzy && player != null)
                     ? resolveGroundTarget(player.level(), x, y, z)
                     : new Vec3(x, y, z);
@@ -720,10 +734,19 @@ public final class LocomotionCapabilities {
             double maxDist = Math.max(minDist + 1.5D, ((Number) args.get("max_dist")).doubleValue());
             boolean sprint = "sprint".equals(args.get("mode"));
             int duration = ((Number) args.get("duration_ticks")).intValue();
+            if (duration > MAX_LOCOMOTION_DURATION_TICKS) {
+                duration = MAX_LOCOMOTION_DURATION_TICKS;
+            }
 
             boolean isPlayerTarget = false;
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
+                // P10/P18：只解析 reach 内的目标；远处目标直接失败，不再"无限追"
+                var resolved = GameInteractionHelper.findEntity(player, target, MAX_FOLLOW_DISTANCE);
+                if (resolved.isEmpty()) {
+                    return CapabilityResult.failed(String.format(
+                            "跟随目标不存在、不在同维度或超出 %.0f 格范围：%s", MAX_FOLLOW_DISTANCE, target));
+                }
                 var srv = player.level().getServer();
                 if (srv != null && srv.getPlayerList().getPlayerByName(target) != null) {
                     isPlayerTarget = true;
@@ -956,6 +979,13 @@ public final class LocomotionCapabilities {
             if (hasCustomCenter) {
                 centerX = ((Number) args.get("center_x")).doubleValue();
                 centerZ = ((Number) args.get("center_z")).doubleValue();
+                // P10：漫游中心同样受距离上限约束，否则半径外的"锚点"会把假人一路拖过去
+                double centerDist = Math.hypot(centerX - player.getX(), centerZ - player.getZ());
+                if (centerDist > MAX_MOVE_DISTANCE) {
+                    return CapabilityResult.failed(String.format(
+                            "漫游中心距离过远（%.0f 格，上限 %.0f 格）：(%.1f, %.1f)",
+                            centerDist, MAX_MOVE_DISTANCE, centerX, centerZ));
+                }
                 useAnchorBounds = true;
             } else if ("home".equals(anchor) && player.getHome() != null) {
                 centerX = player.getHome().x;
@@ -969,7 +999,7 @@ public final class LocomotionCapabilities {
             if (rawDuration == 0) {
                 endTick = 0L; // 无限持续巡回直到被打断
             } else if (rawDuration > 0) {
-                endTick = ctx.gameTime() + rawDuration;
+                endTick = ctx.gameTime() + Math.min(rawDuration, MAX_LOCOMOTION_DURATION_TICKS);
             } else {
                 endTick = useAnchorBounds ? (ctx.gameTime() + 1200L) : (ctx.gameTime() + 200L);
             }
