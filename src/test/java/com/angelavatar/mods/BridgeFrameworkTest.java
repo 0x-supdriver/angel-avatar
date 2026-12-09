@@ -38,7 +38,19 @@ public final class BridgeFrameworkTest {
         testWsAuthRejected();
         testTelemetrySchedulerBackoffIgnoresVolatileClock();
         testDamageSourceEnvironmentMapping();
-        System.out.println("ALL 6 v0.3 BRIDGE FRAMEWORK TESTS PASSED.");
+        testPluginAutoMessagePrefixFilter();
+        System.out.println("ALL 7 v0.3 BRIDGE FRAMEWORK TESTS PASSED.");
+    }
+
+    /** 插件自动播报前缀过滤：只认配置的前缀，真人正常发言不受影响。 */
+    private static void testPluginAutoMessagePrefixFilter() {
+        assertTrue(GameEventForwarder.isPluginAutoMessage("[CursorFule] call. found"),
+                "[CursorFule] 开头的自动消息应被过滤");
+        assertTrue(GameEventForwarder.isPluginAutoMessage("  [CursorFule] x"), "前导空格不应绕过过滤");
+        assertTrue(!GameEventForwarder.isPluginAutoMessage("call. found [CursorFule]"),
+                "前缀不在开头时不过滤（避免误伤真人发言）");
+        assertTrue(!GameEventForwarder.isPluginAutoMessage("你好，CursorFule"), "普通聊天不应被过滤");
+        assertTrue(!GameEventForwarder.isPluginAutoMessage(null), "null 不应被当成自动消息");
     }
 
     /** P16：无攻击者的伤害 source 必须读得懂，且原版机制与模组效果要分得开。 */

@@ -1,6 +1,7 @@
 package com.angelavatar.mods.bridge;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import net.minecraft.world.damagesource.DamageSource;
@@ -25,6 +26,9 @@ import com.angelavatar.mods.entity.AvatarManager;
  */
 public final class GameEventForwarder {
 
+    /** 插件自动播报的固定前缀：这些行不是真人发言，转发给 AI 只会被复读（实测 [CursorFule] call. found）。 */
+    private static final List<String> PLUGIN_AUTO_MESSAGE_PREFIXES = List.of("[CursorFule]");
+
     private final TelemetryScheduler scheduler = new TelemetryScheduler();
     private final Map<java.util.UUID, ShiftBurstTracker> shiftTrackers = new java.util.concurrent.ConcurrentHashMap<>();
     private long tickCounter = 0L;
@@ -47,6 +51,9 @@ public final class GameEventForwarder {
         if (event.getPlayer() instanceof AngelFakePlayer) {
             return; // 过滤假人自身发言，避免回环
         }
+        if (isPluginAutoMessage(event.getRawText())) {
+            return; // 插件自动消息不是玩家在说话，别喂给 AI
+        }
         com.angelavatar.mods.capability.modules.AvatarCoopCoordinator.onHumanChat();
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("sender_name", event.getPlayer().getGameProfile().name());
@@ -55,6 +62,20 @@ public final class GameEventForwarder {
         data.put("text", event.getRawText());
         data.put("channel", "global");
         BridgeManager.broadcastGameEvent("chat", data);
+    }
+
+    /** 聊天文本是否以插件自动播报前缀开头（匹配列表见 {@link #PLUGIN_AUTO_MESSAGE_PREFIXES}）。 */
+    public static boolean isPluginAutoMessage(String text) {
+        if (text == null || text.isEmpty()) {
+            return false;
+        }
+        String trimmed = text.stripLeading();
+        for (String prefix : PLUGIN_AUTO_MESSAGE_PREFIXES) {
+            if (trimmed.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @SubscribeEvent
