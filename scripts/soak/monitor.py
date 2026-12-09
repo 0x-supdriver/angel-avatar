@@ -17,6 +17,8 @@ from typing import Optional
 import acceptance_chat as ac
 
 # 服务端日志里的异常行；忽略我们已知的噪音模式。
+RESPAWN_MARK = "实体重建复活"
+
 ERROR_RE = re.compile(r"\[(?:Server thread|WorkerMain|modlog)[^\]]*/(?:ERROR|FATAL)\]|Exception|FATAL")
 IGNORE_RE = re.compile(
     r"RCON|Accepting RCON|jline|Terminal|com\.mojang\.brigundy|"
@@ -44,8 +46,16 @@ class SoakMonitor(threading.Thread):
         self.tps: Optional[str] = None
         self.tps_cmd: Optional[str] = None
         self._log_offset = 0
+        self.respawn_hits = 0        # "实体重建复活"累计出现次数（复活风暴检测用）
         self._rcon: Optional[ac.RconClient] = None
         self._lock = threading.Lock()
+
+    def take_respawn_burst(self) -> int:
+        """取走自上次调用以来的复活次数，用于识别"死亡→重建→再死"循环。"""
+        with self._lock:
+            n = self.respawn_hits
+            self.respawn_hits = 0
+            return n
 
     # ---- 对外只读快照 ----
     def snapshot(self) -> dict:
@@ -100,6 +110,12 @@ class SoakMonitor(threading.Thread):
         except (OSError, ValueError):
             return
         for line in chunk.splitlines():
+            # 复活风暴计数：假人死亡会走实体重建复活，正常一次就够；
+            # 连续出现几十次说明进了"死亡→重建→再死"的循环（实机踩过，
+            # 见 notes/复活死循环）。这里独立计数，不依赖 ERROR 级别。
+            if RESPAWN_MARK in line:
+                with self._lock:
+                    self.respawn_hits += 1
             if not ERROR_RE.search(line) or IGNORE_RE.search(line):
                 continue
             key = re.sub(r"^\[[^\]]*\]\s*", "", line.strip())[:200]

@@ -285,10 +285,19 @@ def reset_avatar(h: "ac.Harness"):
     hx, hz = int(X), int(Z)
     h.cmd(f"fill {hx} {GROUND} {hz} {hx} {GROUND + 1} {hz} minecraft:air")
     h.cmd(f"setblock {hx} {FLOOR} {hz} minecraft:stone")
+    # 从 B4 的 y=319 顶层场地落地时，tp 会按累计落差结算一次致命摔伤。
+    # 先给全局无敌再搬下来，落地后立刻恢复原值，避免"复位动作本身把假人摔死"
+    # ——死亡会走实体重建复活，实机曾因此触发复活风暴（见 notes）。
+    p = h.pos(ac.AVATAR)
+    high_drop = p is not None and p[1] > GROUND + 8
+    if high_drop:
+        h.cmd("angela config set invulnerable true")
     tp_avatar(h, X, GROUND, Z)
     clear_inventory(h)
     h.cmd(f"effect clear {AVATAR}")
     heal(h)
+    if high_drop:
+        h.cmd("angela config set invulnerable false")
     time.sleep(0.3)
 
 

@@ -127,6 +127,15 @@ class SoakRunner:
             # 骗去追击）。正常路径下场景已自行清理，这里只是幂等补刀。
             self.h.cmd(f"kill @e[type=!minecraft:player,{kill_anchor()}]")
         elapsed = time.time() - t0
+        # 复活风暴熔断：正常死亡一次就重建一次，短窗口内几十次说明进了
+        # "死亡→重建→再死"循环。继续跑只会刷日志、漏实体，直接停下等人。
+        burst = self.monitor.take_respawn_burst()
+        if burst >= 20:
+            msg = (f"检测到复活风暴：{case.key} 之后短窗口内出现 {burst} 次实体重建，"
+                   f"疑似假人死亡复活死循环，已主动停止长稳（详见 notes 与日志）")
+            print(f"[soak] ⚠ {msg}", flush=True)
+            self.fail_details.append(msg)
+            self.stop_flag = True
         self._record(round_no, case, ok, detail, elapsed)
         snap = self.monitor.snapshot()
         print(f"[soak] R{round_no} ◀ [{RESULT_LABEL[ok]}] {case.key} "
