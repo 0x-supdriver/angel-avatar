@@ -2,80 +2,74 @@
 
 ## [1.1.3-beta] - 2026-12-09
 
-> 安全与稳定性修复版本。协议只动两处，都向后兼容、插件不改也能跑：
-> `damage` 的无攻击者伤害把 id 映射成 `source="环境(窒息)"`（原版机制）或 `source="模组(acid)"`
-> （模组自定义伤害类型），不新增 `damage_type`；协作通知与协作状态轮询的 `sender_name` 从
-> 可猜的自然语言改成模组内硬编码魔数（`协作系统0x1050` / `系统0x1051`），其余字段不变。
-> `task_finished` 保持原样（只服务 `follow` 到点唤醒，不因抢占多发事件），
-> 死亡事件、`surroundings` 手持/游戏模式、`active_targets.pos` 同样保持不变。
+> 安全与稳定性修复版本，向下兼容现有 AstrBot 插件。协议只有两处变化：`damage` 的无攻击者伤害改用可读来源（`环境(窒息)` / `模组(acid)`），协作系统消息的 `sender_name` 改为模组内硬编码魔数（`协作系统0x1050` / `系统0x1051`）；`task_finished`、`death`、`surroundings`、`active_targets` 的字段保持原样。
 
 ### 中文
 
-#### 安全（注入面）
-- **移除 `run_command`**：不再向 AI/桥接暴露"整条指令"入口；0x03 槽位改为只读 `query_blocks`（半径 1–4 格，按方块 id 汇总 + 样本坐标，最终去留待拍板）。
-- **compat 收口**：`tpa_request` / `tpa_respond` / `warp_teleport` 的 `target` 先解析为在线玩家真实 username 再断言字符集，`name` 校验 `^[A-Za-z0-9_-]{1,32}$`，改走 Brigadier dispatcher 按返回值判成败；默认随模组启用，`common.yml` 的 `compat_teleport_enabled` 与全局配置 GUI 可一键关闭。
-- **参数校验硬化**：拒绝 `NaN`/`Infinity`/INT 溢出；`len:min..max` 真正生效（按 code point，STRING 兜底 1024）；schema 外未知键拒绝，调度键走白名单强类型校验，时间窗钳制在 1 小时内。
-- **桥接鉴权闸门**：只接受 `dir=s2c` 且已鉴权成功（CONNECTED）的下行帧；非 loopback 强制 `wss://`；单帧/缓冲上限 256 KB、JSON 深度 32，超限断开重连。
-- **三道上限**：单帧 `tasks` ≤16、每实例等待队列 ≤64、断线清空队列。
-- **say / emote / debug chat**：`say` 剥 `§` 与控制字符、`text` ≤500 字，限速默认**关闭**（`limits.yml` 里 `say_rate_limit_max_messages` 设正数才限速）；`emote` 仅限制 UTF-8 256 字节（不做白名单），YSM 改走假人命令源并始终转义参数；`/angela debug chat` 仅限控制台/RCON 并打审计日志。
-- **定位距离**：`look_at` 32 格、`follow` 64 格、`drop_item` 4.5 格；桥接下行改走实例 `CommandSet`，绕过 registry 名字即拒绝。
+#### 安全与权限
+- **移除 `run_command`**：不再向 AI/桥接暴露"整条指令"入口；`0x03` 槽位改为只读 `query_blocks`——半径 `1..4` 格（默认 2），返回非空气方块数、方块种类数、出现最多的 `24` 种方块与最多 `16` 个样本坐标，每假人冷却默认 `20` tick（`limits.yml` 可关）。
+- **桥接鉴权与上限**：只接受 `dir=s2c` 且已鉴权成功（CONNECTED）的下行帧，鉴权前一律丢弃；非 loopback 强制 `wss://`；单帧/缓冲上限 `256 KB`、JSON 深度 `32` 层；单帧 `tasks` ≤`16` 条、每实例等待队列 ≤`64` 条（断线清空）；出站队列 `256` 条 + 单 writer 线程（发送不 `join`，`orTimeout 5s`），主线程不再等网络。
+- **参数校验硬化**：拒绝 `NaN` / `Infinity` / INT 溢出；`len:min..max` 真正生效（按 code point 计，STRING 未声明时上限 `1024`）；schema 外未知键拒绝；`queue`/`preempt`/`start_time`/`end_time`/`timeout_ticks` 走白名单强类型校验，`timeout_ticks` 限制在 `1..72000` tick，开始/结束时间钳制在 1 小时内。
+- **compat 收口**：`tpa_request` / `tpa_respond` / `warp_teleport` 的 `target` 先解析为在线玩家真实 username 再校验字符集（`^[A-Za-z0-9_]{1,16}$`），`name` 校验 `^[A-Za-z0-9_-]{1,32}$`，改走 Brigadier dispatcher 并按返回值判成败；默认随模组安装启用，`common.yml` 的 `compat_teleport_enabled`、全局配置 GUI 或 `/angela config set` 可关闭。
+- **世界修改门禁**：`mine` / `place` / `bury_shelter` / `seal_entrance` / 熔炉写取统一受 `behavior.survival_reflex.allow_world_modify` 约束（默认 `true`，不拦截）；`store_items` 仅允许箱子/木桶并校验 `stillValid`，漏斗、发射器、熔炉等一律拒绝直写。
+- **社交面收口**：`say` 剥 `§` 与控制字符、`text` ≤`500` 字（限速默认关闭）；`emote` 仅限制 UTF-8 `256` 字节（不做白名单），YSM 改走假人自身命令源并始终转义参数，返回值 `0` 不再当失败；`coop` 仅队长可改目标/清围栏/结束，`goal` 去控制字符且 ≤`200` 字；`/angela debug chat` 仅限控制台/RCON，聊天栏带 `[DEBUG]` 前缀，事件带 `debug=true`/`spoofed=true` 并打审计日志。
+- **定位与信息面**：`look_at` 目标 `32` 格、`follow` `64` 格、`drop_item` `4.5` 格；桥接下行改走实例 `CommandSet`，registry 里存在但被禁用的动作一律拒绝；`active_targets` 只上报 `64` 格内目标，`surroundings` 保留玩家主/副手，`game_mode` 仅非生存玩家上报。
 
-#### 稳定性 / 正确性
-- **死亡重建死循环**：载入 playerdata 后清洗死亡残留；**落盘前**（`saveWithoutId`）对死亡态强制清洗（生命值置 1、deathTime/hurtTime/落差归零、清 buff）；同一 player_id 10 秒内重建 >3 次熔断并置 OFFLINE。
-- **主线程不再等网络**：`sendEnvelope` 改为有界队列 + 单 writer 线程（发送 future 不 join，避免对端半关时卡死 writer）。
-- **移动/世界门禁**：`move`/`sneak_move` 水平距离 ≤256 格、`wander` 中心 ≤256 格、移动任务时长 ≤6000 tick；`store_items` 仅箱子/木桶并校验 `stillValid`/`canOpen`/`mayInteract`；`mine`/`place`/`bury_shelter`/`seal_entrance` 统一受 `allow_world_modify` 约束，被取消时记 `failed`。
-- **限制项外置**：新增 `config/angelavatar/limits.yml`（不进 GUI），移动/跟随/看向/丢弃距离、移动任务时长、`say` 限速、`look_at track` 时长、`query_blocks` 冷却均可调，`/angela config reload` 热生效。
-- **PvP**：`enable_pvp=false` 时只拦假人本体造成的近战/横扫；箭、投掷三叉戟、投掷药水保留友伤。
-- **苦力怕举盾反射**：排队态去重、苦力怕远离时释放 HAND 通道、日志 40 tick 节流、轮询 2→4 tick。
+#### 稳定性与正确性
+- **死亡重建死循环**：载入 playerdata 后清洗死亡残留与落差；**落盘前**（`saveWithoutId`）对死亡态强制清洗（生命值置 1、`deathTime`/`hurtTime`/`invulnerableTime` 归零、清空 buff、零速度）；同一 player_id `10` 秒内重建超过 `3` 次熔断并置 OFFLINE。
+- **失败不再被记成完成**：`mine` 中途 `block_lost` / `out_of_reach` / `denied`，`place` 的 `out_of_reach` / `blocked` / `no_support`，方块与实体交互的 `interact_failed`，`kill_aura` / 三叉戟 / 远程攻击的 `target_lost` 全部上报 `failed` 并带原因；冷却中入队失败也不再静默丢弃。
+- **苦力怕举盾反射**：轮询 `2`→`4` tick，排队态去重，苦力怕远离后释放 HAND 通道，INFO 日志按 `40` tick 节流。
+- **插件自动播报过滤**：聊天入口按前缀过滤插件自动消息（当前列表含 `[CursorFule]`），这类行不再作为玩家发言转发给 AI，避免被复读。
 
-#### 验收
-- 新增 `V23`（compat 注入）、`V24`（死亡重建）、`V08a`/`V08b`（PvP 近战必修 / 远程可选），套件共 25 条。
-- `V21`（环境伤害 `source` 读成 `环境(窒息)`）与 `V12`（`surroundings` 保留手持装备）已按定稿口径改成正向断言；`V14`（即时失败补发 `task_finished`）按 owner 口径不做，`task_finished` 只保留 `follow` 到点唤醒。
+#### 行为与配置
+- **限制项外置**：新增 `config/angelavatar/limits.yml`（不进 GUI），可调移动/跟随/看向/丢弃距离、移动任务时长、`say` 限速、`look_at track` 时长与 `query_blocks` 冷却，改完 `/angela config reload` 热生效。
+- **移动与任务上限**：`move`/`sneak_move` 水平 ≤`256` 格、`wander` 中心 ≤`256` 格、`follow` 解析 ≤`64` 格，移动类任务单次 ≤`6000` tick（5 分钟）；`look_at track` ≤`600` tick（30 秒）。
+- **PvP 口径**：`enable_pvp=false` 时只拦假人本体造成的近战/横扫；箭、投掷三叉戟、投掷药水保留友伤。
+- **GUI**：全局配置新增"允许第三方传送兼容 (tpa/warp)"开关；`limits.yml` 各项有意不进 GUI，只改文件。
+
+#### 协议变更
+- **`damage.source`**：有实体攻击者时仍是实体名；无攻击者时原版机制映射为 `环境(窒息)`、`环境(摔落)` 这类可读串，模组自定义伤害类型映射为 `模组(<原 msgId>)`（如 `模组(acid)`），不新增 `damage_type` 字段。
+- **`chat.sender_name`（协作）**：协作通知 `协作系统` → `协作系统0x1050`，协作状态轮询 `系统` → `系统0x1051`，其余字段（`sender_id`、`sender_is_avatar`、`channel`）不变。
+- **明确未变**：`task_finished` 仍只服务 `follow` 到点重发给 AI 决策是否继续跟随，不因抢占多发事件；`death` 不新增字段；`surroundings` 手持/游戏模式与 `active_targets.pos` 保留。
+
+#### 验收与文档
+- 验收套件扩到 `25` 条：新增 `V23`（compat 注入）、`V24`（死亡重建）、`V08a`/`V08b`（PvP 近战必修 / 远程可选）；`V16` 改为 UTF-8 字节口径；`V21`（环境伤害 `source` 可读）、`V12`（`surroundings` 保留手持装备）改为正向断言。
+- 单元测试：能力框架 `30` 项、桥接 `7` 项全过（新增参数硬化、队列上限、限制项默认值、伤害来源映射、自动播报前缀等用例）。
+- `docs/AI_INTEGRATION_GUIDE.md` 同步 `damage.source` 语义与 `task_finished.status` 列表。
+- 待定：`run_command` 是否恢复（当前由 `query_blocks` 暂代）。
 
 ### English
 
-Security & stability release. **Two backward-compatible wire changes**: `damage.source` now renders attacker-less damage as `环境(窒息)` for vanilla mechanics or `模组(acid)` for modded damage types instead of a bare id, with no new `damage_type` field; the coop notice/poll identities became hardcoded magics (`协作系统0x1050` / `系统0x1051`) instead of guessable natural-language names. `task_finished` stays exactly as it was (follow time-out wake-ups only), and death events, `surroundings` hand/game-mode fields and `active_targets.pos` are deliberately unchanged. What remains: removed `run_command` (0x03 slot now a read-only `query_blocks`, final decision pending), hardened compat command assembly (validated usernames/names, Brigadier dispatch, config + GUI toggle), `ParamSchema` hardening (`NaN`/`Infinity`/overflow, real `len:` limits, strict scheduler-key whitelist), the bridge auth gate plus frame/queue caps and a non-blocking single-writer sender, death-respawn sanitization on both load and save plus a circuit breaker, world-modify gating, melee-only PvP blocking (projectiles keep friendly fire), externalized `limits.yml`, and creeper-shield reflex log throttling.
+> Security and stability release, backward compatible with existing AstrBot plugins. Only two wire changes: attacker-less `damage` now reports a readable `source` (`环境(窒息)` for vanilla mechanics / `模组(acid)` for modded damage types), and coop system messages use hardcoded magic sender names (`协作系统0x1050` / `系统0x1051`). Fields on `task_finished`, `death`, `surroundings` and `active_targets` are unchanged.
 
-## [1.1.2-beta] - 2026-12-09
+#### Security & Permissions
+- **`run_command` removed**: the AI/bridge no longer has a "run arbitrary command" entry point. The `0x03` slot is now a read-only `query_blocks` (radius `1..4`, default 2) returning non-air counts, distinct block types, the top `24` types and up to `16` sample offsets, with a per-avatar cooldown of `20` ticks (configurable/disableable in `limits.yml`).
+- **Bridge auth gate and caps**: downstream frames are accepted only when `dir=s2c` and the client is CONNECTED; non-loopback endpoints must use `wss://`; frames/buffers are capped at `256 KB` and JSON nesting at `32`; at most `16` tasks per frame and `64` queued tasks per instance (cleared on disconnect); outbound queue of `256` serviced by a single writer thread that never `join`s the socket (`orTimeout 5s`).
+- **Hardened parameter validation**: `NaN`/`Infinity`/INT overflow rejected; `len:min..max` is now enforced by code point (STRING default cap `1024`); unknown schema keys rejected; scheduler keys (`queue`, `preempt`, `start_time`, `end_time`, `timeout_ticks`) are strictly typed and whitelisted, with `timeout_ticks` in `1..72000` ticks and start/end clamped to one hour.
+- **Compat commands contained**: `target` is resolved to a real online username before charset validation (`^[A-Za-z0-9_]{1,16}$`), `name` must match `^[A-Za-z0-9_-]{1,32}$`, and commands run through the Brigadier dispatcher with the return value checked. Enabled by default when the teleport mod is installed; can be disabled via `common.yml` (`compat_teleport_enabled`), the global config GUI or `/angela config set`.
+- **World-modify gating**: `mine`, `place`, `bury_shelter`, `seal_entrance` and furnace writes honor `behavior.survival_reflex.allow_world_modify` (default `true`, i.e. not blocked); `store_items` only accepts chests/barrels and re-checks `stillValid`, rejecting hoppers, droppers, furnaces and other containers.
+- **Social surface contained**: `say` strips `§` and control characters and caps text at `500` characters (rate limiting off by default); `emote` is limited to `256` UTF-8 bytes (no whitelist), runs through the avatar's own command source with escaped arguments, and a `0` return value is no longer treated as failure; `coop` only lets the leader change the goal/reset the fence/end, with the goal stripped of control characters and capped at `200` characters; `/angela debug chat` is console/RCON only, prefixes `[DEBUG]` in chat, tags events with `debug=true`/`spoofed=true` and writes an audit log.
+- **Locating and telemetry**: `look_at` reach `32` blocks, `follow` `64`, `drop_item` `4.5`; bridge dispatch goes through the per-instance `CommandSet` so disabled actions are rejected even if they exist in the registry; `active_targets` only reports targets within `64` blocks, `surroundings` keeps player main/off-hand items, and `game_mode` is only reported for non-survival players.
 
-### English
+#### Stability & Correctness
+- **Death/respawn loop fixed**: death residue and fall state are sanitized after loading playerdata, and death state is force-sanitized before saving (`saveWithoutId`: health 1, `deathTime`/`hurtTime`/`invulnerableTime` zeroed, effects cleared, motion zeroed). More than `3` rebuilds for the same player_id within `10` seconds trip a breaker and mark the avatar OFFLINE.
+- **Failures are no longer reported as completions**: `mine` reports `block_lost` / `out_of_reach` / `denied`, `place` reports `out_of_reach` / `blocked` / `no_support`, block/entity interaction reports `interact_failed`, and `kill_aura` / trident / ranged attacks report `target_lost`, all as `failed` with a reason. A full queue during cooldown no longer fails silently.
+- **Creeper shield reflex**: polling reduced from `2` to `4` ticks, queued reflexes de-duplicated, the HAND channel released when the creeper leaves, and INFO logging throttled to one line per `40` ticks.
+- **Plugin auto-broadcast filtering**: the chat entry point drops plugin auto messages by prefix (list currently contains `[CursorFule]`) so they are never forwarded as player speech for the AI to repeat.
 
-> Changes in `1.1.2-beta` compared to `1.1.1-beta` (backward-compatible with existing AstrBot plugins; adapt `task_finished` and `kill_player` on the plugin side to enable `follow` timeout wake-ups and player-kill reactions).
+#### Behavior & Configuration
+- **Limits externalized**: new `config/angelavatar/limits.yml` (not exposed in the GUI) tunes move/follow/look/drop distances, movement task duration, `say` rate limiting, `look_at track` duration and the `query_blocks` cooldown; `/angela config reload` applies changes without a restart.
+- **Movement and task caps**: `move`/`sneak_move` horizontal ≤`256` blocks, `wander` center ≤`256` blocks, `follow` resolution ≤`64` blocks, movement tasks ≤`6000` ticks (5 minutes); `look_at track` ≤`600` ticks (30 seconds).
+- **PvP scope**: with `enable_pvp=false` only direct melee/sweep damage from the avatar is blocked; arrows, thrown tridents and thrown potions keep friendly fire.
+- **GUI**: the global config screen gains a "allow third-party teleport compatibility (tpa/warp)" toggle; `limits.yml` is intentionally file-only.
 
-#### New Features
-- **Playful Attack Primitive `kill_aura` (`0x36`)**: Inspired by **月影Yancie** — shouts `rua～杀～戮～光～环～`, spins continuously with smooth client-side head/body lock and a visual `0.2`-block hover, auto-chases targets within 16 blocks, and rapid-clicks melee attacks while respecting vanilla weapon cooldowns, teammates, and `enable_pvp`. Spin speed (`15..165`, default `75°/t`), click interval (`1..10`, default `1` tick), and damage scale (`0.1..1.0`, default `0.5×`) are configurable in `behavior.yml`, per-avatar `overrides.json`, in-game GUI, or per call.
-- **Standalone Shield-Blocking Primitive `shield_block` (`0x54`)**: Lightweight `HAND`-channel action that auto-equips a shield, raises it continuously, and tracks an optional `target` with flat aim (defensive lookup ignores `enable_pvp`); supports `duration_ticks` (`10..200`) and `stop_on_hit`.
-- **Direct `/msg` Whisper Reception**: Avatars now receive `/msg`, `/tell`, `/w`, and `/teammsg` as targeted `chat` events (`channel="whisper"` / `"team"`).
-- **Task Finish & Kill/Death Events**:
-  - Added opt-in `task_finished` reporting, enabled for `follow` natural timeout endings (`finish_cause="timeout"`).
-  - Enriched avatar `death` events with structured killer metadata (`damage_source`, `killer_name`, `killer_type`, `killed_by_player`, etc.) and added a dedicated `kill_player` event when an avatar kills a player or another avatar.
+#### Protocol Changes
+- **`damage.source`**: still the attacker's name when an entity is responsible; otherwise vanilla mechanics render as `环境(窒息)` / `环境(摔落)` and modded damage types as `模组(<msgId>)` (e.g. `模组(acid)`). No new `damage_type` field.
+- **`chat.sender_name` (coop)**: coop notices use `协作系统0x1050` (was `协作系统`) and coop status polls use `系统0x1051` (was `系统`); `sender_id`, `sender_is_avatar` and `channel` are unchanged.
+- **Unchanged on purpose**: `task_finished` still only fires for `follow` time-outs so the AI can decide whether to keep following (no extra events on preemption); `death` gains no fields; `surroundings` hand/game-mode fields and `active_targets.pos` are preserved.
 
-#### Performance & Stability
-- **Hybrid Repair-A\* 3D Pathfinding**: Replaced boxed maps/queues with a flat-array `ThreadLocal` workspace and primitive min-heap (~5× faster under multi-avatar load, near-zero GC); added lookahead obstacle repair and moving-target tail appending (50–70% less main-thread voxel scanning), plus edge-case hardening (danger buffer, corner-cut prevention, complete sneak reset, and clean async task cancellation).
-- **Precision vs. Fuzzy Movement & Accurate Failure Reporting**: Added `coord_mode` (`"ground"` default | `"fuzzy"`) and `tolerance` to `move` / `sneak_move` with proper slab/carpet/farmland stand-height resolution; fixed unreachable overhead-target blind jumping; `move` stuck (40 ticks) and `jump` timeout now report `FAILED` instead of `COMPLETED`; `follow` enforces same-dimension matching and fast-fails within 1s when a followed player logs out or changes dimension.
-- **Follow Telemetry Backoff**: Quantized `active_targets` (`pos`, `dist`, `dy`) to `0.5`-block increments so minor jitter does not block exponential backoff.
-
-#### Documentation
-- Rewrote `docs/MOD_DESCRIPTION.md` (bilingual), removed hardcoded capability counts, added acknowledgements for **Alan Becker** and **月影Yancie**, and added `docs/RELATED_PROJECTS.md`.
-
----
-
-### 中文
-
-> `1.1.2-beta` 相对 `1.1.1-beta` 的版本差异（向下兼容现有 AstrBot 插件；插件侧适配 `task_finished` 与 `kill_player` 事件即可启用 `follow` 超时唤醒与击杀玩家互动）。
-
-#### 新增功能
-- **整活攻击原语 `kill_aura`（杀戮光环，`0x36`）**：灵感来自 B 站 UP 主 **月影Yancie**——发动前公屏大喊 `rua～杀～戮～光～环～`，高速旋转（客户端平滑锁定头身并视觉悬浮 `0.2` 格）、16 格内自动追击并模拟左键连点；严格遵循高版本武器冷却与 `enable_pvp`，不误伤队友。转速（`15..165`，默认 `75°/t`）、点击间隔（`1..10`，默认 `1` tick）与伤害倍率（`0.1..1.0`，默认 `0.5×`）支持在 `behavior.yml`、单假人 `overrides.json`、游戏内 GUI 及单次调用中配置。
-- **独立举盾原语 `shield_block`（`0x54`）**：轻量 `HAND` 通道举盾能力，自动装备副手盾并持续格挡，支持可选 `target` 平视追踪（防御性锁定不受 `enable_pvp` 限制），支持 `duration_ticks`（`10..200`）与 `stop_on_hit`。
-- **支持 `/msg` 私聊接收**：假人现可正常接收 `/msg`、`/tell`、`/w`、`/teammsg` 并上报为定向 `chat` 事件（`channel="whisper"` / `"team"`）。
-- **任务结束与击杀/死亡事件**：
-  - 新增按需上报的 `task_finished` 事件，为 `follow` 自然超时结束启用通知（`finish_cause="timeout"`）。
-  - 为假人 `death` 事件补充结构化击杀来源字段（`damage_source`、`killer_name`、`killer_type`、`killed_by_player` 等），并在假人击杀玩家或其他假人时单独上报 `kill_player` 事件。
-
-#### 性能与稳定性
-- **混合增量 3D 寻路升级（Hybrid Repair-A\*）**：改用扁平数组 `ThreadLocal` 工作区与原生二叉最小堆（多假人并发提速约 5×、大幅降低 GC）；新增前瞻校验、遇障小窗局部绕障与追击尾部续接（主线程快照扫描减少 50%~70%），并加固危险格缓冲、防切角、潜行复位与异步任务清理。
-- **精准/模糊移动与多 tick 失败精准上报**：为 `move` / `sneak_move` 新增 `coord_mode`（默认 `"ground"` / 可选 `"fuzzy"`）与 `tolerance`，正确适配半砖、农田、地毯等非完整方块站立高度；修复高空不可达目标盲跳问题；`move` 卡死（40 tick）与 `jump` 超时改为精准上报 `FAILED`；`follow` 强制同维度匹配，玩家离线或跨维度 1 秒内快速释放。
-- **跟随遥测退避优化**：将 `active_targets`（`pos`、`dist`、`dy`）按 `0.5` 格量化，避免微小抖动阻止遥测退避。
-
-#### 文档更新
-- 重写双语模组介绍 `docs/MOD_DESCRIPTION.md`，清理活跃文档中的硬编码能力数量，补充对 **Alan Becker** 与 **月影Yancie** 的致谢，并新增 `docs/RELATED_PROJECTS.md`。
+#### Verification & Docs
+- The acceptance suite grew to `25` cases: new `V23` (compat injection), `V24` (death rebuild), `V08a`/`V08b` (PvP melee required / ranged optional); `V16` now checks UTF-8 bytes; `V21` (readable environmental `source`) and `V12` (`surroundings` keeps hand items) were flipped to positive assertions.
+- Unit tests: `30` capability-framework and `7` bridge tests pass (new coverage for parameter hardening, queue caps, limit defaults, damage-source mapping and auto-broadcast prefixes).
+- `docs/AI_INTEGRATION_GUIDE.md` documents the new `damage.source` semantics and the `task_finished.status` list.
+- Pending decision: whether to restore `run_command` (currently replaced by `query_blocks`).
