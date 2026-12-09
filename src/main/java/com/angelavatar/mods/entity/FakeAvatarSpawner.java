@@ -1,8 +1,12 @@
 package com.angelavatar.mods.entity;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.slf4j.Logger;
 
@@ -26,6 +30,11 @@ public final class FakeAvatarSpawner {
 
     /** 2D 皮肤账号解析超时；超时按内置占位皮肤处理，不阻断假人生成。 */
     private static final long SKIN_FETCH_TIMEOUT_SECONDS = 10L;
+
+    /** P08：死亡重建熔断窗口（同一 player_id 10 秒内重建超过 3 次即判定死循环）。 */
+    private static final long RESPAWN_WINDOW_MS = 10_000L;
+    private static final int MAX_RESPAWNS_PER_WINDOW = 3;
+    private static final Map<String, Deque<Long>> RESPAWN_TIMESTAMPS = new ConcurrentHashMap<>();
 
     /** 复用单个 HttpClient 实例请求 Mojang 公开皮肤接口，避免每次拉取皮肤都新建线程池。 */
     private static final java.net.http.HttpClient MOJANG_HTTP_CLIENT = java.net.http.HttpClient.newBuilder()
@@ -149,6 +158,7 @@ public final class FakeAvatarSpawner {
         }
 
         fresh.snapTo(pos.x, pos.y, pos.z, yaw, pitch);
+        clearFallState(fresh);
         fresh.setYHeadRot(yaw);
         fresh.setYBodyRot(yaw);
         fresh.setGameMode(GameType.SURVIVAL);
@@ -181,6 +191,15 @@ public final class FakeAvatarSpawner {
         String playerId = deadPlayer.getPlayerId();
         var model = com.angelavatar.mods.config.AvatarConfig.findByPlayerId(playerId);
         if (model == null) {
+            return;
+        }
+        // P08：熔断——同一假人 10 秒内重建超过 3 次说明"复活即死"死循环，停止重建并转人工
+        if (respawnCircuitOpen(playerId)) {
+            AvatarManager.unregister(playerId);
+            server.getPlayerList().remove(deadPlayer);
+            RESPAWN_TIMESTAMPS.remove(playerId);
+            LOGGER.error("假人 {}（player_id={}）触发死亡重建熔断：{} 秒内重建超过 {} 次，已停止复活并置为 OFFLINE，请人工排查死亡原因。",
+                    model.displayName(), playerId, RESPAWN_WINDOW_MS / 1000L, MAX_RESPAWNS_PER_WINDOW);
             return;
         }
         GameProfile profile = deadPlayer.getGameProfile();
@@ -241,6 +260,8 @@ public final class FakeAvatarSpawner {
         } else {
             fresh.snapTo(respawnPos.x, respawnPos.y, respawnPos.z, respawnYaw, respawnPitch);
         }
+        // P08：传送/落位后清零落差，否则 y=319 → y=201 的位移会立即结算摔落伤害
+        clearFallState(fresh);
         fresh.setGameMode(GameType.SURVIVAL);
         fresh.setInvulnerable(com.angelavatar.mods.config.AvatarConfig.settings.invulnerable());
         fresh.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
@@ -384,6 +405,7 @@ public final class FakeAvatarSpawner {
         } else {
             player.snapTo(home.x, home.y, home.z);
         }
+        clearFallState(player);
         player.setGameMode(GameType.SURVIVAL);
         player.setInvulnerable(com.angelavatar.mods.config.AvatarConfig.settings.invulnerable());
         player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(healthLimit);
@@ -417,6 +439,9 @@ public final class FakeAvatarSpawner {
             if (input.isPresent()) {
                 player.load(input.get());
                 loadedExisting = true;
+                // P08：存档里的死亡状态（Health=0 / DeathTime / 落差）绝不允许带进新实体，
+                // 否则新实体下一 tick 立即再死，形成每秒多次重建的死循环
+                sanitizeLoadedLifeState(player);
             }
             net.neoforged.neoforge.event.EventHooks.firePlayerLoadingEvent(
                     player, server.getPlayerList(), player.getStringUUID());
@@ -424,6 +449,43 @@ public final class FakeAvatarSpawner {
             LOGGER.warn("加载假人 {} 历史玩家存档失败，将以初始状态上线：{}", player.getPlayerId(), e.toString());
         }
         return loadedExisting;
+    }
+
+    /**
+     * P08：清理从 playerdata 载入的"死亡残留"：血量 0、死亡动画计时、受击闪红、摔落落差。
+     */
+    private static void sanitizeLoadedLifeState(AngelFakePlayer player) {
+        // 血量由调用方（place / respawnAfterDeath）显式设置为 healthLimit，这里不代填，避免复活后只剩 1 血
+        player.deathTime = 0;
+        player.hurtTime = 0;
+        player.invulnerableTime = 0;
+        clearFallState(player);
+    }
+
+    /** P08：清零摔落落差与竖直下落速度，避免传送/落位后立刻结算摔落伤害。 */
+    private static void clearFallState(AngelFakePlayer player) {
+        player.resetFallDistance();
+        player.fallDistance = 0.0F;
+        Vec3 motion = player.getDeltaMovement();
+        if (motion.y < 0.0D) {
+            player.setDeltaMovement(motion.x, 0.0D, motion.z);
+        }
+    }
+
+    /**
+     * P08：记录本次重建时间并判断是否熔断（同一 player_id 在 {@link #RESPAWN_WINDOW_MS} 内超过
+     * {@link #MAX_RESPAWNS_PER_WINDOW} 次）。
+     */
+    private static boolean respawnCircuitOpen(String playerId) {
+        long now = System.currentTimeMillis();
+        Deque<Long> stamps = RESPAWN_TIMESTAMPS.computeIfAbsent(playerId, k -> new ArrayDeque<>());
+        synchronized (stamps) {
+            while (!stamps.isEmpty() && now - stamps.peekFirst() > RESPAWN_WINDOW_MS) {
+                stamps.pollFirst();
+            }
+            stamps.addLast(now);
+            return stamps.size() > MAX_RESPAWNS_PER_WINDOW;
+        }
     }
 
     /** 构造开启全部 7 处皮肤外层（0x7F：帽子/外套/袖子/裤腿/披风）的客户端信息，确保 2D 皮肤第二层正常渲染。 */
