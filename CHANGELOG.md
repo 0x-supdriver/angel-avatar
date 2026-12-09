@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.1.4-beta] - 2026-12-09
+## [1.1.4-beta] - 2026-12-10
 
 ### English
 
@@ -9,6 +9,7 @@
 #### Fixes
 - **Dedicated-server startup crash fixed**: `snakeyaml` is now embedded in the mod jar via JarJar. On servers that do not provide the library, 1.1.3 crashed during startup with `NoClassDefFoundError: org/yaml/snakeyaml/Yaml` in `TelemetryConfig.loadOrCreate`.
 - **Plaintext `ws://` restored**: the "non-loopback endpoints must use `wss://`" check introduced in 1.1.3 is removed, so LAN endpoints such as `ws://192.168.x.x:6199/` connect again, matching 1.1.2 behavior.
+- **Per-avatar bridge restart**: saving or bringing one avatar online restarts only that avatar's WS client; other avatars' bridge connections are no longer dropped.
 
 ---
 
@@ -19,6 +20,7 @@
 #### 修复
 - **修复专用服务器启动崩溃**：`snakeyaml` 改为通过 JarJar 随 jar 内嵌。1.1.3 在不提供该库的服务器上会于 `TelemetryConfig.loadOrCreate` 抛 `NoClassDefFoundError: org/yaml/snakeyaml/Yaml`，导致服务器无法启动。
 - **恢复明文 `ws://`**：移除 1.1.3 引入的“非 loopback 强制 `wss://`”校验，`ws://192.168.x.x:6199/` 等局域网地址恢复可用，与 1.1.2 行为一致。
+- **单实例桥接重启**：保存并上线/上线单个假人只重启该假人的 WS 连接，不再断开其它假人的桥接。
 
 ## [1.1.3-beta] - 2026-12-09
 

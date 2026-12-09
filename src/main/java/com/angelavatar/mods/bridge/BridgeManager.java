@@ -35,51 +35,73 @@ public final class BridgeManager {
     /** 为所有配置了 {@code astrbot_url} 与 {@code astrbot_id} 的假人启动 WS 客户端。 */
     public static void startAll(MinecraftServer server, List<ModelEntry> models, String modVersion) {
         stopAll();
-        String mcVersion = server.getServerVersion();
         for (ModelEntry model : models) {
-            if (model.astrbotUrl().isEmpty() || model.astrbotId().isEmpty()) {
-                continue;
-            }
-            String token = AvatarConfig.resolveToken(model);
-            String playerId = model.playerId();
-
-            AvatarBridgeClient client = new AvatarBridgeClient(
-                    playerId,
-                    model.astrbotId(),
-                    model.astrbotUrl(),
-                    token,
-                    mcVersion,
-                    modVersion,
-                    () -> supplyOnServerThread(server, () -> AvatarManager.findByPlayerId(playerId)
-                            .map(p -> p.getCapabilitySet().exportEnabledJsonSchema())
-                            .orElse(null)),
-                    () -> supplyOnServerThread(server, () -> AvatarManager.findByPlayerId(playerId)
-                            .map(p -> p.getCapabilitySet().exportRuntimeStateForModel(p.level().getGameTime(), true))
-                            .orElse(null)),
-                    tasks -> server.execute(() -> executeIncomingTasks(playerId, tasks))
-            );
-            client.setQueryHandler((pid, target, params) -> {
-                Map<String, Object> res = supplyOnServerThread(server,
-                        () -> TelemetryCollectors.handleQuery(pid, target, params));
-                if (res == null) {
-                    Map<String, Object> err = new java.util.LinkedHashMap<>();
-                    err.put("ok", false);
-                    err.put("error", "server_thread_timeout");
-                    return err;
-                }
-                return res;
-            });
-            client.setPluginPolicyConsumer(policy -> server.execute(() -> checkPluginPolicyConflicts(server, playerId, policy)));
-            // P07：断线即清空该假人的等待队列，避免重连后执行一堆过期指令
-            client.setDisconnectListener(() -> server.execute(() -> AvatarManager.findByPlayerId(playerId).ifPresent(p -> {
-                int cleared = p.getCapabilitySet().runtime().clearQueuedTasks();
-                if (cleared > 0) {
-                    LOGGER.info("假人 {} 断线，已清空 {} 个排队任务。", playerId, cleared);
-                }
-            })));
-            CLIENTS.put(playerId, client);
-            client.start();
+            startOne(server, model, modVersion);
         }
+    }
+
+    /**
+     * 重启单个假人的 WS 客户端，不影响其它假人。
+     *
+     * <p>「保存并上线 / 上线」只针对一个条目，必须走这里；{@link #startAll} 会先停掉全部连接，
+     * 用它会导致其它假人的桥接被连坐断开。
+     */
+    public static void restartOne(MinecraftServer server, ModelEntry model, String modVersion) {
+        if (model == null) {
+            return;
+        }
+        AvatarBridgeClient old = CLIENTS.remove(model.playerId());
+        if (old != null) {
+            old.stop();
+        }
+        startOne(server, model, modVersion);
+    }
+
+    /** 为单个假人建立并启动 WS 客户端（不触碰其它假人的连接）。 */
+    private static void startOne(MinecraftServer server, ModelEntry model, String modVersion) {
+        if (model.astrbotUrl().isEmpty() || model.astrbotId().isEmpty()) {
+            return;
+        }
+        String mcVersion = server.getServerVersion();
+        String token = AvatarConfig.resolveToken(model);
+        String playerId = model.playerId();
+
+        AvatarBridgeClient client = new AvatarBridgeClient(
+                playerId,
+                model.astrbotId(),
+                model.astrbotUrl(),
+                token,
+                mcVersion,
+                modVersion,
+                () -> supplyOnServerThread(server, () -> AvatarManager.findByPlayerId(playerId)
+                        .map(p -> p.getCapabilitySet().exportEnabledJsonSchema())
+                        .orElse(null)),
+                () -> supplyOnServerThread(server, () -> AvatarManager.findByPlayerId(playerId)
+                        .map(p -> p.getCapabilitySet().exportRuntimeStateForModel(p.level().getGameTime(), true))
+                        .orElse(null)),
+                tasks -> server.execute(() -> executeIncomingTasks(playerId, tasks))
+        );
+        client.setQueryHandler((pid, target, params) -> {
+            Map<String, Object> res = supplyOnServerThread(server,
+                    () -> TelemetryCollectors.handleQuery(pid, target, params));
+            if (res == null) {
+                Map<String, Object> err = new java.util.LinkedHashMap<>();
+                err.put("ok", false);
+                err.put("error", "server_thread_timeout");
+                return err;
+            }
+            return res;
+        });
+        client.setPluginPolicyConsumer(policy -> server.execute(() -> checkPluginPolicyConflicts(server, playerId, policy)));
+        // P07：断线即清空该假人的等待队列，避免重连后执行一堆过期指令
+        client.setDisconnectListener(() -> server.execute(() -> AvatarManager.findByPlayerId(playerId).ifPresent(p -> {
+            int cleared = p.getCapabilitySet().runtime().clearQueuedTasks();
+            if (cleared > 0) {
+                LOGGER.info("假人 {} 断线，已清空 {} 个排队任务。", playerId, cleared);
+            }
+        })));
+        CLIENTS.put(playerId, client);
+        client.start();
     }
 
     public static void stopAll() {

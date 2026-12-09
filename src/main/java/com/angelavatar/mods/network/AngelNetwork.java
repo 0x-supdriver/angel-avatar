@@ -529,7 +529,7 @@ public final class AngelNetwork {
                         boolean bringOnline = SaveConfigPayload.KIND_MODEL_UPSERT.equals(payload.kind());
                         if (bringOnline && server != null) {
                             FakeAvatarSpawner.spawn(server, List.of(entry), AvatarConfig.settings.healthLimit());
-                            BridgeManager.startAll(server, List.of(entry), "1.1.0");
+                            BridgeManager.restartOne(server, entry, "1.1.0");
                         }
                         sp.sendSystemMessage(Component.literal(bringOnline
                                 ? "§a[AngelAvatar] 假人 " + entry.displayName() + " (" + entry.playerId() + ") 已保存并即时生效。"
@@ -547,7 +547,7 @@ public final class AngelNetwork {
                         }
                         if (server != null) {
                             FakeAvatarSpawner.spawn(server, List.of(entry), AvatarConfig.settings.healthLimit());
-                            BridgeManager.startAll(server, List.of(entry), "1.1.0");
+                            BridgeManager.restartOne(server, entry, "1.1.0");
                         }
                         sp.sendSystemMessage(Component.literal("§b[AngelAvatar] 假人 " + entry.displayName() + " (" + pid + ") 正在上线。"));
                         sendSnapshotTo(sp, 3, pid);
