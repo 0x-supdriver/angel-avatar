@@ -59,6 +59,17 @@ public final class GameEventForwarder {
     @SubscribeEvent
     public void onLivingDamagePre(LivingDamageEvent.Pre event) {
         var attacker = event.getSource().getEntity();
+        // P12：PvP 关闭时假人不能对真人造成任何伤害。这里按"伤害事件"统一闸门，
+        // 一处覆盖近战/横扫/箭矢/三叉戟/投掷药水，避免只挡目标选择被坐标瞄准绕过。
+        if (attacker instanceof AngelFakePlayer fakeAttacker
+                && event.getEntity() instanceof net.minecraft.world.entity.player.Player victim
+                && !(victim instanceof AngelFakePlayer)
+                && !AvatarConfig.effectiveEnablePvp(fakeAttacker.getPlayerId())) {
+            if (event.getNewDamage() > 0.0F) {
+                event.setNewDamage(0.0F);
+            }
+            return;
+        }
         if (attacker instanceof AngelFakePlayer fake) {
             Float scale = com.angelavatar.mods.capability.modules.InteractionCapabilities
                     .getActiveKillAuraDamageScale(fake.getUUID());
@@ -80,13 +91,48 @@ public final class GameEventForwarder {
         data.put("food", fake.getFoodData().getFoodLevel());
         data.put("armor", fake.getArmorValue());
         var attacker = event.getSource().getEntity();
-        data.put("source", attacker != null ? attacker.getName().getString() : event.getSource().getMsgId());
+        // P16：source 只表示真实攻击者；环境伤害用独立字段表达，避免 AI 把 inWall/fall 当成人
+        data.put("source", attacker != null ? attacker.getName().getString() : "环境");
+        data.put("damage_type", event.getSource().getMsgId());
+        data.put("damage_type_display", describeDamageType(event.getSource().getMsgId()));
         var nearby = TelemetryCollectors.collectSurroundings(fake, Map.of("radius", 8.0D));
         Object entitiesObj = nearby.get("entities");
         if (entitiesObj instanceof java.util.List<?> list && !list.isEmpty()) {
             data.put("nearby", list.size() > 5 ? list.subList(0, 5) : list);
         }
         BridgeManager.sendGameEvent(fake.getPlayerId(), "damage", data);
+    }
+
+    /** P16：把原版伤害消息 id 翻译成中文展示名，供插件/提示词直接使用。 */
+    static String describeDamageType(String msgId) {
+        if (msgId == null) {
+            return "";
+        }
+        return switch (msgId) {
+            case "inWall" -> "窒息";
+            case "fall" -> "摔落";
+            case "starve" -> "饥饿";
+            case "outOfWorld" -> "虚空";
+            case "onFire" -> "着火";
+            case "lava" -> "岩浆";
+            case "drown" -> "溺水";
+            case "freeze" -> "冰冻";
+            case "cactus" -> "仙人掌";
+            case "flyIntoWall" -> "动能撞击";
+            case "hotFloor" -> "岩浆块";
+            case "sweetBerryBush" -> "甜浆果丛";
+            case "stalagmite" -> "石笋";
+            case "fallingBlock" -> "掉落方块";
+            case "fallingAnvil" -> "铁砧";
+            case "magic" -> "魔法";
+            case "dragonBreath" -> "龙息";
+            case "wither" -> "凋零";
+            case "sonicBoom" -> "音爆";
+            case "thorns" -> "荆棘反伤";
+            case "explosion" -> "爆炸";
+            case "generic", "genericKill" -> "环境伤害";
+            default -> msgId;
+        };
     }
 
     @SubscribeEvent
@@ -101,6 +147,8 @@ public final class GameEventForwarder {
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("message", deathMsg);
             data.put("damage_source", source.getMsgId());
+            data.put("damage_type", source.getMsgId());
+            data.put("damage_type_display", describeDamageType(source.getMsgId()));
             if (killer != null && killer != fake) {
                 boolean killerIsPlayer = killer instanceof net.minecraft.world.entity.player.Player;
                 boolean killerIsAvatar = killer instanceof AngelFakePlayer;

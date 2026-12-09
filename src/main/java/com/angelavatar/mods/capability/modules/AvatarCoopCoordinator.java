@@ -246,7 +246,8 @@ public final class AvatarCoopCoordinator {
         }
 
         String action = String.valueOf(args.getOrDefault("action", "status")).trim().toLowerCase(Locale.ROOT);
-        String goal = String.valueOf(args.getOrDefault("goal", "")).trim();
+        // P15：目标文本去掉控制字符，防止注入换行/格式码
+        String goal = String.valueOf(args.getOrDefault("goal", "")).replaceAll("\\p{Cntrl}", "").trim();
         String target = String.valueOf(args.getOrDefault("target", "")).trim();
         String reason = String.valueOf(args.getOrDefault("reason", "")).trim();
         int fenceLimit = Math.max(2, AvatarConfig.behavior.avatarChatFenceLimit());
@@ -286,6 +287,12 @@ public final class AvatarCoopCoordinator {
                 avatarFenceStates.clear();
                 leaderResetStates.clear();
                 becameLeader = true;
+            }
+            // P15：只有队长能改全局协作目标，非队长只能读取状态
+            if (!goal.isEmpty() && !leaderPlayerId.equals(self.getPlayerId())) {
+                return CapabilityResult.failed(
+                        "仅队长 " + leaderDisplayName + " (" + leaderPlayerId + ") 有权修改协作目标。",
+                        buildStatusData(server, fenceLimit));
             }
             if (!goal.isEmpty()) {
                 currentGoal = goal;
@@ -520,9 +527,11 @@ public final class AvatarCoopCoordinator {
 
     private static void sendCoopNotice(String receiverPlayerId, String text, String leaderId, String leaderName) {
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("sender_name", "协作系统");
+        // P15：不再复用"协作系统"身份；显式标记 trusted=false，让插件/AI 不把它当真人或队长发言
+        data.put("sender_name", "协作通知");
         data.put("sender_id", "angelavatar_coop");
         data.put("sender_is_avatar", false);
+        data.put("trusted", false);
         data.put("coop_leader_id", leaderId == null ? "" : leaderId);
         data.put("coop_leader_name", leaderName == null ? "" : leaderName);
         data.put("text", text);

@@ -33,6 +33,10 @@ public final class SurvivalReflex {
 
     private final Map<String, Long> lastTriggerTick = new ConcurrentHashMap<>();
 
+    /** P17：举盾反射日志节流（同一假人最多每 40 tick 打一条 INFO）。 */
+    private static final long SHIELD_LOG_INTERVAL_TICKS = 40L;
+    private static final Map<String, Long> LAST_SHIELD_LOG_TICK = new ConcurrentHashMap<>();
+
     @SubscribeEvent
     public void onLivingDamage(LivingDamageEvent.Post event) {
         if (!(event.getEntity() instanceof AngelFakePlayer fake) || !fake.isAlive()) {
@@ -125,9 +129,14 @@ public final class SurvivalReflex {
         if (!isEnabled(capSet, SurvivalCapabilities.SHIELD_CREEPER)) {
             return;
         }
-        // 已在执行 shield_creeper 则不重复触发
+        // 已在执行/排队 shield_creeper 则不重复触发（含排队态，避免冷却期反复 stop+submit）
         for (var running : capSet.runtime().currentTasks()) {
             if (running.capabilityId() == SurvivalCapabilities.SHIELD_CREEPER) {
+                return;
+            }
+        }
+        for (var queued : capSet.runtime().taskQueue()) {
+            if (queued.capabilityId() == SurvivalCapabilities.SHIELD_CREEPER) {
                 return;
             }
         }
@@ -136,6 +145,13 @@ public final class SurvivalReflex {
         }
         var creeperOpt = SurvivalCapabilities.findNearestCreeper(fake, 7.0D);
         if (creeperOpt.isEmpty()) {
+            // P17：苦力怕走远后释放 HAND 通道，避免举盾任务长期占位导致其它主动作只能排队
+            boolean defending = capSet.runtime().currentTasks().stream()
+                    .anyMatch(t -> t.capabilityId() == SurvivalCapabilities.SHIELD_CREEPER);
+            if (defending) {
+                capSet.runtime().stopByCapability(SurvivalCapabilities.SHIELD_CREEPER, capSet, fake.createRuntimeContext());
+                AngelAvatarMod.LOGGER.debug("假人 {} 苦力怕已远离，释放举盾反射占用的 HAND 通道。", fake.getPlayerId());
+            }
             return;
         }
         var creeper = creeperOpt.get();
@@ -153,9 +169,18 @@ public final class SurvivalReflex {
             }
         }
         CapabilityResult res = capSet.execute(SurvivalCapabilities.SHIELD_CREEPER, Map.of(), ctx, 0L, 0L);
-        if (res.isOk()) {
-            AngelAvatarMod.LOGGER.info("假人 {} 触发苦力怕贴脸举盾反射（dist={}）：{}",
-                    fake.getPlayerId(), Math.round(Math.sqrt(distSq) * 10.0D) / 10.0D, res.message());
+        if (res.status() == CapabilityResult.Status.ACCEPTED) {
+            // P17：只在真正开始/入队防御时记一条，且按 40 tick 节流，避免冷却期刷屏
+            long now = fake.level().getGameTime();
+            Long last = LAST_SHIELD_LOG_TICK.get(fake.getPlayerId());
+            if (last == null || now - last >= SHIELD_LOG_INTERVAL_TICKS) {
+                LAST_SHIELD_LOG_TICK.put(fake.getPlayerId(), now);
+                AngelAvatarMod.LOGGER.info("假人 {} 触发苦力怕贴脸举盾反射（dist={}）：{}",
+                        fake.getPlayerId(), Math.round(Math.sqrt(distSq) * 10.0D) / 10.0D, res.message());
+            }
+        } else {
+            AngelAvatarMod.LOGGER.debug("假人 {} 举盾反射未启动（{}）：{}",
+                    fake.getPlayerId(), res.status(), res.message());
         }
     }
 }

@@ -161,7 +161,8 @@ public class AngelFakePlayer extends ServerPlayer {
         try {
             long gameTime = this.level().getGameTime();
             AvatarRuntimeContext rtCtx = createRuntimeContext();
-            if (this.tickCount % 2 == 0) {
+            // P17：苦力怕举盾反射降频到 4 tick 轮询，减少无意义的 stop/submit 与日志脉冲
+            if (this.tickCount % 4 == 0) {
                 com.angelavatar.mods.capability.modules.SurvivalReflex.tickCreeperShieldReflex(this);
             }
             this.capabilitySet.tick(gameTime, rtCtx);
