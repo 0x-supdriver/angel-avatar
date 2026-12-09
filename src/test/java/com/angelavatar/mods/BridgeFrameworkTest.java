@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 
 import com.angelavatar.mods.bridge.AvatarBridgeClient;
 import com.angelavatar.mods.bridge.BridgeEnvelope;
+import com.angelavatar.mods.bridge.GameEventForwarder;
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.Capability;
 import com.angelavatar.mods.capability.CapabilityRegistry;
@@ -40,21 +41,26 @@ public final class BridgeFrameworkTest {
         System.out.println("ALL 6 v0.3 BRIDGE FRAMEWORK TESTS PASSED.");
     }
 
-    /** P16：环境伤害 source 必须读得懂（环境(窒息)），且未知 id 不丢信息。 */
+    /** P16：无攻击者的伤害 source 必须读得懂，且原版机制与模组效果要分得开。 */
     private static void testDamageSourceEnvironmentMapping() {
-        assertEq("环境(窒息)", com.angelavatar.mods.bridge.GameEventForwarder.environmentSource("inWall"),
+        assertEq("环境(窒息)", GameEventForwarder.describeFallbackSource("inWall", false),
                 "inWall 应映射为 环境(窒息)");
-        assertEq("环境(摔落)", com.angelavatar.mods.bridge.GameEventForwarder.environmentSource("fall"),
+        assertEq("环境(摔落)", GameEventForwarder.describeFallbackSource("fall", false),
                 "fall 应映射为 环境(摔落)");
-        assertEq("环境(岩浆块)", com.angelavatar.mods.bridge.GameEventForwarder.environmentSource("hotFloor"),
+        assertEq("环境(岩浆块)", GameEventForwarder.describeFallbackSource("hotFloor", false),
                 "hotFloor 应映射为 环境(岩浆块)");
-        assertEq("环境(未知)", com.angelavatar.mods.bridge.GameEventForwarder.environmentSource("generic"),
+        assertEq("环境(未知)", GameEventForwarder.describeFallbackSource("generic", false),
                 "generic 不应输出裸 id");
-        assertEq("环境(未知)", com.angelavatar.mods.bridge.GameEventForwarder.environmentSource(null),
+        assertEq("环境(未知)", GameEventForwarder.describeFallbackSource(null, false),
                 "null 不应输出 环境(null)");
-        assertEq("环境(modded:weird_hazard)",
-                com.angelavatar.mods.bridge.GameEventForwarder.environmentSource("modded:weird_hazard"),
-                "未知 id 应原样保留在括号内");
+        assertEq("环境(unknown_vanilla_id)", GameEventForwarder.describeFallbackSource("unknown_vanilla_id", false),
+                "没收录的原版 id 应原样保留在环境括号里");
+        assertEq("模组(acid)", GameEventForwarder.describeFallbackSource("acid", true),
+                "模组伤害类型不能叫环境，应报 模组(原 id)");
+        assertEq("模组(mymod:acid)", GameEventForwarder.describeFallbackSource("mymod:acid", true),
+                "模组 id 带命名空间时原样保留");
+        assertEq("模组(未知)", GameEventForwarder.describeFallbackSource(null, true),
+                "模组 id 为空时也不能输出 模组(null)");
     }
 
     private static void testEnvelopeCodecAndValidation() {

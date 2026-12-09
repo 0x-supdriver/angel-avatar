@@ -3,6 +3,7 @@ package com.angelavatar.mods.bridge;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import net.minecraft.world.damagesource.DamageSource;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.ServerChatEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
@@ -100,7 +101,7 @@ public final class GameEventForwarder {
         // 也不额外加字段（插件侧格式化成"受到来自 环境(窒息) 的 1 点伤害"即可读）。
         data.put("source", attacker != null
                 ? attacker.getName().getString()
-                : environmentSource(source.getMsgId()));
+                : environmentSource(source));
         var nearby = TelemetryCollectors.collectSurroundings(fake, Map.of("radius", 8.0D));
         Object entitiesObj = nearby.get("entities");
         if (entitiesObj instanceof java.util.List<?> list && !list.isEmpty()) {
@@ -110,13 +111,34 @@ public final class GameEventForwarder {
     }
 
     /**
-     * 环境伤害（无实体攻击者）在 {@code damage.source} 里的展示名，形如 {@code 环境(窒息)}。
+     * 无实体攻击者的伤害在 {@code damage.source} 里的展示名。
      *
-     * <p>保留"环境"前缀是为了让 AI 一眼分清"被实体打"和"踩到世界机制"，避免把 {@code inWall}
-     * 之类 id 拟人化成偷袭者；括号内是 {@link #describeDamageType} 的中文短名。
+     * <p>按伤害类型的注册命名空间分流：原版机制给 {@code 环境(窒息)}，模组自定义类型给
+     * {@code 模组(<msgId>)}——模组伤害不该被说成"环境"，那会让 AI 以为是世界机制而不是模组内容。
+     * 保留前缀是为了让 AI 一眼分清"被实体打""踩到世界机制""吃模组效果"，避免把 id 拟人化成偷袭者。
      */
-    public static String environmentSource(String msgId) {
+    public static String environmentSource(DamageSource source) {
+        return describeFallbackSource(source.getMsgId(), isModdedDamageType(source));
+    }
+
+    /** 可单测的核心：原版走 {@code 环境(<中文名>)}，模组走 {@code 模组(<原 id>)}。 */
+    public static String describeFallbackSource(String msgId, boolean modded) {
+        if (modded) {
+            return "模组(" + (msgId == null || msgId.isBlank() ? "未知" : msgId) + ")";
+        }
         return "环境(" + describeDamageType(msgId) + ")";
+    }
+
+    /** 伤害类型是否来自非 {@code minecraft} 命名空间（模组自定义）。 */
+    static boolean isModdedDamageType(DamageSource source) {
+        try {
+            return source.typeHolder().unwrapKey()
+                    .map(key -> !"minecraft".equals(key.identifier().getNamespace()))
+                    .orElse(false);
+        } catch (RuntimeException e) {
+            // 动态构造、不在注册表里的伤害类型按原版口径处理，别因为取 key 失败把事件吞掉
+            return false;
+        }
     }
 
     /**
@@ -213,7 +235,7 @@ public final class GameEventForwarder {
     }
 
     private static net.minecraft.world.entity.Entity resolveKiller(
-            net.minecraft.world.damagesource.DamageSource source,
+            DamageSource source,
             net.minecraft.world.entity.LivingEntity victim
     ) {
         if (source != null && source.getEntity() != null) {

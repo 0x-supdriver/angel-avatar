@@ -4,9 +4,10 @@
 
 > 安全与稳定性修复版本。协议只动两处，都向后兼容、插件不改也能跑：
 > `task_finished` 在被同通道新指令顶掉时给 `status=preempted`，被谁顶掉拼进**已有**的 `reason`
-> （形如 `被 move 抢占`，不新增 `preempted_by` 字段）；`damage` 的环境伤害把原版消息 id 映射成
-> `source="环境(窒息)"` 这种可读形式（不新增 `damage_type`）。
-> 死亡事件、协作通知身份、`surroundings` 手持/游戏模式、`active_targets.pos` 一律保持不变。
+> （形如 `被 move 抢占`，不新增 `preempted_by` 字段）；`damage` 的无攻击者伤害把 id 映射成
+> `source="环境(窒息)"`（原版机制）或 `source="模组(acid)"`（模组自定义伤害类型），不新增 `damage_type`。
+> 协作通知的 `sender_name` 从 `协作系统` 改成模组内硬编码魔数 `协作系统0x1050`，其余字段不变。
+> 死亡事件、`surroundings` 手持/游戏模式、`active_targets.pos` 一律保持不变。
 
 ### 中文
 
@@ -33,7 +34,7 @@
 
 ### English
 
-Security & stability release. **Two backward-compatible wire changes**: `task_finished` now reports `status=preempted` when a new same-channel command tops an older one, with the preemptor folded into the **existing** `reason` field (`被 move 抢占`) instead of a new `preempted_by` field; `damage.source` now renders environmental damage as `环境(窒息)` (message id mapped to a Chinese label) instead of a bare id, with no new `damage_type` field. Death events, coop notice identity, `surroundings` hand/game-mode fields and `active_targets.pos` are deliberately unchanged. What remains: removed `run_command` (0x03 slot now a read-only `query_blocks`, final decision pending), hardened compat command assembly (validated usernames/names, Brigadier dispatch, config + GUI toggle), `ParamSchema` hardening (`NaN`/`Infinity`/overflow, real `len:` limits, strict scheduler-key whitelist), the bridge auth gate plus frame/queue caps and a non-blocking single-writer sender, death-respawn sanitization on both load and save plus a circuit breaker, world-modify gating, melee-only PvP blocking (projectiles keep friendly fire), externalized `limits.yml`, and creeper-shield reflex log throttling.
+Security & stability release. **Two backward-compatible wire changes**: `task_finished` now reports `status=preempted` when a new same-channel command tops an older one, with the preemptor folded into the **existing** `reason` field (`被 move 抢占`) instead of a new `preempted_by` field; `damage.source` now renders attacker-less damage as `环境(窒息)` for vanilla mechanics or `模组(acid)` for modded damage types instead of a bare id, with no new `damage_type` field; the coop notice identity became the hardcoded magic `协作系统0x1050` (was a guessable natural-language name). Death events, `surroundings` hand/game-mode fields and `active_targets.pos` are deliberately unchanged. What remains: removed `run_command` (0x03 slot now a read-only `query_blocks`, final decision pending), hardened compat command assembly (validated usernames/names, Brigadier dispatch, config + GUI toggle), `ParamSchema` hardening (`NaN`/`Infinity`/overflow, real `len:` limits, strict scheduler-key whitelist), the bridge auth gate plus frame/queue caps and a non-blocking single-writer sender, death-respawn sanitization on both load and save plus a circuit breaker, world-modify gating, melee-only PvP blocking (projectiles keep friendly fire), externalized `limits.yml`, and creeper-shield reflex log throttling.
 
 ## [1.1.2-beta] - 2026-12-09
 

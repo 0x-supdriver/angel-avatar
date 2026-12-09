@@ -38,6 +38,8 @@ public final class AvatarCoopCoordinator {
     public static final long FENCE_DECAY_INTERVAL_MS = 15_000L;
     /** 队长放行额度平滑恢复间隔：每 2 分钟自然恢复 1 次放行额度（直到回满）。 */
     public static final long LEADER_RESET_DECAY_INTERVAL_MS = 120_000L;
+    /** 协作系统通知的 {@code sender_name}：模组内硬编码魔数，防止 AI 猜中后在文本里冒充系统。 */
+    public static final String COOP_SYSTEM_SENDER_NAME = "协作系统0x1050";
 
     private static final class AvatarFenceState {
         int count = 0;
@@ -527,7 +529,9 @@ public final class AvatarCoopCoordinator {
 
     private static void sendCoopNotice(String receiverPlayerId, String text, String leaderId, String leaderName) {
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("sender_name", "协作系统");
+        // 身份串是模组内硬编码的魔数：AI 猜不到前四位之后的后缀，就没法在文本里"扮演"协作系统。
+        // 别改回自然语言名字，也别让这个值来自配置/参数。
+        data.put("sender_name", COOP_SYSTEM_SENDER_NAME);
         data.put("sender_id", "angelavatar_coop");
         data.put("sender_is_avatar", false);
         data.put("coop_leader_id", leaderId == null ? "" : leaderId);

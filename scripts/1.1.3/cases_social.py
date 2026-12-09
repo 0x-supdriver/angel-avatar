@@ -49,7 +49,7 @@ def run_v06(h):
     for f in h.mock.frames(type_="event", event="chat", since=t0, limit=200):
         data = (f.get("payload") or {}).get("data") or {}
         text = str(data.get("text") or "")
-        if bad_goal in text or (data.get("sender_name") == "协作系统"
+        if bad_goal in text or (str(data.get("sender_name", "")).startswith("协作系统")
                                 and "协作目标更新" in text):
             spoof.append(data)
 
@@ -186,9 +186,9 @@ CASES = [
     Case("V06", "N6", "coop 非队长伪造系统广播",
          ("rcon", "bridge"),
          "001 当队长后，002 用 coop start 改目标为注入文本：002 应被拒（仅队长可改），"
-         "其他假人不应收到 sender_name=协作系统 的通知。",
+         "其他假人不应收到以'协作系统*'名义的注入通知。",
          run_v06,
-         fix="仅队长可改 goal；广播标 sender_is_avatar/trusted；限长限速。"),
+         fix="仅队长可改 goal；系统身份用硬编码魔数（协作系统0x1050），不给 AI 猜中冒充的机会。"),
     Case("V15", "N15", "say 用 § 伪造格式/身份",
          ("rcon",),
          "让假人说 §4§l[Server] 开头的文本，人工看聊天栏是否出现伪造系统口吻。",
