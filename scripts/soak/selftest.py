@@ -263,8 +263,9 @@ def main() -> int:
 
     # 轮询里的 _status 走 fake cmd，返回 IDLE 即可。
     schema = load_capability_schema(config.ROOT)
-    # 默认轮换 + 插件依赖场景都要过一遍（后者 --with-plugin 时才会真跑）
-    keys = list(config.DEFAULT_KEYS) + list(config.PLUGIN_KEYS)
+    # 默认轮换 + 插件依赖场景 + 拟真组都要过一遍（后两类按 phase 才真跑）
+    keys = (list(config.DEFAULT_KEYS) + list(config.PLUGIN_KEYS)
+            + list(config.REALISTIC_KEYS))
     failures: list[str] = []
     if not schema:
         failures.append("未能解析 Java 能力签名（src/ 路径不对？），参数校验已跳过")

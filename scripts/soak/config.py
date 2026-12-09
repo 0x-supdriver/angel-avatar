@@ -53,10 +53,16 @@ DEFAULT_KEYS = [
 # 依赖真实插件（AstrBot WS 在线）才有意义的用例，默认不进长稳轮换。
 PLUGIN_KEYS = ["C4", "N8"]
 
+# 拟真大类（R 组）：场景由脚本搭，假人的动作靠聊天消息诱导（AI 自己决策）。
+# 判的是行为是否发生，单条 2~4 分钟窗口，必须桥接在线才有意义，故独立成
+# 一个 phase，不混进原语轮换——原语要的是"我下命令它照做"的干净环境。
+REALISTIC_KEYS = ["R1", "R2", "R3", "R4", "R5", "R6", "R7"]
+
 # 明确排除：手动目视项。
 MANUAL_KEYS = ["K3"]
 
 DEFAULT_DURATION_HOURS = 2.0
+DEFAULT_REALISTIC_HOURS = 0.75    # R 组一轮约 20 分钟，默认给 45 分钟
 DEFAULT_INTERVAL_S = 3.0          # 两个场景之间的冷却间隔
 QUARANTINE_AFTER = 3              # 同一场景连续失败 N 次后本轮隔离，不再轮换
 PROBE_RETRIES = 5                 # RCON 探活失败重试次数

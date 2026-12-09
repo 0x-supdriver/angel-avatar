@@ -48,6 +48,12 @@ python3 scripts/soak_test.py --keys WAIT,ITRB --duration 0.05 --max-rounds 1
 
 # 正式长稳：默认 2 小时，全场景轮换
 python3 scripts/soak_test.py --duration 2
+
+# 全量长稳：原语 2h + 拟真 45min，中途自动停/起 AI 插件容器
+python3 scripts/soak_test.py --phase all --ai auto
+
+# 只跑拟真组（需要桥接在线，动作靠聊天消息诱导）
+python3 scripts/soak_test.py --phase realistic --ai on
 ```
 
 跑长稳建议挂后台，日志留下来：
@@ -61,13 +67,16 @@ nohup python3 scripts/soak_test.py --duration 2 > run/soak_run.log 2>&1 &
 
 | 参数 | 说明 |
 | :--- | :--- |
-| `--duration 2` | 跑几小时（`0.05` ≈ 3 分钟，冒烟用） |
+| `--duration 2` | 原语组跑几小时（`0.05` ≈ 3 分钟，冒烟用） |
+| `--realistic-duration 0.75` | 拟真组跑几小时，默认 0.75（一轮约 20 分钟） |
+| `--phase primitives\|realistic\|all` | 跑哪一类：只原语 / 只拟真 / 先原语后拟真 |
+| `--ai keep\|on\|off\|auto` | 是否起停 AstrBot 容器：`auto` = 原语组前停、拟真组前起 |
 | `--interval 2` | 两个场景之间的冷却秒数，默认 3 |
 | `--keys A1,S1,B1` | 只跑指定场景（逗号分隔，不分大小写） |
 | `--exclude X5,B4` | 排除某些场景 |
 | `--with-plugin` | 加入依赖真实插件的 `C4`/`N8`（需要 AstrBot WS 在线） |
 | `--max-rounds 1` | 最多轮几轮，0 = 按时长结束 |
-| `--list` | 只打印场景清单 |
+| `--list` | 只打印场景清单（含拟真组） |
 
 退出码：`0` = 没有 CHECK；`1` = 有 CHECK（结果里会写明细）；`2` = 场景 key 写错。
 
@@ -84,7 +93,7 @@ nohup python3 scripts/soak_test.py --duration 2 > run/soak_run.log 2>&1 &
 摘要里几个关键指标：
 
 - **CHECK**：脚本判定不正常。常见是回显被拒（冷却/参数）、动作没生效、状态卡 RUNNING。
-- **MANUAL**：环境不具备，不算失败（见第 8 节）。
+- **MANUAL**：环境不具备，不算失败（见第 9 节）。
 - **日志异常**：扫 `run/logs/latest.log` 里的 `ERROR/FATAL/Exception`，已过滤 RCON/jline 噪音。
 - **JVM RSS**：只统计服务端那个 JVM（不是所有 java 进程），报“起→终+增长百分比”，
   超过 +10% 会提示疑似泄漏——判断时要结合轮次数，别只看单轮。
@@ -109,6 +118,7 @@ nohup python3 scripts/soak_test.py --duration 2 > run/soak_run.log 2>&1 &
 | `soak/prim_compat.py` | 第三方兼容（tpa / warp） |
 | `soak/prim_accept_shadow.py` | 验收用例的天空平台影子版（key 与验收表同名） |
 | `soak/extras.py` | X 组：config reload、任务风暴、反射、服务巡检等长稳专属 |
+| `soak/realistic.py` | R 组拟真：场景靠脚本搭、动作靠消息诱导（AI 决策） |
 
 加一个新场景的步骤：
 
@@ -130,7 +140,32 @@ nohup python3 scripts/soak_test.py --duration 2 > run/soak_run.log 2>&1 &
 - **场景自带清理**：改了地形的自己复原（`_base()` 里也会清实体/掉落物），
   每轮开头 `primitives.restore_venue()` 还会兜底一次。
 
-## 7. 测试场
+## 7. 拟真组（R 组）与 AI 隔离
+
+原语组测“我下命令、它照做”，拟真组测“我说人话、AI 自己决定怎么做”。R 组七条：
+
+| key | 场景 | 判定 |
+| :--- | :--- | :--- |
+| `R1` | 消息诱导走位 | 150s 内自己走进目标 3 格 |
+| `R2` | 消息诱导战斗 | 180s 内把指定僵尸清掉 |
+| `R3` | 假人之间 PvP | 双方都掉血且无人死亡（低于 8 点自动叫停） |
+| `R4` | 双人协同清场 | 240s 内两只怪都清掉 |
+| `R5` | 群体集结 | 200s 内三人最大间距 ≤ 6 |
+| `R6` | 撤令停手 | 先诱导开打，喊停后 150s 内回到集合点 |
+| `R7` | 放养失控观察 | 240s 不诱导：不掉线、不跑出平台、不卡 ERROR |
+
+诱导通道是控制台私聊 `msg <假人> <人话>`——不需要真人客户端，实测 AI 在
+10~50 秒内会自己走位或开打。桥接未连接时 R 组一律记 MANUAL，不记 CHECK，
+避免把“没装插件”记成产品 bug。
+
+**为什么原语组要把 AI 停掉**：AI 会自发响应受伤事件并抢占同一个假人。实证是
+`N6`——假人被仙人掌扎了一下后，插件自己下了一条 `move (10,201,4.5)`，把场景
+正在执行的 `move (5,201,4)` 顶掉，终点停在 `(10.47,201,4.50)`，被断言误判成
+“没落到目标”。因此 `--ai auto` 会在原语组前 `docker stop astrbot-dev`，拟真组
+前 `docker start` 并等桥接 CONNECTED。容器名/端口变了改 `soak_test.py` 顶部的
+`AI_CONTAINER`；`--ai keep` 则完全不动容器（若此时桥接在线，脚本会打印污染警告）。
+
+## 8. 测试场
 
 `build_venue.py` 搭的是**天空厚平台**，参数与 `soak/primitives.py` 的常量一一对应：
 
@@ -150,7 +185,7 @@ nohup python3 scripts/soak_test.py --duration 2 > run/soak_run.log 2>&1 &
 改了平台尺寸或坐标，**三个地方要同步**：`build_venue.py` 顶部常量、
 `soak/primitives.py` 的 `FLOOR/GROUND/X/Z`、以及 `soak/prim_*.py` 里的道具点位。
 
-## 8. 已知环境限制（这些项会长期显示 MANUAL，不是失败）
+## 9. 已知环境限制（这些项会长期显示 MANUAL，不是失败）
 
 | 场景 | 原因 | 怎么才能真跑 |
 | :--- | :--- | :--- |
@@ -160,14 +195,14 @@ nohup python3 scripts/soak_test.py --duration 2 > run/soak_run.log 2>&1 &
 
 另外 `B4` 用的是**验收原版**（自带 y=318/319 世界顶层场地），不在天空平台上跑，这是有意的。
 
-## 9. 硬约束
+## 10. 硬约束
 
 - **不传送玩家**：脚本只操作假人（`angel_avatar_00x`），碰观看台也是 `tp` 假人。
 - **不自动输入聊天热键**：不在客户端注入 `1`/`2`/`#n`。
 - **不改产品源码**：`src/` 只读；脚本侧发现问题记进 `notes/`，不当场改。
 - **只走 RCON**：所有操作都是 `angela set ...` / 原版指令，不依赖客户端。
 
-## 10. 踩过的坑在哪查
+## 11. 踩过的坑在哪查
 
 改动脚本或排查怪现象前，先扫一眼：
 

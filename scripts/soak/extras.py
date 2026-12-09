@@ -175,7 +175,8 @@ X_CASES: list[Case] = [
 X_CASE_BY_KEY = {c.key: c for c in X_CASES}
 
 # 全量原语场景（分块文件），与 X 组一起构成统一查找表。
-from . import prim_accept_shadow, prim_compat, prim_core, prim_loco, prim_surv_world  # noqa: E402
+from . import (prim_accept_shadow, prim_compat, prim_core, prim_loco,
+               prim_surv_world, realistic)  # noqa: E402
 
 ALL_CASE_BY_KEY: dict[str, Case] = dict(X_CASE_BY_KEY)
 for _mod in (prim_core, prim_loco, prim_surv_world, prim_compat):
@@ -186,6 +187,12 @@ for _mod in (prim_core, prim_loco, prim_surv_world, prim_compat):
 # 验收影子版（Y 组）：key 与验收表同名，按约定覆盖原版查找。
 # B4 故意不在影子表里（自带 y=319 顶层场地），落到验收原版。
 for _c in prim_accept_shadow.Y_CASES:
+    if _c.key in ALL_CASE_BY_KEY:
+        raise RuntimeError(f"场景 key 重复: {_c.key}")
+    ALL_CASE_BY_KEY[_c.key] = _c
+
+# 拟真组（R 组）：场景由脚本搭、动作靠消息诱导，只在 --phase realistic 里跑。
+for _c in realistic.REALISTIC_CASES:
     if _c.key in ALL_CASE_BY_KEY:
         raise RuntimeError(f"场景 key 重复: {_c.key}")
     ALL_CASE_BY_KEY[_c.key] = _c

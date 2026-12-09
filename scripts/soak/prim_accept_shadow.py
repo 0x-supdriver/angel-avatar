@@ -271,10 +271,10 @@ def prep_b1(h: "ac.Harness"):
 
 def run_b1(h: "ac.Harness"):
     ac._move(h, 7.5, 201, 4.5)
-    time.sleep(6.0)
+    st, el = P.wait_move_done(h)
     p = h.pos(ac.AVATAR)
     ok = p is not None and p[0] > 6.2 and abs(p[1] - 201.0) < 0.8
-    return ok, f"终点={h.fmt(p)}（期望 x>6.2，翻过 1 格台阶）"
+    return ok, f"终点={h.fmt(p)}（期望 x>6.2，翻过 1 格台阶；状态={st or '?'}，{el:.1f}s）"
 
 
 def prep_b2(h: "ac.Harness"):
@@ -286,7 +286,7 @@ def prep_b2(h: "ac.Harness"):
 
 def run_b2(h: "ac.Harness"):
     ac._move(h, 9.5, 201, 4.5)
-    time.sleep(10.0)
+    P.wait_move_done(h)
     p = h.pos(ac.AVATAR)
     ok = p is not None and p[0] > 8.2
     st = ac._state(ac._status(h, "move"))
@@ -306,14 +306,15 @@ def prep_b3(h: "ac.Harness"):
 
 def run_b3(h: "ac.Harness"):
     ac._move(h, 5.5, 201, 5.5)
-    time.sleep(5.0)
+    st, el = P.wait_move_done(h)
     p = h.pos(ac.AVATAR)
     hp = h.health(ac.AVATAR)
     ok = (p is not None and p[0] > 5.0 and p[2] > 5.0
           and hp is not None and hp >= 19.5)
     h.cmd("setblock 4 201 4 minecraft:air")
     h.cmd("setblock 4 200 4 minecraft:stone")
-    return ok, f"终点={h.fmt(p)}，血量={hp}（期望绕过仙人掌，血量仍为 20）"
+    return ok, (f"终点={h.fmt(p)}，血量={hp}（期望绕过仙人掌，血量仍为 20；"
+                f"状态={st or '?'}，{el:.1f}s）")
 
 
 def prep_b5(h: "ac.Harness"):
@@ -324,12 +325,12 @@ def prep_b5(h: "ac.Harness"):
 
 def run_b5(h: "ac.Harness"):
     ac._move(h, 11.5, 201, 4.5, fuzzy=True, tolerance=4.0)
-    time.sleep(5.0)
+    st, el = P.wait_move_done(h)
     p = h.pos(ac.AVATAR)
     dist = abs(11.5 - p[0]) if p else 99.0
-    st = ac._state(ac._status(h, "move"))
     ok = p is not None and 3.3 <= dist <= 4.8 and st != "ERROR"
-    return ok, f"停点={h.fmt(p)}，距目标={dist:.2f}（fuzzy=4，期望 3.3~4.8）"
+    return ok, (f"停点={h.fmt(p)}，距目标={dist:.2f}（fuzzy=4，期望 3.3~4.8；"
+                f"状态={st or '?'}，{el:.1f}s）")
 
 
 # --- N 组：精准落脚 / 空气坐标 / 盲跳 ---------------------------------------
@@ -343,12 +344,12 @@ def prep_n3(h: "ac.Harness"):
 
 def run_n3(h: "ac.Harness"):
     ac._move(h, 5.5, 201, 4.5)
-    time.sleep(4.0)
+    st, el = P.wait_move_done(h)
     p = h.pos(ac.AVATAR)
     ok = p is not None and abs(p[0] - 5.5) < 0.45 and abs(p[1] - 201.5) < 0.3
     h.cmd("setblock 5 201 4 minecraft:air")
     h.cmd("setblock 5 200 4 minecraft:stone")
-    return ok, f"终点={h.fmt(p)}（期望站在半砖顶 y=201.5）"
+    return ok, f"终点={h.fmt(p)}（期望站在半砖顶 y=201.5；状态={st or '?'}，{el:.1f}s）"
 
 
 def prep_n4(h: "ac.Harness"):
@@ -363,12 +364,13 @@ def run_n4(h: "ac.Harness"):
     # 精度已由验收在老场地确认（冒烟实测落点 x=5.98 vs 容差 0.45 属停稳
     # 抖动）；长稳口径把 x 容差放宽到 0.6，y 与行为口径不变。
     ac._move(h, 5.5, 201, 4.5)
-    time.sleep(4.0)
+    st, el = P.wait_move_done(h)
     p = h.pos(ac.AVATAR)
     ok = p is not None and abs(p[0] - 5.5) < 0.6 and abs(p[1] - 201.9375) < 0.3
     h.cmd("setblock 5 201 4 minecraft:air")
     h.cmd("setblock 5 200 4 minecraft:stone")
-    return ok, f"终点={h.fmt(p)}（期望农田顶 y=201.9375，长稳 x 容差 0.6）"
+    return ok, (f"终点={h.fmt(p)}（期望农田顶 y=201.9375，长稳 x 容差 0.6；"
+                f"状态={st or '?'}，{el:.1f}s）")
 
 
 def prep_n5(h: "ac.Harness"):
@@ -381,12 +383,13 @@ def prep_n5(h: "ac.Harness"):
 
 def run_n5(h: "ac.Harness"):
     ac._move(h, 5.5, 201, 4.5)
-    time.sleep(4.0)
+    st, el = P.wait_move_done(h)
     p = h.pos(ac.AVATAR)
     ok = p is not None and abs(p[0] - 5.5) < 0.35 and abs(p[1] - 201.0625) < 0.25
     h.cmd("setblock 5 201 4 minecraft:air")
     h.cmd("setblock 5 200 4 minecraft:stone")
-    return ok, f"终点={h.fmt(p)}（期望地毯顶 y=201.0625、x≈5.5）"
+    return ok, (f"终点={h.fmt(p)}（期望地毯顶 y=201.0625、x≈5.5；"
+                f"状态={st or '?'}，{el:.1f}s）")
 
 
 def prep_n6(h: "ac.Harness"):
@@ -397,11 +400,14 @@ def prep_n6(h: "ac.Harness"):
 
 def run_n6(h: "ac.Harness"):
     # 传脚部空气坐标 y=202：应落到下方方块顶 y=201，且整数 x/z 居中到 +0.5。
+    # 这条路径最长（(10.5,201,10.5) → (5.5,201,4.5) 约 7.8 格，实测约 1.5 格/秒），
+    # 固定 4s 采样会读到拐角 (10.47,201,4.50) 并误判成"没落到目标"，故等终态。
     ac._move(h, 5.0, 201.0, 4.0)
-    time.sleep(4.0)
+    st, el = P.wait_move_done(h)
     p = h.pos(ac.AVATAR)
     ok = p is not None and abs(p[0] - 5.5) < 0.35 and abs(p[2] - 4.5) < 0.35 and abs(p[1] - 201.0) < 0.3
-    return ok, f"终点={h.fmt(p)}（期望脚部空气坐标落到 (5.5,201,4.5)）"
+    return ok, (f"终点={h.fmt(p)}（期望脚部空气坐标落到 (5.5,201,4.5)；"
+                f"状态={st or '?'}，{el:.1f}s）")
 
 
 def prep_n7(h: "ac.Harness"):

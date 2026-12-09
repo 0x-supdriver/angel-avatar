@@ -73,6 +73,38 @@ def wait_idle(h: "ac.Harness", primitive: str, timeout_s: float = 10.0) -> str:
     return last
 
 
+MOVE_TERMINAL = ("IDLE", "ERROR", "COOLDOWN")
+
+
+def wait_move_done(h: "ac.Harness", timeout_s: float = 30.0,
+                   min_wait_s: float = 1.5) -> tuple:
+    """等 move 走到终态再采样位置，返回 (state, 耗时秒)。
+
+    固定 sleep 在长路径上会读到"还在走"的中间点：N6 从 (10.5,201,10.5)
+    到 (5.5,201,4.5) 直线 7.8 格，实测移速约 1.5 格/秒，4s 时刚好走到拐角
+    (10.47,201,4.50)，被断言当成"没落到目标"误报 CHECK。这里改成等到终态
+    再采样，语义不变（仍是精确落点判定），只是不再拿半路位置当终点。
+
+    短距离移动（2 格）可能整段都观察不到 RUNNING：min_wait_s 内若从未见到
+    非 IDLE 状态，按"已结束"处理，返回当前状态，不白等满 timeout。
+    """
+    t0 = time.time()
+    state = ""
+    seen_running = False
+    while True:
+        state = ac._state(ac._status(h, "move")) or state
+        if state and state != "IDLE":
+            seen_running = True
+        elapsed = time.time() - t0
+        if seen_running and state in MOVE_TERMINAL:
+            return state, elapsed
+        if not seen_running and elapsed >= min_wait_s:
+            return state or "IDLE", elapsed
+        if elapsed >= timeout_s:
+            return state or "?", elapsed
+        time.sleep(POLL_STEP)
+
+
 REJECT_MARKERS = ("冷却中", "通道", "失败", "不支持", "不可用", "未找到在线假人")
 
 
