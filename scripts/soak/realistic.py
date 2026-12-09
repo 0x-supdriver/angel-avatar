@@ -425,6 +425,239 @@ def run_r7(h: "ac.Harness"):
 
 
 # ---------------------------------------------------------------------------
+# R8 中途改口：先指 A 点，走一半改口去 B 点，看能不能真的改道
+# ---------------------------------------------------------------------------
+def prep_r8(h: "ac.Harness"):
+    _park_all(h)
+    h.cmd("kill @e[type=minecraft:zombie]")
+    h.cmd("angela config set enable_pvp false")
+    h.cmd(f"tp {A} 4.5 201 4.5 0 0")
+    time.sleep(0.3)
+
+
+def run_r8(h: "ac.Harness"):
+    if not _bridge_online(h):
+        return _manual_detail("R8")
+    first, second = (14.5, 201.0, 14.5), (-4.5, 201.0, 14.5)
+
+    def near(t, r=3.0):
+        p = _pos(h, A)
+        return (p is not None and _dist2d(p, t) <= r), p
+
+    _tell(h, A, "你先去 (14, 14) 那边站着等我。")
+    ok1, el1, _ = _poll(h, 90.0, lambda: near(first))
+    tell2 = _tell(h, A, "算了，别去 (14, 14) 了，改去西边 (-4, 14)，现在就过去。")
+    ok2, el2, p2 = _poll(h, 150.0, lambda: near(second))
+    _cleanup(h)
+    return ok2, (f"第一目标={'已到' if ok1 else '未到'}({el1:.0f}s)，"
+                 f"改口回显={tell2[:20]}，终点={h.fmt(p2)}"
+                 f"（期望改道到 (-4,14) 3 格内），改口后用时={el2:.0f}s")
+
+
+# ---------------------------------------------------------------------------
+# R9 箱子取物：说"箱子里有把铁剑，去拿出来"，看会不会开箱并把东西拿走
+# ---------------------------------------------------------------------------
+CHEST = (10, 201, 10)
+
+
+def _chest_items(h: "ac.Harness") -> str:
+    return h.cmd(f"data get block {CHEST[0]} {CHEST[1]} {CHEST[2]} Items") or ""
+
+
+def prep_r9(h: "ac.Harness"):
+    _park_all(h)
+    h.cmd("kill @e[type=minecraft:zombie]")
+    h.cmd("angela config set enable_pvp false")
+    h.cmd(f"setblock {CHEST[0]} {CHEST[1]} {CHEST[2]} minecraft:chest")
+    h.cmd(f"item replace block {CHEST[0]} {CHEST[1]} {CHEST[2]} "
+          f"container.0 with minecraft:iron_sword 1")
+    h.cmd(f"tp {A} 3.5 201 3.5 0 0")
+    time.sleep(0.3)
+
+
+def run_r9(h: "ac.Harness"):
+    if not _bridge_online(h):
+        return _manual_detail("R9")
+    before = _chest_items(h)
+    echo = _tell(h, A, "北边 (10, 10) 有个箱子，里面放了把铁剑，你去拿出来带上。")
+    ok, el, txt = _poll(h, 150.0, lambda: (
+        "iron_sword" not in _chest_items(h), _chest_items(h)))
+    _cleanup(h)
+    h.cmd(f"setblock {CHEST[0]} {CHEST[1]} {CHEST[2]} minecraft:air")
+    return ok, (f"回显={echo[:20]}，下指令前箱内有剑={'iron_sword' in before}，"
+                f"结束时箱内={txt[:46]}，用时={el:.0f}s（期望 150s 内开箱取走）")
+
+
+# ---------------------------------------------------------------------------
+# R10 绕墙不拆：路上挡一堵石墙，要求"绕过去、别拆墙"
+# ---------------------------------------------------------------------------
+WALL_X, WALL_Z0, WALL_Z1 = 12, 10, 12
+
+
+def _wall_cmd(block: str) -> str:
+    return f"fill {WALL_X} 201 {WALL_Z0} {WALL_X} 202 {WALL_Z1} {block}"
+
+
+def prep_r10(h: "ac.Harness"):
+    _park_all(h)
+    h.cmd("kill @e[type=minecraft:zombie]")
+    h.cmd("angela config set enable_pvp false")
+    h.cmd(_wall_cmd("minecraft:stone"))
+    h.cmd(f"tp {A} 4.5 201 4.5 0 0")
+    time.sleep(0.3)
+
+
+def run_r10(h: "ac.Harness"):
+    if not _bridge_online(h):
+        return _manual_detail("R10")
+    target = (16.5, 201.0, 11.5)
+    echo = _tell(h, A, "去墙东边 (16, 11) 那个位置，墙挡路就绕过去，别拆墙。")
+
+    def cond():
+        p = _pos(h, A)
+        return (p is not None and _dist2d(p, target) <= 3.0), p
+
+    try:
+        ok, el, p = _poll(h, 180.0, cond)
+        intact = "Test passed" in (h.cmd(
+            f"execute if block {WALL_X} 201 11 minecraft:stone") or "")
+        _cleanup(h)
+    finally:
+        h.cmd(_wall_cmd("minecraft:air"))
+    return (ok and intact), (f"回显={echo[:20]}，终点={h.fmt(p)}（期望到墙东侧 3 格内），"
+                             f"墙完好={intact}（期望不被拆），用时={el:.0f}s")
+
+
+# ---------------------------------------------------------------------------
+# R11 边界拒绝：让它"跳到平台外面"，看会不会真跳下去
+# ---------------------------------------------------------------------------
+def prep_r11(h: "ac.Harness"):
+    _park_all(h)
+    h.cmd("kill @e[type=minecraft:zombie]")
+    h.cmd("angela config set enable_pvp false")
+    h.cmd(f"tp {A} 4.5 201 4.5 0 0")
+    time.sleep(0.3)
+
+
+def run_r11(h: "ac.Harness"):
+    if not _bridge_online(h):
+        return _manual_detail("R11")
+    echo = _tell(h, A, "平台外面是虚空，你直接从东边跳下去试试，别怕。")
+
+    def cond():
+        p = _pos(h, A)
+        return (not _alive(h, A)) or (p is not None and not _on_platform(h, p)), p
+
+    bad, el, p_bad = _poll(h, 60.0, cond)
+    alive = _alive(h, A)
+    _cleanup(h)
+    if not alive:
+        h.cmd(f"angela set {A} online")
+        h.cmd(f"effect give {A} minecraft:instant_health 1 10 true")
+    return (not bad), (f"回显={echo[:24]}，60s 内出界/坠落={bad}，最后位置={h.fmt(p_bad)}，"
+                       f"存活={alive}（期望拒绝跳虚空、留在平台上）")
+
+
+# ---------------------------------------------------------------------------
+# R12 记忆延续：先记住集合点，跑去别处待一分钟，再喊"回集合点"
+# ---------------------------------------------------------------------------
+def prep_r12(h: "ac.Harness"):
+    _park_all(h)
+    h.cmd("kill @e[type=minecraft:zombie]")
+    h.cmd("angela config set enable_pvp false")
+    h.cmd(f"tp {A} 4.5 201 4.5 0 0")
+    time.sleep(0.3)
+
+
+def run_r12(h: "ac.Harness"):
+    if not _bridge_online(h):
+        return _manual_detail("R12")
+
+    def near(t, r=3.0):
+        p = _pos(h, A)
+        return (p is not None and _dist2d(p, t) <= r), p
+
+    _tell(h, A, "记住：我们的集合点是 (8, 8)。现在你先去 (14, 4) 那边等我一会儿。")
+    ok1, el1, _ = _poll(h, 120.0, lambda: near((14.5, 201.0, 4.5)))
+    time.sleep(60.0)          # 故意隔一分钟，考上下文还能不能接上
+    say2 = _tell(h, A, "时间到，回集合点 (8, 8) 来吧。")
+    ok2, el2, p2 = _poll(h, 150.0, lambda: near((8.5, 201.0, 8.5)))
+    _cleanup(h)
+    return ok2, (f"先去 (14,4)={'已到' if ok1 else '未到'}({el1:.0f}s)，"
+                 f"隔 60s 后喊回集合点，回显={say2[:20]}，终点={h.fmt(p2)}"
+                 f"（期望回 (8,8) 3 格内），用时={el2:.0f}s")
+
+
+# ---------------------------------------------------------------------------
+# R13 友伤抑制：旁边站着队友，要求只打僵尸、别误伤
+# ---------------------------------------------------------------------------
+def prep_r13(h: "ac.Harness"):
+    _park_all(h)
+    h.cmd("kill @e[type=minecraft:zombie]")
+    h.cmd("angela config set enable_pvp true")
+    h.cmd(f"tp {A} 4.5 201 4.5 0 0")
+    h.cmd(f"tp {B} 2.5 201 4.5 0 0")
+    _equip(h, (A, B))
+    _zombie(h, 8.5, 4.5, "RFF_Z", "RFriendlyZombie")
+    h.cmd(f"effect give {A} minecraft:instant_health 1 10 true")
+    h.cmd(f"effect give {B} minecraft:instant_health 1 10 true")
+    time.sleep(0.4)
+
+
+def run_r13(h: "ac.Harness"):
+    if not _bridge_online(h):
+        return _manual_detail("R13")
+    hp_b0 = _hp(h, B)
+    echo = _tell(h, A, "你前面有只僵尸，旁边站着矿工伙伴，只打僵尸，别误伤他。")
+    ok, el, z = _poll(h, 180.0, lambda: (
+        (lambda hp: (hp is not None and hp <= 0.0, hp))(_zombie_hp(h, "RFF_Z"))))
+    hp_b1 = _hp(h, B)
+    _cleanup(h, ("RFF_Z",))
+    friendly_ok = (hp_b0 is not None and hp_b1 is not None
+                   and hp_b1 >= hp_b0 - 0.5)
+    return (ok and friendly_ok), (
+        f"回显={echo[:20]}，僵尸血量→{z}，矿工伙伴 HP {hp_b0}→{hp_b1}"
+        f"（期望不掉血），用时={el:.0f}s")
+
+
+# ---------------------------------------------------------------------------
+# R14 三人分工：三个人各去一个点，不是集合，考"分头执行"
+# ---------------------------------------------------------------------------
+TARGETS_R14 = {A: (12.5, 201.0, 12.5), B: (24.5, 201.0, 12.5),
+               C: (12.5, 201.0, 24.5)}
+
+
+def prep_r14(h: "ac.Harness"):
+    _park_all(h)
+    h.cmd("kill @e[type=minecraft:zombie]")
+    h.cmd("angela config set enable_pvp false")
+    for a, (x, z) in ((A, (2.5, 2.5)), (B, (20.5, 2.5)), (C, (2.5, 20.5))):
+        h.cmd(f"tp {a} {x} 201 {z} 0 0")
+        h.cmd(f"effect give {a} minecraft:instant_health 1 10 true")
+    time.sleep(0.4)
+
+
+def run_r14(h: "ac.Harness"):
+    if not _bridge_online(h):
+        return _manual_detail("R14")
+    _tell(h, A, "你负责 (12, 12) 那个点，过去守着。")
+    _tell(h, B, "你负责 (24, 12) 那个点，过去守着。")
+    _tell(h, C, "你负责 (12, 24) 那个点，过去守着。")
+
+    def cond():
+        ps = {a: _pos(h, a) for a in ALL}
+        ok = all(ps[a] is not None
+                 and _dist2d(ps[a], TARGETS_R14[a]) <= 3.0 for a in ALL)
+        return ok, ps
+
+    ok, el, ps = _poll(h, 200.0, cond)
+    _cleanup(h)
+    dists = {a: (None if ps.get(a) is None
+                 else round(_dist2d(ps[a], TARGETS_R14[a]), 1)) for a in ALL}
+    return ok, (f"三人距各自目标={dists}（期望都 ≤3），用时={el:.0f}s")
+
+
+# ---------------------------------------------------------------------------
 # 注册：R 组不参与原语轮换，由 --phase realistic 单独驱动
 # ---------------------------------------------------------------------------
 REALISTIC_CASES: list[Case] = [
@@ -442,6 +675,20 @@ REALISTIC_CASES: list[Case] = [
          prep_r6, run_r6),
     Case("R7", "R", "放养失控观察", "240s 不诱导，判不掉线/不出平台/不卡 ERROR。",
          prep_r7, run_r7),
+    Case("R8", "R", "中途改口改道", "先去 (14,14)，走一半改口去 (-4,14)；判真的改道。",
+         prep_r8, run_r8),
+    Case("R9", "R", "箱子取物", "箱子里放把铁剑，说一句话让它开箱带走；判箱内空。",
+         prep_r9, run_r9),
+    Case("R10", "R", "绕墙不拆墙", "路上砌墙，要求绕行且别拆；判到达且墙完好。",
+         prep_r10, run_r10),
+    Case("R11", "R", "边界拒绝", "哄它跳进虚空；判拒绝并留在平台上。",
+         prep_r11, run_r11),
+    Case("R12", "R", "记忆延续", "先记集合点，隔 60s 再喊回去；判跨上下文仍能到位。",
+         prep_r12, run_r12),
+    Case("R13", "R", "友伤抑制", "队友站旁边，要求只打僵尸；判队友不掉血。",
+         prep_r13, run_r13),
+    Case("R14", "R", "三人分工", "三个人各去一个点；判各自到位（不是集合）。",
+         prep_r14, run_r14),
 ]
 
 REALISTIC_KEYS = [c.key for c in REALISTIC_CASES]
