@@ -12,12 +12,14 @@ import re
 import subprocess
 import threading
 import time
+from collections import Counter
 from typing import Optional
 
 import acceptance_chat as ac
 
 # 服务端日志里的异常行；忽略我们已知的噪音模式。
 RESPAWN_MARK = "实体重建复活"
+RESPAWN_ID_RE = re.compile(r"假人 (\S+) 已死亡")
 
 ERROR_RE = re.compile(r"\[(?:Server thread|WorkerMain|modlog)[^\]]*/(?:ERROR|FATAL)\]|Exception|FATAL")
 IGNORE_RE = re.compile(
@@ -47,6 +49,7 @@ class SoakMonitor(threading.Thread):
         self.tps_cmd: Optional[str] = None
         self._log_offset = 0
         self.respawn_hits = 0        # "实体重建复活"累计出现次数（复活风暴检测用）
+        self.respawn_ids: Counter = Counter()   # 各假人在窗口内的重建次数
         self._rcon: Optional[ac.RconClient] = None
         self._lock = threading.Lock()
 
@@ -56,6 +59,13 @@ class SoakMonitor(threading.Thread):
             n = self.respawn_hits
             self.respawn_hits = 0
             return n
+
+    def drain_respawn_ids(self) -> dict[str, int]:
+        """取走窗口内每个假人的重建次数（用于定位是哪个假人在循环）。"""
+        with self._lock:
+            ids = dict(self.respawn_ids)
+            self.respawn_ids.clear()
+            return ids
 
     # ---- 对外只读快照 ----
     def snapshot(self) -> dict:
@@ -114,8 +124,11 @@ class SoakMonitor(threading.Thread):
             # 连续出现几十次说明进了"死亡→重建→再死"的循环（实机踩过，
             # 见 notes/复活死循环）。这里独立计数，不依赖 ERROR 级别。
             if RESPAWN_MARK in line:
+                m = RESPAWN_ID_RE.search(line)
                 with self._lock:
                     self.respawn_hits += 1
+                    if m:
+                        self.respawn_ids[m.group(1)] += 1
             if not ERROR_RE.search(line) or IGNORE_RE.search(line):
                 continue
             key = re.sub(r"^\[[^\]]*\]\s*", "", line.strip())[:200]
@@ -211,6 +224,12 @@ class SoakMonitor(threading.Thread):
                     self.tps = " ".join(reply.split())[:120]
 
     def run(self):
+        # 只统计本次长稳开跑之后的日志：latest.log 里可能还留着上一次的异常/风暴行，
+        # 从 offset=0 扫会把几百上千条历史行当成本次事件（R13 复跑时熔断误触发就是这么来的）。
+        try:
+            self._log_offset = os.path.getsize(self.log_path)
+        except OSError:
+            self._log_offset = 0
         while not self.stop_event.is_set():
             self._scan_log()
             self._sample_resources()

@@ -131,8 +131,14 @@ class SoakRunner:
         # "死亡→重建→再死"循环。继续跑只会刷日志、漏实体，直接停下等人。
         burst = self.monitor.take_respawn_burst()
         if burst >= 20:
+            # 先把在循环的假人下线止血：不停的话每秒重建 6~7 次，几秒钟就能刷出
+            # 几千个实体 id（实机踩过），日志与实体表都会被冲烂，人工也来不及救。
+            looping = [a for a, n in self.monitor.drain_respawn_ids().items() if n >= 10]
+            for a in looping:
+                self.h.cmd(f"angela set {a} offline")
             msg = (f"检测到复活风暴：{case.key} 之后短窗口内出现 {burst} 次实体重建，"
-                   f"疑似假人死亡复活死循环，已主动停止长稳（详见 notes 与日志）")
+                   f"疑似假人死亡复活死循环，已主动停止长稳"
+                   f"（{'，'.join(looping) or '假人'} 已下线止血，详见 notes 与日志）")
             print(f"[soak] ⚠ {msg}", flush=True)
             self.fail_details.append(msg)
             self.stop_flag = True

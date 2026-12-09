@@ -253,5 +253,5 @@ python3 scripts/watch_soak.py --status-file run/soak/watch_status.json
 | 回显“冷却中”但判了 PASS | 断言是否只写了 `st != "ERROR"` |
 | 假人不在线、动作全没反应 | 长稳会自动 `online`；摘要里会记“假人掉线自动拉起” |
 | 结果全是 CHECK 且 detail 是脚本异常 | 先跑 `python3 -m soak.selftest` 定位 |
-| 复活风暴（同一假人每秒重建多次） | 存档 `Health=0` 被重建时载入，见 `notes/复活死循环_2026-12-09.md`；测试侧已加 20 次/窗口熔断 |
+| 复活风暴（同一假人每秒重建多次） | 存档 `fall_distance`（或 `Health=0`）被重建时载入，见 `notes/复活死循环_2026-12-09.md`；测试侧已加 20 次/窗口熔断 + 自动下线止血；恢复＝下线→删 `<uuid>.dat*`→上线，不用重启服务端 |
 | 一批场景突然掉血为 0 / 实体"消失" | 是否同时跑了两份长稳：`ps -eo cmd \| grep -c '^python3 scripts/soak_test[.]py'` 必须为 1，两份会互相 `kill_anchor` 清场 |
