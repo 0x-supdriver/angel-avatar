@@ -335,3 +335,6 @@ def restore_venue(h: "ac.Harness"):
     h.cmd(f"fill 8 {FLOOR} 12 9 {FLOOR} 13 minecraft:stone")
     # 鱼塘复原（FISH 场景自带，这里兜底）
     h.cmd(f"fill 8 {FLOOR} 12 10 {FLOOR} 14 minecraft:water")
+    # 重生水池（东北角，单格水源被石头包住=不扩散）：复活落地免摔伤。
+    # 见 build_venue.py 的 SPAWN_X/SPAWN_Z；注意无源流动水(level=7)会蒸发，不能用。
+    h.cmd("setblock 44 200 44 minecraft:water")

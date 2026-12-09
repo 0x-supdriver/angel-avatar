@@ -8,7 +8,9 @@
 - 边缘：y=201 一圈橡木围栏防怪/防坠；
 - 补光：南瓜灯按 7 格网格嵌进顶面（避开鱼塘、工作点位等排除区），点状分布；
 - 鱼塘：3x3 水源在 (8..10, 200, 12..14)，与 FISH 场景坐标一致；
-- 世界重生点：setworldspawn 到台面中心 (4, 201, 4)。
+- 世界重生点：setworldspawn 到东北角 (44, 201, 44)；
+- 复活水池：在重生点正下方 (44, 200, 44) 挖一格灌水源，被周围石头包住不会扩散，
+  用于吸收复活瞬间的坠落伤害（假人死亡重建时若带残留落差，落水即免伤）。
 
 用法：python3 scripts/build_venue.py [--dry-run]
 仅通过 RCON 操作；重复执行幂等（fill 相同方块为无操作代价）。
@@ -30,6 +32,11 @@ Y_BOTTOM = 191
 Y_TOP = 200          # 顶层（地面方块层）= soak.primitives.FLOOR
 GROUND = 201         # 站立层 = soak.primitives.GROUND
 LAYER_PAUSE_S = 1.5  # 每层之间的停顿，防 tick 尖峰
+# 重生点放在东北角，避开全部测试点位（测试区 x<=21, z<=15；停靠位 40.5,40.5）
+SPAWN_X, SPAWN_Z = 44, 44
+# 重生点正下方那一格灌水：被石头四面+底下包住，是"静态"水源（不会扩散）。
+# 注意 water[level=7] 那种无源流动水几秒后会自己蒸发，不能用。
+RESPAWN_WATER_Y = Y_TOP
 
 # 南瓜灯 7 格网格：x ≡ 2 (mod 7)，z ≡ 5 (mod 7)，避开边缘栅栏，
 # 再避开：鱼塘(8..10,12..14)、工作点位与场景道具区
@@ -100,9 +107,11 @@ def main() -> int:
     # 只设世界重生点不够——ServerPlayer 死亡后用的是自己 playerdata 里存的
     # spawn point，假人实测会重生到 (200,121,200) 这种野地里（还可能卡进
     # 地形持续窒息）。所以逐个 spawnpoint 覆盖。
-    run(f"setworldspawn 4 {GROUND} 4")
+    # 复活水池：把重生点脚下方块换成水，落地时吸收坠落伤害。
+    run(f"setblock {SPAWN_X} {RESPAWN_WATER_Y} {SPAWN_Z} minecraft:water")
+    run(f"setworldspawn {SPAWN_X} {GROUND} {SPAWN_Z}")
     for a in ("angel_avatar_001", "angel_avatar_002", "angel_avatar_003"):
-        run(f"spawnpoint {a} 4 {GROUND} 4")
+        run(f"spawnpoint {a} {SPAWN_X} {GROUND} {SPAWN_Z}")
     run("gamerule spawnRadius 0")     # 26.1.2 无此 gamerule，失败仅提示
 
     # 7. 验证
@@ -113,6 +122,10 @@ def main() -> int:
             ("站立层空气", f"execute if block 4 {GROUND} 4 minecraft:air"),
             ("围栏东南角", f"execute if block {X1} {GROUND} {Z1} minecraft:oak_fence"),
             ("鱼塘水源", "execute if block 9 200 13 minecraft:water"),
+            # 重生水池必须是水源，且不能扩散到旁边（旁边仍是石头才叫"静态"）
+            ("重生水池", f"execute if block {SPAWN_X} {RESPAWN_WATER_Y} {SPAWN_Z} minecraft:water"),
+            ("水池左壁", f"execute if block {SPAWN_X - 1} {RESPAWN_WATER_Y} {SPAWN_Z} minecraft:stone"),
+            ("水池右壁", f"execute if block {SPAWN_X + 1} {RESPAWN_WATER_Y} {SPAWN_Z} minecraft:stone"),
         ]
         ok_all = True
         for name, cmd in checks:
