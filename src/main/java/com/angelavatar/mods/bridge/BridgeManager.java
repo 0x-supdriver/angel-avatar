@@ -110,13 +110,15 @@ public final class BridgeManager {
         AvatarRuntimeContext ctx = player.createRuntimeContext();
 
         for (AvatarBridgeClient.IncomingTask incoming : tasks) {
-            Capability cap = set.registry().findByName(incoming.action()).orElse(null);
-            if (cap == null) {
-                LOGGER.warn("假人 {} 收到未知动作原语: {}", playerId, incoming.action());
-                sendImmediateFailureEvent(playerId, incoming.action(), "unknown_action: 未注册的动作原语");
+            // P22：一律走实例私有指令集（CommandSet）解析，不允许按 registry 名字绕过白名单
+            var resolved = set.commandSet().resolve(incoming.action());
+            if (resolved.isEmpty()) {
+                LOGGER.warn("假人 {} 收到未绑定到指令集的动作原语: {}", playerId, incoming.action());
+                sendImmediateFailureEvent(playerId, incoming.action(), "unknown_action: 动作原语不在指令集中");
                 continue;
             }
-            CapabilityResult res = set.execute(cap.id(), incoming.args(), ctx, incoming.startTime(), incoming.endTime());
+            CapabilityResult res = set.execute(resolved.getAsInt(), incoming.args(), ctx,
+                    incoming.startTime(), incoming.endTime());
             if (!res.isOk()) {
                 LOGGER.warn("假人 {} 下行动作 {} 被拒绝/失败: {}", playerId, incoming.action(), res.message());
                 // P14：能力在启动前就被拒绝（参数非法/冷却/队列满/禁用）时不会进入任务生命周期，

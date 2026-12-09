@@ -172,6 +172,41 @@ public final class SocialCapabilities {
         return maxEnd;
     }
 
+    /** P19：say 频率上限（每 100 tick = 5 秒最多 3 条）。 */
+    private static final int SAY_RATE_WINDOW_TICKS = 100;
+    private static final int SAY_RATE_MAX_MESSAGES = 3;
+    private static final java.util.Map<String, long[]> SAY_RATE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** P20：表情/动画白名单（YSM/Fox 常见动作名）。未知动画在调用模型层之前就被拒绝。 */
+    private static final java.util.Set<String> EMOTE_WHITELIST = java.util.Set.of(
+            "wave", "bow", "dance", "sit", "clap", "cheer", "salute", "point", "yes", "no",
+            "thinking", "shrug", "laugh", "cry", "angry", "sad", "happy", "sleep", "wake",
+            "swing", "spin", "jump", "fly", "idle", "walk", "run", "attack", "guard", "eat", "drink"
+    );
+
+    /** P19：剥掉 § 格式码与不可见控制字符，避免伪造系统口吻或污染聊天栏。 */
+    public static String sanitizeChatText(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        return raw.replace("§", "").replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]", "");
+    }
+
+    private static boolean allowSayRate(AngelFakePlayer player, long now) {
+        long[] state = SAY_RATE.computeIfAbsent(player.getPlayerId(), k -> new long[]{now, 0L});
+        synchronized (state) {
+            if (now - state[0] >= SAY_RATE_WINDOW_TICKS) {
+                state[0] = now;
+                state[1] = 0L;
+            }
+            if (state[1] >= SAY_RATE_MAX_MESSAGES) {
+                return false;
+            }
+            state[1]++;
+            return true;
+        }
+    }
+
     private static final class SayHandler implements CapabilityHandler {
         private static final String KEY_CHUNKS = "say_chunks";
         private static final String KEY_INDEX = "say_index";
@@ -180,7 +215,7 @@ public final class SocialCapabilities {
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-            String rawText = args.get("text").toString();
+            String rawText = sanitizeChatText(args.get("text").toString());
             String targetPlayer = args.getOrDefault("target_player", "").toString().trim();
             List<String> chunks = splitChatChunks(rawText, DEFAULT_MAX_CHUNK_CHARS);
             if (chunks.isEmpty()) {
@@ -188,6 +223,10 @@ public final class SocialCapabilities {
             }
 
             AngelFakePlayer player = ctx.fakePlayer();
+            if (player != null && !allowSayRate(player, ctx.gameTime())) {
+                return CapabilityResult.rejected("发言过于频繁（每 " + SAY_RATE_WINDOW_TICKS + " tick 最多 "
+                        + SAY_RATE_MAX_MESSAGES + " 条），请稍后再试。");
+            }
             if (player != null && !targetPlayer.isEmpty()) {
                 MinecraftServer server = player.level().getServer();
                 if (server.getPlayerList().getPlayerByName(targetPlayer) == null) {
@@ -244,6 +283,8 @@ public final class SocialCapabilities {
             if (player == null) {
                 return;
             }
+            // P19：出口再净化一次，防止分块/转发路径绕过入口过滤
+            text = sanitizeChatText(text);
             MinecraftServer server = player.level().getServer();
             String speaker = player.getDisplayName().getString();
             if (!targetPlayer.isEmpty()) {
@@ -266,6 +307,11 @@ public final class SocialCapabilities {
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
             String anim = args.get("anim").toString().trim();
+            // P20：白名单先行，未知动画完全不会进模型层指令通道
+            if (!EMOTE_WHITELIST.contains(anim.toLowerCase(java.util.Locale.ROOT))) {
+                return CapabilityResult.failed("未知动画: " + anim + "（白名单仅支持: "
+                        + String.join(", ", EMOTE_WHITELIST) + "）");
+            }
             int duration = ((Number) args.get("duration_ticks")).intValue();
 
             AngelFakePlayer player = ctx.fakePlayer();

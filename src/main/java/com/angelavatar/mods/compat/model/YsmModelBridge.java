@@ -148,7 +148,8 @@ public final class YsmModelBridge implements ModelLoaderBridge {
             return false;
         }
         String cmd = "ysm play " + player.getPlayerId() + " " + formatArg(animName.trim());
-        return executeServerCommand(server, cmd);
+        // P20：用假人自己的命令源（权限 0）而不是 server level 4 源，避免越权执行
+        return executePlayerCommand(player, cmd);
     }
 
     @Override
@@ -162,7 +163,7 @@ public final class YsmModelBridge implements ModelLoaderBridge {
         }
         var ysmNode = server.getCommands().getDispatcher().getRoot().getChild("ysm");
         if (ysmNode != null && ysmNode.getChild("play") != null) {
-            executeServerCommand(server, "ysm play " + player.getPlayerId() + " stop");
+            executePlayerCommand(player, "ysm play " + player.getPlayerId() + " stop");
         }
     }
 
@@ -173,6 +174,21 @@ public final class YsmModelBridge implements ModelLoaderBridge {
         // YSM 管理员换模标准指令：/ysm model set <player> <model_id> <texture_id> [ignore_auth]
         String cmd = "ysm model set " + playerId + " " + formatArg(modelId) + " - true";
         return executeServerCommand(server, cmd);
+    }
+
+    /**
+     * P20：以假人自身命令源执行指令（非 level 4），并且"返回值 0 不等于失败"——
+     * 很多表情/动画指令成功时也返回 0，只有执行异常才算失败。
+     */
+    private boolean executePlayerCommand(AngelFakePlayer player, String commandNoSlash) {
+        try {
+            CommandSourceStack stack = player.createCommandSourceStack().withSuppressedOutput();
+            player.level().getServer().getCommands().getDispatcher().execute(commandNoSlash, stack);
+            return true;
+        } catch (Exception e) {
+            LOGGER.warn("以假人命令源执行 [/{}] 失败：{}", commandNoSlash, e.getMessage());
+            return false;
+        }
     }
 
     private boolean executeServerCommand(MinecraftServer server, String commandNoSlash) {
@@ -186,13 +202,15 @@ public final class YsmModelBridge implements ModelLoaderBridge {
         }
     }
 
+    /**
+     * P20：参数一律加引号并转义 {@code \} 与 {@code "}，不再"只有含空格才加引号"（否则特殊字符可夹带参数）。
+     */
     private static String formatArg(String value) {
-        for (int i = 0; i < value.length(); i++) {
-            if (Character.isWhitespace(value.charAt(i))) {
-                return "\"" + value.replace("\"", "\\\"") + "\"";
-            }
+        if (value == null) {
+            return "\"\"";
         }
-        return value;
+        String escaped = value.replace("\\", "\\\\").replace("\"", "\\\"");
+        return "\"" + escaped + "\"";
     }
 
     private static void scanModelDir(Path dir, Set<String> out) {

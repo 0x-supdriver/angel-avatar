@@ -292,6 +292,11 @@ public final class AngelAvatarCommands {
 
     /** 联调测试用：从控制台/RCON 模拟真实玩家公屏发言并触发 {@code chat} 事件至外部 AI 桥接。 */
     private static int debugChat(CommandContext<CommandSourceStack> context) {
+        // P21：仅允许控制台/RCON 使用，玩家执行一律拒绝（防止冒充他人发言）
+        if (context.getSource().getEntity() != null) {
+            context.getSource().sendFailure(Component.literal("debug chat 仅允许控制台/RCON 使用。"));
+            return 0;
+        }
         String sender = StringArgumentType.getString(context, "sender").trim();
         String message = StringArgumentType.getString(context, "message").trim();
         if (sender.isEmpty() || message.isEmpty()) {
@@ -299,16 +304,22 @@ public final class AngelAvatarCommands {
             return 0;
         }
         var server = context.getSource().getServer();
-        server.getPlayerList().broadcastSystemMessage(Component.literal("<" + sender + "> " + message), false);
+        // P21：游戏内前缀明确标注 [DEBUG]，避免玩家误以为是真人发言
+        server.getPlayerList().broadcastSystemMessage(Component.literal("[DEBUG][" + sender + "] " + message), false);
 
         com.angelavatar.mods.capability.modules.AvatarCoopCoordinator.onHumanChat();
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("sender_name", sender);
         data.put("sender_id", UUIDUtil.createOfflinePlayerUUID(sender).toString());
         data.put("sender_is_avatar", false);
+        // P21：事件必须能区分"调试冒充"，插件/AI 不得当成本人
+        data.put("debug", true);
+        data.put("spoofed", true);
         data.put("text", message);
         data.put("channel", "global");
         BridgeManager.broadcastGameEvent("chat", data);
+        com.angelavatar.mods.AngelAvatarMod.LOGGER.warn(
+                "审计：debug chat 冒充 {} 发送消息：{}", sender, message);
         return Command.SINGLE_SUCCESS;
     }
 

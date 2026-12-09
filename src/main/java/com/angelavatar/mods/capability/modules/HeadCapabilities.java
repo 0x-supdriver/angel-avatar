@@ -29,6 +29,11 @@ public final class HeadCapabilities {
     public static final int LOOK_AT = CapabilityId.encode(CapabilityId.MODULE_HEAD, 0x00);
     public static final int LOOK_DIR = CapabilityId.encode(CapabilityId.MODULE_HEAD, 0x01);
 
+    /** P18：look_at 目标解析 reach，避免跨墙/远程瞄准任意玩家。 */
+    private static final double LOOK_AT_MAX_DISTANCE = 32.0D;
+    /** P18：track=true 的持续注视时长上限（30 秒）。 */
+    private static final int MAX_TRACK_TICKS = 600;
+
     private static final float MAX_YAW_STEP = 28.0F;
     private static final float MAX_PITCH_STEP = 22.0F;
 
@@ -142,7 +147,7 @@ public final class HeadCapabilities {
                     : null;
 
             boolean track = Boolean.TRUE.equals(args.get("track"));
-            int duration = ((Number) args.get("duration_ticks")).intValue();
+            int duration = Math.min(((Number) args.get("duration_ticks")).intValue(), MAX_TRACK_TICKS);
 
             task.putState(KEY_TARGET_NAME, targetName);
             task.putState(KEY_TARGET_POS, targetPos);
@@ -204,7 +209,7 @@ public final class HeadCapabilities {
 
         private static Optional<Vec3> resolvePoint(AngelFakePlayer player, String targetName, Vec3 fallbackPos) {
             if (targetName != null && !targetName.isEmpty()) {
-                Optional<Entity> entityOpt = GameInteractionHelper.findEntity(player, targetName);
+                Optional<Entity> entityOpt = GameInteractionHelper.findEntity(player, targetName, LOOK_AT_MAX_DISTANCE);
                 if (entityOpt.isPresent()) {
                     return Optional.of(entityOpt.get().getEyePosition());
                 }
