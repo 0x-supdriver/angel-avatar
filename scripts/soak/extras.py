@@ -176,6 +176,12 @@ def run_x6(h: "ac.Harness"):
     - 高权限指令（tp/give）必须被权限拒绝，不能真生效；
     - 生效即 CHECK，提示"有人给假人开了 OP"，这是高危配置回退。
     """
+    # 决策（docs/design/禁止裸指令原语_2026-12-09.md）：run_command 该被移除。
+    # 探一下：已经移除就直接 PASS；还在就退化成"权限边界"断言。
+    probe = h.cmd(f'angela set {ac.AVATAR} run_command act command="me x6_probe"') or ""
+    if any(k in probe for k in ("未知", "不支持", "无此")) or "unknown" in probe.lower():
+        return True, (f"裸指令原语 run_command 已移除（符合决策：AI 不得接触裸指令），"
+                      f"回显={probe[:40]}")
     p0 = h.pos(ac.AVATAR)
     _rc(h, "tp @s 8 201 8", 1.6)
     p1 = h.pos(ac.AVATAR)
@@ -187,7 +193,7 @@ def run_x6(h: "ac.Harness"):
     got = "diamond" in inv
 
     # level 0 的指令（me）应能执行，用来证明"不是通道坏了，是权限挡住的"
-    me_echo = _rc(h, "me x6_probe", 1.0)
+    me_echo = probe
     h.cmd(f"clear {ac.AVATAR}")
     ok = (not moved) and (not got)
     return ok, (f"tp 生效={moved}，give 生效={got}，me 回显={me_echo[:14]}"
