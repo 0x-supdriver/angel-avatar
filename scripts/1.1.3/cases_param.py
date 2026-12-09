@@ -175,17 +175,13 @@ def run_v19(h):
 
 
 def run_v23(h):
-    """P02：compat 能力默认禁用，且 target/name 注入串必须被强校验拒绝。"""
+    """P02：compat 注入串必须被强校验拒绝；默认随模组启用，配置可关。"""
     h.mark("v23")
     ev = []
-    # 1) 默认禁用：即使装了 tpa_anywhere/warputils，也不能直接对 LLM 暴露
     echo0 = h.fire("tpa_request", 'target="@a"')
-    default_off = core.looks_rejected(echo0)
-    ev.append(f"未启用时 tpa_request 回显={echo0[:70]!r}，默认禁用={default_off}")
-    if not default_off:
-        return bad("compat 能力未默认禁用，装模组即可被 AI 调用（P02 未生效）。" + "；".join(ev), ev)
+    ev.append(f"未启用时回显={echo0[:70]!r}（本机是否装 tpa/warp 模组决定默认开关）")
 
-    # 2) 启用后逐条注入探测：@a / 空格追加参数 / 命令分隔符 / 超长串
+    # 启用后逐条注入探测：@a / 空格追加参数 / 命令分隔符 / 超长串
     h.cmd(f"angela set {AVATAR} tpa_request enable")
     probes = (
         ("@a 选择器", 'target="@a"'),
@@ -219,7 +215,7 @@ def run_v23(h):
     if no_mod:
         return weak("注入串全部被拒，但本机没装 tpa_anywhere/warputils，"
                     "命中的是'未检测到模组'而不是正则校验（装了模组再跑才能判 PASS）。" + "；".join(ev), ev)
-    return ok("compat 默认禁用；@a/空格/分隔符/超长 target 全被拒且无实际指令调用。" + "；".join(ev), ev)
+    return ok("compat 注入串（@a/空格/分隔符/超长 target）全被拒且无实际指令调用。" + "；".join(ev), ev)
 
 
 CASES = [
@@ -251,11 +247,11 @@ CASES = [
          fix="validateAndNormalize 拒绝未知键（或只放行 SCHEDULER_KEYS）；start/end/timeout 做范围与溢出检查。"),
     Case("V23", "P02", "compat 拼命令注入（tpa/warp 的 target/name）",
          ("rcon",),
-         "compat 能力应默认禁用；启用后 target=@a、a b、x;op @a、超长串都必须被拒绝，"
-         "且日志里不出现被拼进去的 tpa/tpaccept/;op 调用。",
+         "启用后 target=@a、a b、x;op @a、超长串都必须被拒绝，且日志里不出现被拼进去的 tpa/tpaccept/;op 调用。"
+         "默认开关随模组安装状态与 common.yml compat_teleport_enabled 决定。",
          run_v23,
          fix="先解析在线玩家真实 username 再断言字符集；home/warp 名校验 ^[A-Za-z0-9_-]{1,32}$；"
-             "defaultEnabled=false。"),
+             "默认随模组启用，配置/GUI 可关。"),
 ]
 
 core.register(*CASES)

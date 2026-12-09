@@ -60,7 +60,7 @@ public final class SocialCapabilities {
                 true,
                 0,
                 List.of(
-                        ParamSchema.required("anim", ParamSchema.ParamType.STRING, "len:1..32"),
+                        ParamSchema.required("anim", ParamSchema.ParamType.STRING, "len:1..256"),
                         ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 0, "0..72000")
                 ),
                 new EmoteHandler()
@@ -176,13 +176,6 @@ public final class SocialCapabilities {
     private static final int SAY_RATE_WINDOW_TICKS = 100;
     private static final int SAY_RATE_MAX_MESSAGES = 3;
     private static final java.util.Map<String, long[]> SAY_RATE = new java.util.concurrent.ConcurrentHashMap<>();
-
-    /** P20：表情/动画白名单（YSM/Fox 常见动作名）。未知动画在调用模型层之前就被拒绝。 */
-    private static final java.util.Set<String> EMOTE_WHITELIST = java.util.Set.of(
-            "wave", "bow", "dance", "sit", "clap", "cheer", "salute", "point", "yes", "no",
-            "thinking", "shrug", "laugh", "cry", "angry", "sad", "happy", "sleep", "wake",
-            "swing", "spin", "jump", "fly", "idle", "walk", "run", "attack", "guard", "eat", "drink"
-    );
 
     /** P19：剥掉 § 格式码与不可见控制字符，避免伪造系统口吻或污染聊天栏。 */
     public static String sanitizeChatText(String raw) {
@@ -307,10 +300,10 @@ public final class SocialCapabilities {
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
             String anim = args.get("anim").toString().trim();
-            // P20：白名单先行，未知动画完全不会进模型层指令通道
-            if (!EMOTE_WHITELIST.contains(anim.toLowerCase(java.util.Locale.ROOT))) {
-                return CapabilityResult.failed("未知动画: " + anim + "（白名单仅支持: "
-                        + String.join(", ", EMOTE_WHITELIST) + "）");
+            // 拍板口径：不做白名单，只限制长度——UTF-8 超过 256 字节直接拒绝
+            int animBytes = anim.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            if (animBytes > 256) {
+                return CapabilityResult.failed("动画名过长（" + animBytes + " 字节 > 256 字节上限），已拒绝。");
             }
             int duration = ((Number) args.get("duration_ticks")).intValue();
 

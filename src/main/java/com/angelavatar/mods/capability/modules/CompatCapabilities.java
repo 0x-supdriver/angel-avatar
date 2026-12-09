@@ -41,8 +41,8 @@ public final class CompatCapabilities {
     }
 
     public static void registerAll(CapabilityRegistry registry) {
-        // N1/P02：第三方 compat 能力会拼装外部指令，即使装了模组也默认关闭，由服主按需启用
-        boolean defaultEnabled = false;
+        // 拍板口径：装了对应模组就默认启用；common.yml 的 compat_teleport_enabled 可一键关闭（GUI 也有开关）
+        boolean defaultEnabled = isModLoaded(MOD_TPA_ANYWHERE) || isModLoaded(MOD_WARPUTILS);
 
         registry.register(new Capability(
                 TPA_REQUEST,
@@ -95,6 +95,9 @@ public final class CompatCapabilities {
         if (player == null || player.level().getServer() == null) {
             return CapabilityResult.failed("假人未上线或服务端不可用。");
         }
+        if (!com.angelavatar.mods.config.AvatarConfig.settings.compatTeleportEnabled()) {
+            return CapabilityResult.failed("已禁用第三方传送兼容（common.yml: compat_teleport_enabled=false）。");
+        }
         // 先做参数强校验（注入串在这里就被挡下），再判模组是否可用，避免"没装模组"掩盖校验缺口
         MinecraftServer server = player.level().getServer();
         String rawTarget = args.get("target") == null ? "" : String.valueOf(args.get("target")).trim();
@@ -114,6 +117,9 @@ public final class CompatCapabilities {
         AngelFakePlayer player = ctx.fakePlayer();
         if (player == null || player.level().getServer() == null) {
             return CapabilityResult.failed("假人未上线或服务端不可用。");
+        }
+        if (!com.angelavatar.mods.config.AvatarConfig.settings.compatTeleportEnabled()) {
+            return CapabilityResult.failed("已禁用第三方传送兼容（common.yml: compat_teleport_enabled=false）。");
         }
         boolean accept = Boolean.TRUE.equals(args.get("accept"));
         String rawTarget = args.get("target") == null ? "" : String.valueOf(args.get("target")).trim();
@@ -143,6 +149,9 @@ public final class CompatCapabilities {
         AngelFakePlayer player = ctx.fakePlayer();
         if (player == null || player.level().getServer() == null) {
             return CapabilityResult.failed("假人未上线或服务端不可用。");
+        }
+        if (!com.angelavatar.mods.config.AvatarConfig.settings.compatTeleportEnabled()) {
+            return CapabilityResult.failed("已禁用第三方传送兼容（common.yml: compat_teleport_enabled=false）。");
         }
         String mode = String.valueOf(args.get("mode")).trim().toLowerCase();
         String name = args.get("name") == null ? "" : String.valueOf(args.get("name")).trim();

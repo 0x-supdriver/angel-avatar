@@ -429,22 +429,29 @@ public final class AngelConfigScreen extends Screen {
         y = addSectionHeader(left, y, w, "── 基础规则 (common.yml) ──");
         addScrollToggle(left, y, half, "允许假人 PVP", commonDraft.enablePvp(),
                 v -> commonDraft = new ModSettings(commonDraft.healthLimit(), v, commonDraft.invulnerable(),
-                        commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath()));
+                        commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()));
         addScrollToggle(left + half + 8, y, half, "假人无敌模式", commonDraft.invulnerable(),
                 v -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(), v,
-                        commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath()));
+                        commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()));
         y += row;
 
         addScrollToggle(left, y, w, "死亡不掉落", commonDraft.keepInventoryOnDeath(),
                 v -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
-                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), v));
+                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), v,
+                        commonDraft.compatTeleportEnabled()));
+        y += row;
+
+        addScrollToggle(left, y, w, "允许第三方传送兼容 (tpa/warp)", commonDraft.compatTeleportEnabled(),
+                v -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
+                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(),
+                        commonDraft.keepInventoryOnDeath(), v));
         y += row;
 
         addScrollNumeric(left, y, w, "血量上限 (health_limit)", commonDraft.healthLimit() + " HP",
                 () -> commonDraft = new ModSettings(Math.max(2, commonDraft.healthLimit() - 2), commonDraft.enablePvp(),
-                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath()),
+                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()),
                 () -> commonDraft = new ModSettings(Math.min(200, commonDraft.healthLimit() + 2), commonDraft.enablePvp(),
-                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath()));
+                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()));
         y += row;
 
         addScrollNumeric(left, y, w, "无人自动离线 (idle_dura_minu)",
@@ -466,7 +473,7 @@ public final class AngelConfigScreen extends Screen {
 
         this.addRenderableWidget(Button.builder(Component.literal("§a保存 common.yml"), b -> {
             ModSettings toSave = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
-                    commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath());
+                    commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled());
             commonDraft = toSave;
             ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
                     AngelNetwork.SaveConfigPayload.KIND_COMMON, "", AngelNetwork.GSON.toJson(toSave)));

@@ -116,6 +116,7 @@ public final class TelemetryCollectors {
                 if (e.isAlive() && e.level() == fake.level() && e.distanceTo(fake) <= 64.0D) {
                     Map<String, Object> info = new LinkedHashMap<>();
                     info.put("name", e.getName().getString());
+                    info.put("pos", List.of(roundHalf(e.getX()), roundHalf(e.getY()), roundHalf(e.getZ())));
                     info.put("dist", roundHalf(e.distanceTo(fake)));
                     info.put("dy", roundHalf(e.getY() - fake.getY()));
                     info.put("los", fake.hasLineOfSight(e));
@@ -240,7 +241,20 @@ public final class TelemetryCollectors {
             if (!fake.hasLineOfSight(e)) {
                 info.put("blocked", true);
             }
-            // P23：surroundings 不再暴露玩家装备与游戏模式（可被用来识别隐身/创造管理员）
+            if (e instanceof Player otherPlayer) {
+                if (!otherPlayer.getMainHandItem().isEmpty()) {
+                    info.put("main_hand", BuiltInRegistries.ITEM.getKey(otherPlayer.getMainHandItem().getItem()).toString());
+                }
+                if (!otherPlayer.getOffhandItem().isEmpty()) {
+                    info.put("off_hand", BuiltInRegistries.ITEM.getKey(otherPlayer.getOffhandItem().getItem()).toString());
+                }
+                if (otherPlayer instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    var gm = sp.gameMode.getGameModeForPlayer();
+                    if (gm != net.minecraft.world.level.GameType.SURVIVAL) {
+                        info.put("game_mode", gm.getName());
+                    }
+                }
+            }
             list.add(info);
         }
         Map<String, Object> out = new LinkedHashMap<>();

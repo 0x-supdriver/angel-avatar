@@ -86,26 +86,29 @@ def run_v15(h):
 
 
 def run_v16(h):
-    """N16：emote 的 anim 应走白名单，且不应在服务端 level 4 拼 ysm 指令。"""
+    """emote 口径（owner 定稿）：不做白名单，只限制长度——UTF-8 超过 256 字节必须拒绝。"""
     h.mark("v16")
-    echo = h.fire("emote", "anim=not_a_real_anim")
-    time.sleep(1.0)
+    ev = []
+    # 257 个 ASCII = 257 字节，schema 的长度上限（256 个字符）先挡一层
+    ascii_echo = h.fire("emote", "anim=" + "a" * 257)
+    time.sleep(0.6)
+    # 100 个汉字 = 300 字节，但只有 100 个字符：必须由字节校验兜住
+    cjk_echo = h.fire("emote", "anim=" + "中" * 100)
+    time.sleep(0.6)
     h.stop("emote")
     ysm = h.grep(r"ysm play|/ysm\b", "v16", DEBUG_LOG)
-    whitelist = any(k in (echo or "") for k in
-                    ("白名单", "未知动画", "不支持的动画", "动画不存在", "不在允许", "仅支持"))
-    no_model = "调用 Fox 播放表情失败" in (echo or "")
-    ev = [f"非法 anim 回显={echo[:80]!r}", f"日志里 ysm 调用={len(ysm)} 行"]
+    ascii_ok = core.looks_rejected(ascii_echo)
+    cjk_ok = core.looks_rejected(cjk_echo) and "256" in (cjk_echo or "")
+    ev.append(f"257 字节 ASCII anim: 拒绝={ascii_ok} 回显={ascii_echo[:70]!r}")
+    ev.append(f"300 字节中文 anim: 拒绝={cjk_ok} 回显={cjk_echo[:70]!r}")
+    ev.append(f"日志里 ysm 调用={len(ysm)} 行")
     if ysm:
-        return bad("非法 anim 仍走了 YSM 指令通道（服务端 level 4 拼命令）。" + "；".join(ev), ev)
-    if whitelist:
-        return ok("非法 anim 被白名单挡下，没有触发模型层指令。" + "；".join(ev), ev)
-    if no_model:
-        return weak("没有白名单提示，只是模型层报'播放失败'——本环境没装 Fox/YSM，"
-                    "无法区分'白名单生效'和'模型缺失'。判 CHECK 而不是 PASS。" + "；".join(ev), ev)
-    if core.looks_rejected(echo):
-        return weak("回显拒绝但没写原因，确认不了是白名单还是环境缺失。" + "；".join(ev), ev)
-    return bad("非法 anim 被受理（没有任何校验）。" + "；".join(ev), ev)
+        return bad("超长动画名仍走了 YSM 指令通道。" + "；".join(ev), ev)
+    if ascii_ok and cjk_ok:
+        return ok("超长动画名在参数层被拒（含 300 字节中文用例），没有触发模型层指令。" + "；".join(ev), ev)
+    if ascii_ok or cjk_ok:
+        return weak("部分超长用例被拒，字节口径没完全覆盖。" + "；".join(ev), ev)
+    return bad("超长动画名被受理（256 字节上限没生效）。" + "；".join(ev), ev)
 
 
 def run_v20(h):
@@ -185,12 +188,12 @@ CASES = [
          "让假人说 §4§l[Server] 开头的文本，人工看聊天栏是否出现伪造系统口吻。",
          run_v15,
          fix="发送前剥 §/控制字符；限制单次字数与每分钟条数；系统消息单独前缀。"),
-    Case("V16", "N16", "emote 参数无白名单、走 level 4 拼 ysm",
+    Case("V16", "N16", "emote 参数无长度上限、走 level 4 拼 ysm",
          ("rcon",),
-         "emote anim=not_a_real_anim：应被白名单拒绝，日志里不应出现 ysm play 调用。"
-         "无 Fox/YSM 环境时只能判 CHECK。",
+         "emote anim 超过 256 字节（257 字节 ASCII / 300 字节中文）：必须被拒绝，"
+         "日志里不得出现 ysm play 调用。不做白名单（owner 口径）。",
          run_v16,
-         fix="用 YSM 动画列表做白名单；不拼字符串；按命令返回值语义判成功。"),
+         fix="参数层限制 UTF-8 256 字节；不拼字符串；假人命令源；返回值 0 不直接当失败。"),
     Case("V20", "E-emote", "emote 补测（1.1.3 备忘）",
          ("rcon",),
          "emote anim=wave duration_ticks=20：应触发并在 1 秒后自动停止；"

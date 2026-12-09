@@ -174,10 +174,6 @@ public final class AngelAvatarCommands {
             case DISABLE -> set.setEnabledByAction(command.action(), false, ctx);
             case STATUS -> set.statusByAction(command.action(), ctx.gameTime());
         };
-        // P14：没有进入任务生命周期的"即时失败/拒绝"也要给插件侧回执，否则 AI 只看到 RCON 回显
-        if (command.act() == AvatarCommand.Act.ACT && !result.isOk()) {
-            BridgeManager.sendImmediateFailureEvent(set.ownerPlayerId(), command.action(), result.message());
-        }
         return result;
     }
 
@@ -415,17 +411,17 @@ public final class AngelAvatarCommands {
                     return 0;
                 }
                 AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
-                        val, s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(), s.keepInventoryOnDeath());
+                        val, s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(), s.keepInventoryOnDeath(), s.compatTeleportEnabled());
             }
             case "enable_pvp" -> {
                 boolean b = parseBool(raw);
                 AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
-                        s.healthLimit(), b, s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(), s.keepInventoryOnDeath());
+                        s.healthLimit(), b, s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(), s.keepInventoryOnDeath(), s.compatTeleportEnabled());
             }
             case "invulnerable" -> {
                 boolean b = parseBool(raw);
                 AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
-                        s.healthLimit(), s.enablePvp(), b, s.idleDuraMinu(), s.astrbotToken(), s.keepInventoryOnDeath());
+                        s.healthLimit(), s.enablePvp(), b, s.idleDuraMinu(), s.astrbotToken(), s.keepInventoryOnDeath(), s.compatTeleportEnabled());
             }
             case "idle_dura_minu" -> {
                 int val;
@@ -436,12 +432,19 @@ public final class AngelAvatarCommands {
                     return 0;
                 }
                 AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
-                        s.healthLimit(), s.enablePvp(), s.invulnerable(), val, s.astrbotToken(), s.keepInventoryOnDeath());
+                        s.healthLimit(), s.enablePvp(), s.invulnerable(), val, s.astrbotToken(), s.keepInventoryOnDeath(), s.compatTeleportEnabled());
             }
             case "keep_inventory_on_death" -> {
                 boolean b = parseBool(raw);
                 AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
-                        s.healthLimit(), s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(), b);
+                        s.healthLimit(), s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(), b,
+                        s.compatTeleportEnabled());
+            }
+            case "compat_teleport_enabled" -> {
+                boolean b = parseBool(raw);
+                AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
+                        s.healthLimit(), s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(),
+                        s.keepInventoryOnDeath(), b);
             }
             case "telemetry.debug", "debug" -> {
                 boolean b = parseBool(raw);
@@ -449,7 +452,7 @@ public final class AngelAvatarCommands {
             }
             default -> {
                 context.getSource().sendFailure(Component.literal(
-                        "未知配置项：" + key + "（支持 health_limit / enable_pvp / invulnerable / idle_dura_minu / keep_inventory_on_death / telemetry.debug）"));
+                        "未知配置项：" + key + "（支持 health_limit / enable_pvp / invulnerable / idle_dura_minu / keep_inventory_on_death / compat_teleport_enabled / telemetry.debug）"));
                 return 0;
             }
         }

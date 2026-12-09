@@ -55,6 +55,7 @@ public final class AvatarConfig {
                     + "enable_pvp: " + next.enablePvp() + "\n"
                     + "invulnerable: " + next.invulnerable() + "\n"
                     + "keep_inventory_on_death: " + next.keepInventoryOnDeath() + "\n"
+                    + "compat_teleport_enabled: " + next.compatTeleportEnabled() + "\n"
                     + "idle_dura_minu: " + next.idleDuraMinu() + "\n"
                     + "astrbot_token: " + yamlQuote(next.astrbotToken()) + "\n";
             try {
@@ -321,7 +322,10 @@ public final class AvatarConfig {
         int idleDuraMinu = Math.max(0, intValue(root.get("idle_dura_minu"), ModSettings.DEFAULTS.idleDuraMinu()));
         String astrbotToken = str(root.get("astrbot_token"));
         boolean keepInventoryOnDeath = boolValue(root.get("keep_inventory_on_death"), ModSettings.DEFAULTS.keepInventoryOnDeath());
-        return new SettingsRead(new ModSettings(healthLimit, enablePvp, invulnerable, idleDuraMinu, astrbotToken, keepInventoryOnDeath));
+        boolean compatTeleportEnabled = boolValue(root.get("compat_teleport_enabled"),
+                ModSettings.DEFAULTS.compatTeleportEnabled());
+        return new SettingsRead(new ModSettings(healthLimit, enablePvp, invulnerable, idleDuraMinu, astrbotToken,
+                keepInventoryOnDeath, compatTeleportEnabled));
     }
 
     private static int intValue(Object o, int fallback) {

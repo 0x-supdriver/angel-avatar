@@ -90,9 +90,6 @@ public final class AvatarCoopCoordinator {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("channel", "system_coop_poll");
         data.put("sender_name", "系统");
-        // P15：与协作广播一致，显式标记不可信来源，避免 AI 把系统轮询当真人指令
-        data.put("sender_is_avatar", false);
-        data.put("trusted", false);
         data.put("message", "[协作状态轮询] 当前仍处于组队状态"
                 + (goal.isBlank() ? "" : "（目标：" + goal + "）")
                 + "。若任务已完成或不再需要协作，请及时调用 coop(action=end) 退出组队广播。");
@@ -530,11 +527,9 @@ public final class AvatarCoopCoordinator {
 
     private static void sendCoopNotice(String receiverPlayerId, String text, String leaderId, String leaderName) {
         Map<String, Object> data = new LinkedHashMap<>();
-        // P15：不再复用"协作系统"身份；显式标记 trusted=false，让插件/AI 不把它当真人或队长发言
-        data.put("sender_name", "协作通知");
+        data.put("sender_name", "协作系统");
         data.put("sender_id", "angelavatar_coop");
         data.put("sender_is_avatar", false);
-        data.put("trusted", false);
         data.put("coop_leader_id", leaderId == null ? "" : leaderId);
         data.put("coop_leader_name", leaderName == null ? "" : leaderName);
         data.put("text", text);

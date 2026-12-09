@@ -114,32 +114,14 @@ public final class BridgeManager {
             var resolved = set.commandSet().resolve(incoming.action());
             if (resolved.isEmpty()) {
                 LOGGER.warn("假人 {} 收到未知动作原语（不在指令集中）: {}", playerId, incoming.action());
-                sendImmediateFailureEvent(playerId, incoming.action(), "unknown_action: 动作原语不在指令集中");
                 continue;
             }
             CapabilityResult res = set.execute(resolved.getAsInt(), incoming.args(), ctx,
                     incoming.startTime(), incoming.endTime());
             if (!res.isOk()) {
-                LOGGER.warn("假人 {} 下行动作 {} 被拒绝/失败: {}", playerId, incoming.action(), res.message());
-                // P14：能力在启动前就被拒绝（参数非法/冷却/队列满/禁用）时不会进入任务生命周期，
-                // 这里补发一次 task_finished，并带上结构化 data，避免 AI 只看到 debug 日志
-                sendImmediateFailureEvent(playerId, incoming.action(), res.message());
+                LOGGER.debug("假人 {} 下行动作 {} 被拒绝/失败: {}", playerId, incoming.action(), res.message());
             }
         }
-    }
-
-    /**
-     * P14：为"还没变成任务就被拒绝"的下发补一条 {@code task_finished} 事件。
-     *
-     * <p>状态固定为 {@code failed} 且 reason 非空，与任务生命周期结束时的字段保持一致。
-     */
-    public static void sendImmediateFailureEvent(String playerId, String action, String reason) {
-        Map<String, Object> data = new java.util.LinkedHashMap<>();
-        data.put("action", action == null ? "" : action);
-        data.put("status", "failed");
-        data.put("reason", reason == null || reason.isBlank() ? "未提供原因" : reason);
-        data.put("immediate", true);
-        sendGameEvent(playerId, "task_finished", data);
     }
 
     /** 供 {@link GameEventForwarder} 向所有已连接的假人客户端广播游戏事件（如聊天、玩家进出）。 */
