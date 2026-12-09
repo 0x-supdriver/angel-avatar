@@ -2,7 +2,9 @@ package com.angelavatar.mods.capability.modules;
 
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
+import net.minecraft.server.MinecraftServer;
 import net.neoforged.fml.ModList;
 
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
@@ -19,6 +21,7 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
  * 0x8 第三方模组兼容子模块：自动适配 CurseForge {@code tpa_anywhere} 与 Modrinth {@code warputils}。
  *
  * <p>未安装对应模组时，相关能力默认禁用（{@code defaultEnabled=false}），不污染 LLM 工具集。
+ * 即使安装，也需服主显式启用：这些能力会拼装第三方指令，历史实现存在参数注入面（N1/P02）。
  */
 public final class CompatCapabilities {
 
@@ -29,12 +32,17 @@ public final class CompatCapabilities {
     public static final int TPA_RESPOND = CapabilityId.encode(CapabilityId.MODULE_COMPAT, 0x01);
     public static final int WARP_TELEPORT = CapabilityId.encode(CapabilityId.MODULE_COMPAT, 0x02);
 
+    /** 合法玩家名（与 MC 用户名一致）。 */
+    private static final Pattern PLAYER_NAME = Pattern.compile("^[A-Za-z0-9_]{1,16}$");
+    /** 合法家名 / warp 名。 */
+    private static final Pattern HOME_WARP_NAME = Pattern.compile("^[A-Za-z0-9_-]{1,32}$");
+
     private CompatCapabilities() {
     }
 
     public static void registerAll(CapabilityRegistry registry) {
-        boolean hasTpaMod = isModLoaded(MOD_TPA_ANYWHERE) || isModLoaded(MOD_WARPUTILS);
-        boolean hasWarpUtils = isModLoaded(MOD_WARPUTILS);
+        // N1/P02：第三方 compat 能力会拼装外部指令，即使装了模组也默认关闭，由服主按需启用
+        boolean defaultEnabled = false;
 
         registry.register(new Capability(
                 TPA_REQUEST,
@@ -42,7 +50,7 @@ public final class CompatCapabilities {
                 "向目标玩家发起传送请求（适配 TPA Anywhere 与 WarpUtils 的 /tpa、/tpahere）",
                 CapabilityChannel.NONE,
                 false,
-                hasTpaMod,
+                defaultEnabled,
                 20,
                 List.of(
                         ParamSchema.required("target", ParamSchema.ParamType.STRING, "len:1..32"),
@@ -57,7 +65,7 @@ public final class CompatCapabilities {
                 "接受或拒绝收到的玩家传送请求（自动适配 TPA Anywhere 与 WarpUtils 指令）",
                 CapabilityChannel.NONE,
                 false,
-                hasTpaMod,
+                defaultEnabled,
                 10,
                 List.of(
                         ParamSchema.required("accept", ParamSchema.ParamType.BOOL),
@@ -72,7 +80,7 @@ public final class CompatCapabilities {
                 "WarpUtils 传送能力：传送到家(home)、设家(sethome)、公共传送点(warp)、出生点(spawn)或返回(back)",
                 CapabilityChannel.NONE,
                 false,
-                hasWarpUtils,
+                defaultEnabled,
                 40,
                 List.of(
                         ParamSchema.required("mode", ParamSchema.ParamType.ENUM, "home|sethome|warp|spawn|back"),
@@ -90,14 +98,15 @@ public final class CompatCapabilities {
         if (!isModLoaded(MOD_TPA_ANYWHERE) && !isModLoaded(MOD_WARPUTILS)) {
             return CapabilityResult.failed("未检测到 tpa_anywhere 或 warputils 模组。");
         }
-        String target = resolveTargetUsername(player.level().getServer(), String.valueOf(args.get("target")));
-        if (target.isEmpty()) {
-            return CapabilityResult.failed("目标玩家名不能为空。");
+        MinecraftServer server = player.level().getServer();
+        String rawTarget = args.get("target") == null ? "" : String.valueOf(args.get("target")).trim();
+        String target = resolveOnlinePlayerName(server, rawTarget);
+        if (target == null || !PLAYER_NAME.matcher(target).matches()) {
+            return CapabilityResult.failed("目标玩家不存在或不在线，或名称非法：" + rawTarget);
         }
         String mode = String.valueOf(args.getOrDefault("mode", "tpa")).trim().toLowerCase();
         String cmd = ("tpahere".equals(mode) ? "tpahere " : "tpa ") + target;
-        player.level().getServer().getCommands().performPrefixedCommand(player.createCommandSourceStack(), cmd);
-        return CapabilityResult.success("已发送传送请求：/" + cmd);
+        return runCommand(player, cmd);
     }
 
     private static CapabilityResult handleTpaRespond(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -111,8 +120,14 @@ public final class CompatCapabilities {
             return CapabilityResult.failed("未检测到 tpa_anywhere 或 warputils 模组。");
         }
         boolean accept = Boolean.TRUE.equals(args.get("accept"));
-        String rawTarget = args.get("target") != null ? String.valueOf(args.get("target")).trim() : "";
-        String target = rawTarget.isEmpty() ? "" : resolveTargetUsername(player.level().getServer(), rawTarget);
+        String rawTarget = args.get("target") == null ? "" : String.valueOf(args.get("target")).trim();
+        String target = "";
+        if (!rawTarget.isEmpty()) {
+            target = resolveOnlinePlayerName(player.level().getServer(), rawTarget);
+            if (target == null || !PLAYER_NAME.matcher(target).matches()) {
+                return CapabilityResult.failed("目标玩家不存在或不在线，或名称非法：" + rawTarget);
+            }
+        }
 
         String cmd;
         if (hasTpaAnywhere) {
@@ -120,8 +135,7 @@ public final class CompatCapabilities {
         } else {
             cmd = (accept ? "tpaaccept" : "tpadeny") + (target.isEmpty() ? "" : " " + target);
         }
-        player.level().getServer().getCommands().performPrefixedCommand(player.createCommandSourceStack(), cmd);
-        return CapabilityResult.success("已响应传送请求：/" + cmd);
+        return runCommand(player, cmd);
     }
 
     private static CapabilityResult handleWarpTeleport(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -133,7 +147,10 @@ public final class CompatCapabilities {
             return CapabilityResult.failed("未检测到 warputils 模组。");
         }
         String mode = String.valueOf(args.get("mode")).trim().toLowerCase();
-        String name = args.get("name") != null ? String.valueOf(args.get("name")).trim() : "";
+        String name = args.get("name") == null ? "" : String.valueOf(args.get("name")).trim();
+        if (!name.isEmpty() && !HOME_WARP_NAME.matcher(name).matches()) {
+            return CapabilityResult.failed("家/warp 名称非法（仅允许字母、数字、下划线、短横线，1..32 字符）：" + name);
+        }
         String cmd = switch (mode) {
             case "home" -> name.isEmpty() ? "home" : "home " + name;
             case "sethome" -> name.isEmpty() ? "sethome" : "sethome " + name;
@@ -145,22 +162,44 @@ public final class CompatCapabilities {
         if (cmd.isEmpty()) {
             return CapabilityResult.failed("不支持的传送模式：" + mode);
         }
-        player.level().getServer().getCommands().performPrefixedCommand(player.createCommandSourceStack(), cmd);
-        return CapabilityResult.success("已执行传送指令：/" + cmd);
+        // `/warps` 只是列出传送点，返回值可能为 0，不能按失败处理
+        boolean listing = "warp".equals(mode) && name.isEmpty();
+        return runCommand(player, cmd, listing);
     }
 
     /**
-     * 将 LLM 传入的目标名（可能是中文展示名如“矿工伙伴”，或真实玩家/假人 username）
-     * 解析为 Brigadier 玩家选择器可识别的 {@code GameProfile.name()}。
+     * 以假人身份执行一条已强校验的外部指令，并按 Brigadier 返回值判定成败（N14/P02）。
      */
-    private static String resolveTargetUsername(net.minecraft.server.MinecraftServer server, String raw) {
-        if (raw == null) {
-            return "";
+    private static CapabilityResult runCommand(AngelFakePlayer player, String cmd) {
+        return runCommand(player, cmd, false);
+    }
+
+    private static CapabilityResult runCommand(AngelFakePlayer player, String cmd, boolean allowZeroResult) {
+        int result;
+        try {
+            // 直接走 Brigadier dispatcher 以取得返回值（performPrefixedCommand 为 void，无法判成败）
+            result = player.level().getServer().getCommands().getDispatcher()
+                    .execute(cmd, player.createCommandSourceStack());
+        } catch (Exception e) {
+            return CapabilityResult.failed("执行 /" + cmd + " 失败：" + e);
+        }
+        if (!allowZeroResult && result <= 0) {
+            return CapabilityResult.failed("执行 /" + cmd + " 未被服务端接受（返回值 " + result
+                    + "：目标不存在、无权限或模组指令不匹配）。");
+        }
+        return CapabilityResult.success("已执行指令：/" + cmd + "。");
+    }
+
+    /**
+     * 把 LLM 传入的目标名解析为在线玩家的真实 {@code GameProfile.name()}。
+     *
+     * @return 规范化的在线玩家名；找不到（或重名歧义）时返回 {@code null}
+     */
+    private static String resolveOnlinePlayerName(MinecraftServer server, String raw) {
+        if (server == null || raw == null || raw.isBlank()) {
+            return null;
         }
         String trimmed = raw.trim();
-        if (trimmed.isEmpty() || server == null) {
-            return trimmed;
-        }
         for (var p : server.getPlayerList().getPlayers()) {
             if (p.getGameProfile().name().equalsIgnoreCase(trimmed)) {
                 return p.getGameProfile().name();
@@ -171,7 +210,7 @@ public final class CompatCapabilities {
                 return p.getGameProfile().name();
             }
         }
-        return trimmed;
+        return null;
     }
 
     private static boolean isModLoaded(String modId) {
