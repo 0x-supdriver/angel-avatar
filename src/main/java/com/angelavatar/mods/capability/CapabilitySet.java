@@ -121,6 +121,14 @@ public final class CapabilitySet {
                 resolvedEnd = now + n.longValue();
             }
         }
+        // 时间窗钳制在今天 1 小时内，避免远未来/远古 tick 让任务永不生效或永不结束（N19）
+        long latestAllowed = now + ParamSchema.MAX_SCHEDULE_AHEAD_TICKS;
+        if (resolvedStart != 0L) {
+            resolvedStart = Math.max(now, Math.min(resolvedStart, latestAllowed));
+        }
+        if (resolvedEnd != 0L) {
+            resolvedEnd = Math.max(now, Math.min(resolvedEnd, latestAllowed));
+        }
 
         if (entry.state() == CapabilityEntry.State.COOLDOWN) {
             if (!preempt) {

@@ -45,8 +45,8 @@ public final class SocialCapabilities {
                 true,
                 0,
                 List.of(
-                        ParamSchema.required("text", ParamSchema.ParamType.STRING),
-                        ParamSchema.optional("target_player", ParamSchema.ParamType.STRING, "")
+                        ParamSchema.required("text", ParamSchema.ParamType.STRING, "len:1..500"),
+                        ParamSchema.optional("target_player", ParamSchema.ParamType.STRING, "", "len:0..64")
                 ),
                 new SayHandler()
         ));
@@ -60,7 +60,7 @@ public final class SocialCapabilities {
                 true,
                 0,
                 List.of(
-                        ParamSchema.required("anim", ParamSchema.ParamType.STRING),
+                        ParamSchema.required("anim", ParamSchema.ParamType.STRING, "len:1..32"),
                         ParamSchema.optional("duration_ticks", ParamSchema.ParamType.INT, 0, "0..72000")
                 ),
                 new EmoteHandler()
@@ -93,9 +93,9 @@ public final class SocialCapabilities {
                 List.of(
                         ParamSchema.required("action", ParamSchema.ParamType.ENUM,
                                 "start|status|reset_fence|end|transfer_leader"),
-                        ParamSchema.optional("goal", ParamSchema.ParamType.STRING, ""),
-                        ParamSchema.optional("target", ParamSchema.ParamType.STRING, ""),
-                        ParamSchema.optional("reason", ParamSchema.ParamType.STRING, "")
+                        ParamSchema.optional("goal", ParamSchema.ParamType.STRING, "", "len:0..200"),
+                        ParamSchema.optional("target", ParamSchema.ParamType.STRING, "", "len:0..64"),
+                        ParamSchema.optional("reason", ParamSchema.ParamType.STRING, "", "len:0..200")
                 ),
                 (ctx, task, args) -> AvatarCoopCoordinator.executeCoop(ctx, args)
         ));

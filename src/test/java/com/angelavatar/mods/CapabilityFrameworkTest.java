@@ -93,7 +93,8 @@ public final class CapabilityFrameworkTest {
         testTaskFinishNotificationAndFollowTimeout();
         testMoveCoordModeAndStandHeightResolution();
         testLocalAStarDirectConnectAndTopLayerBounds();
-        System.out.println("ALL 28 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testParamSchemaHardening();
+        System.out.println("ALL 29 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -1304,6 +1305,63 @@ public final class CapabilityFrameworkTest {
             boolean touchesCactus = Math.abs(pt.x() - 3) + Math.abs(pt.z() - 3) <= 1;
             assertTrue(!touchesCactus, "开阔地绕行仙人掌应保持至少 1 格安全缓冲，不应贴边经过 " + pt);
         }
+    }
+
+    /** P03/P04/P05：NaN/Infinity/INT 溢出、len: 生效、未知键与调度参数白名单。 */
+    private static void testParamSchemaHardening() {
+        List<ParamSchema> schemas = List.of(
+                ParamSchema.required("x", ParamSchema.ParamType.FLOAT, "-30000000..30000000"),
+                ParamSchema.optional("ticks", ParamSchema.ParamType.INT, 20, "1..72000"),
+                ParamSchema.required("text", ParamSchema.ParamType.STRING, "len:1..500"),
+                ParamSchema.optional("note", ParamSchema.ParamType.STRING, "")
+        );
+
+        // P03：非有限浮点与 INT 溢出
+        for (String bad : List.of("NaN", "Infinity", "-Infinity", "1e400")) {
+            assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", bad, "text", "hi")),
+                    IllegalArgumentException.class, "非有限 x 应被拒绝: " + bad);
+        }
+        assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "hi", "ticks", "99999999999")),
+                IllegalArgumentException.class, "INT 溢出应被拒绝");
+        assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", Double.NaN, "text", "hi")),
+                IllegalArgumentException.class, "Number 形态的 NaN 应被拒绝");
+
+        // P04：len: 生效（按 code point 计，中文算 1 个）
+        assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "A".repeat(501))),
+                IllegalArgumentException.class, "超长 text 应被拒绝");
+        assertEq("A".repeat(500),
+                ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "A".repeat(500))).get("text"),
+                "边界内 text 应放行");
+        assertEq("中".repeat(100),
+                ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "中".repeat(100))).get("text"),
+                "中文按 code point 计长度");
+        assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "")),
+                IllegalArgumentException.class, "len:1..500 应拒绝空串");
+
+        // P05：未知键必须拒绝，调度键白名单强类型/范围
+        assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "hi", "foo", "bar")),
+                IllegalArgumentException.class, "未知参数应被拒绝");
+        assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "hi", "queue", "maybe")),
+                IllegalArgumentException.class, "queue 非布尔应被拒绝");
+        assertThrows(() -> ParamSchema.validateAndNormalize(schemas,
+                        Map.of("x", "1", "text", "hi", "timeout_ticks", Long.toString(Long.MAX_VALUE))),
+                IllegalArgumentException.class, "timeout_ticks 溢出应被拒绝");
+        assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "hi", "start_time", "-5")),
+                IllegalArgumentException.class, "允许调度键 start_time 为负时应被拒绝");
+        Map<String, Object> norm = ParamSchema.validateAndNormalize(schemas,
+                Map.of("x", "1", "text", "hi", "queue", "true", "timeout_ticks", "40", "start_time", "123"));
+        assertEq(Boolean.TRUE, norm.get("queue"), "queue 应规范化为 Boolean");
+        assertEq(40L, norm.get("timeout_ticks"), "timeout_ticks 应规范化为 Long");
+        assertEq(123L, norm.get("start_time"), "start_time 应规范化为 Long");
+
+        // STRING 未声明 len: 时也有兜底上限
+        assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "hi", "note", "n".repeat(1025))),
+                IllegalArgumentException.class, "未声明 len 的 STRING 也应受兜底上限约束");
+
+        // toJsonSchema 应把 len: 导出为 minLength/maxLength
+        Map<String, Object> json = schemas.get(2).toJsonSchema();
+        assertEq(1, json.get("minLength"), "toJsonSchema 应输出 minLength");
+        assertEq(500, json.get("maxLength"), "toJsonSchema 应输出 maxLength");
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {
