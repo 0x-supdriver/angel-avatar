@@ -266,6 +266,36 @@ public class AngelFakePlayer extends ServerPlayer {
         }
     }
 
+    /**
+     * P08 加固：死亡落盘强制清洗（拍板口径）。
+     *
+     * <p>假人死亡后实体会在下一 tick 被移除并重建；如果把死亡瞬间的状态写进 playerdata，
+     * 重建时会原样载回，形成"复活即死"的死循环。这里在<b>写盘前</b>把死亡态洗干净：
+     * 生命值抬到 1、死亡/受击计时归零、落差归零、药水效果清空、速度归零。
+     *
+     * <p>只在实体已死亡（Health ≤ 0）时清洗。活着时每 600 tick（30 秒）有一次自动落盘，
+     * 无条件清 buff 会把正常玩法中的药水效果每 30 秒抹掉一次。
+     */
+    @Override
+    public void saveWithoutId(net.minecraft.world.level.storage.ValueOutput output) {
+        sanitizeDeathStateForPersistence();
+        super.saveWithoutId(output);
+    }
+
+    private void sanitizeDeathStateForPersistence() {
+        if (this.getHealth() > 0.0F) {
+            return;
+        }
+        this.setHealth(1.0F);
+        this.deathTime = 0;
+        this.hurtTime = 0;
+        this.invulnerableTime = 0;
+        this.resetFallDistance();
+        this.fallDistance = 0.0F;
+        this.setDeltaMovement(0.0D, 0.0D, 0.0D);
+        this.removeAllEffects();
+    }
+
     @Override
     public void die(DamageSource source) {
         this.capabilitySet.runtime().stopAll(this.capabilitySet, createRuntimeContext());
