@@ -259,9 +259,8 @@ python3 scripts/watch_soak.py --status-file run/soak/watch_status.json
 
 改动脚本或排查怪现象前，先扫一眼：
 
-- `notes/长稳脚本复核_2026-12-09.md` —— 15 个脚本级 bug + 3 个产品级发现的根因与修法；
-- `notes/补测备忘_1.1.3-beta.md` —— 未覆盖项（emote）与待反馈给开发的问题（伤害事件
-  `source` 字段把伤害类型 id 当攻击者名等）。
+- `docs/reports/产品缺陷修复清单-20261209.md` —— 今天的产品级缺陷汇总（P01–P25、按批次的修法、验收映射与覆盖缺口）；
+- 脚本级坑的逐条根因在本地归档 `notes/archive/2026-12-09/`（《长稳脚本复核》《补测备忘》，该目录不进仓库）。
 
 常见的几条速查：
 
@@ -272,14 +271,14 @@ python3 scripts/watch_soak.py --status-file run/soak/watch_status.json
 | 回显“冷却中”但判了 PASS | 断言是否只写了 `st != "ERROR"` |
 | 假人不在线、动作全没反应 | 长稳会自动 `online`；摘要里会记“假人掉线自动拉起” |
 | 结果全是 CHECK 且 detail 是脚本异常 | 先跑 `python3 -m soak.selftest` 定位 |
-| 复活风暴（同一假人每秒重建多次） | 存档 `fall_distance`（或 `Health=0`）被重建时载入，见 `notes/复活死循环_2026-12-09.md`；测试侧已加 20 次/窗口熔断 + 自动下线止血；恢复＝下线→删 `<uuid>.dat*`→上线，不用重启服务端 |
-| 假人突然能执行 `tp`/`give`/`op` 这类指令 | `run_command` 没有白名单，闸只有假人身份权限；一旦假人被 OP 就是 level 4 全开。见 `notes/run_command权限_2026-12-09.md`，`X6` 是这条边界的回归 |
+| 复活风暴（同一假人每秒重建多次） | 存档 `fall_distance`（或 `Health=0`）被重建时载入，见 `docs/reports/产品缺陷修复清单-20261209.md`；测试侧已加 20 次/窗口熔断 + 自动下线止血；恢复＝下线→删 `<uuid>.dat*`→上线，不用重启服务端 |
+| 假人突然能执行 `tp`/`give`/`op` 这类指令 | `run_command` 没有白名单，闸只有假人身份权限；一旦假人被 OP 就是 level 4 全开。见 `docs/reports/产品缺陷修复清单-20261209.md`，`X6` 是这条边界的回归 |
 | 一批场景突然掉血为 0 / 实体"消失" | 是否同时跑了两份长稳：`ps -eo cmd \| grep -c '^python3 scripts/soak_test[.]py'` 必须为 1，两份会互相 `kill_anchor` 清场 |
 
 ## 13. 1.1.3 修复验收（`scripts/1.1.3/`）
 
 长稳压"长时间轮换不崩"，`acceptance_chat.py` 验玩法；`1.1.3/` 只验 1.1.3-beta
-这批修复项（`notes/安全检查_原语注入_2026-12-09.md` 的 N1–N19 + 伤害 source
+这批修复项（`docs/reports/产品缺陷修复清单-20261209.md` 的 N1–N19 + 伤害 source
 语义 + emote 补测），共 22 条，全部 PASS 才算这批修复验收通过。
 
 ```bash
