@@ -32,10 +32,12 @@
 - **`chat.sender_name` (coop)**: coop notices use `协作系统0x1050` (was `协作系统`) and coop status polls use `系统0x1051` (was `系统`); `sender_id`, `sender_is_avatar` and `channel` are unchanged.
 - **Unchanged on purpose**: `task_finished` still only fires for `follow` time-outs so the AI can decide whether to keep following (no extra events on preemption); `death` gains no fields; `surroundings` hand/game-mode fields and `active_targets.pos` are preserved.
 
-#### Verification & Docs
+#### Verification
 - The acceptance suite grew to `25` cases: new `V23` (compat injection), `V24` (death rebuild), `V08a`/`V08b` (PvP melee required / ranged optional); `V16` now checks UTF-8 bytes; `V21` (readable environmental `source`) and `V12` (`surroundings` keeps hand items) were flipped to positive assertions.
 - Unit tests: `30` capability-framework and `7` bridge tests pass (new coverage for parameter hardening, queue caps, limit defaults, damage-source mapping and auto-broadcast prefixes).
-- `docs/AI_INTEGRATION_GUIDE.md` documents the new `damage.source` semantics and the `task_finished.status` list.
+
+#### Documentation
+- `docs/AI_INTEGRATION_GUIDE.md`: updated the `damage` event row to document the readable `source` (`环境(窒息)` / `模组(acid)`), and kept the `task_finished.status` list in sync.
 
 ---
 
@@ -69,7 +71,8 @@
 - **`chat.sender_name`（协作）**：协作通知 `协作系统` → `协作系统0x1050`，协作状态轮询 `系统` → `系统0x1051`，其余字段（`sender_id`、`sender_is_avatar`、`channel`）不变。
 - **明确未变**：`task_finished` 仍只服务 `follow` 到点重发给 AI 决策是否继续跟随，不因抢占多发事件；`death` 不新增字段；`surroundings` 手持/游戏模式与 `active_targets.pos` 保留。
 
-#### 验收与文档
+#### 验收
 - 验收套件扩到 `25` 条：新增 `V23`（compat 注入）、`V24`（死亡重建）、`V08a`/`V08b`（PvP 近战必修 / 远程可选）；`V16` 改为 UTF-8 字节口径；`V21`（环境伤害 `source` 可读）、`V12`（`surroundings` 保留手持装备）改为正向断言。
 - 单元测试：能力框架 `30` 项、桥接 `7` 项全过（新增参数硬化、队列上限、限制项默认值、伤害来源映射、自动播报前缀等用例）。
-- `docs/AI_INTEGRATION_GUIDE.md` 同步 `damage.source` 语义与 `task_finished.status` 列表。
+#### 文档更新
+- `docs/AI_INTEGRATION_GUIDE.md`：`damage` 事件字段更新为可读 `source`（`环境(窒息)` / `模组(acid)`），`task_finished.status` 列表同步。
