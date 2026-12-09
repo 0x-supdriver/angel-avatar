@@ -219,3 +219,4 @@ nohup python3 scripts/soak_test.py --duration 2 > run/soak_run.log 2>&1 &
 | 回显“冷却中”但判了 PASS | 断言是否只写了 `st != "ERROR"` |
 | 假人不在线、动作全没反应 | 长稳会自动 `online`；摘要里会记“假人掉线自动拉起” |
 | 结果全是 CHECK 且 detail 是脚本异常 | 先跑 `python3 -m soak.selftest` 定位 |
+| 一批场景突然掉血为 0 / 实体"消失" | 是否同时跑了两份长稳：`ps -eo cmd \| grep -c '^python3 scripts/soak_test[.]py'` 必须为 1，两份会互相 `kill_anchor` 清场 |

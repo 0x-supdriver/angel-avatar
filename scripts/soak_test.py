@@ -118,20 +118,28 @@ def _ensure_ai(on: bool) -> bool:
 # 单阶段执行
 # ---------------------------------------------------------------------------
 def _run_phase(title: str, keys: list, duration: float, interval: float,
-               max_rounds: int) -> int:
+               max_rounds: int) -> tuple:
+    """跑一个阶段，返回 (退出码, 是否被停止信号中断)。
+
+    第二个返回值是必要的：runner 收到 SIGTERM 会优雅收尾并正常返回，
+    主流程若只看到退出码就会继续跑下一阶段（实机踩过：Ctrl+C 停原语组，
+    结果它自己 docker start 起了 AI 去跑拟真组）。
+    """
     if not keys:
         print(f"[soak] {title} 没有可运行的场景，跳过", file=sys.stderr)
-        return 2
+        return 2, False
     print(f"\n[soak] ===== {title}：{len(keys)} 个场景，{duration:.2f}h =====", flush=True)
     runner = SoakRunner(duration, interval, keys, max_rounds)
+    interrupted = False
     try:
-        return runner.run()
+        code = runner.run()
     except KeyboardInterrupt:
         print("\n[soak] Ctrl+C，收尾中…", flush=True)
         runner.finish(runner.round_no)
-        return 130
+        code, interrupted = 130, True
     finally:
         runner.close()
+    return code, (interrupted or getattr(runner, "stop_flag", False))
 
 
 def main() -> int:
@@ -166,13 +174,19 @@ def main() -> int:
 
     # ---- 只跑原语组 ----
     if args.phase == "primitives":
-        if args.ai in ("off", "auto") and not _ensure_ai(False):
-            print("[soak] ⚠ AI 容器未能停掉，原语结果可能被自发动作污染", flush=True)
+        stopped_ai = False
+        if args.ai in ("off", "auto"):
+            stopped_ai = _ensure_ai(False)
+            if not stopped_ai:
+                print("[soak] ⚠ AI 容器未能停掉，原语结果可能被自发动作污染", flush=True)
         elif args.ai == "keep" and _is_connected(_bridge_state()):
             print("[soak] ⚠ 桥接在线：AI 自发动作可能顶掉原语命令（N6 已实证），"
                   "建议 --ai off", flush=True)
-        return _run_phase("原语组", prim_keys, args.duration, args.interval,
-                          args.max_rounds)
+        code, stopped = _run_phase("原语组", prim_keys, args.duration,
+                                   args.interval, args.max_rounds)
+        if stopped and stopped_ai:
+            _ensure_ai(True)    # 还原环境：AI 在我们接手前是开着的
+        return code
 
     # ---- 只跑拟真组 ----
     if args.phase == "realistic":
@@ -184,25 +198,35 @@ def main() -> int:
             real_keys = [k for k in real_keys if k not in drop]
         if args.ai in ("on", "auto") and not _ensure_ai(True):
             print("[soak] ⚠ 桥接未就绪，拟真场景会记 MANUAL", flush=True)
-        return _run_phase("拟真组", real_keys, args.realistic_duration,
-                          args.interval, args.max_rounds)
+        code, _ = _run_phase("拟真组", real_keys, args.realistic_duration,
+                             args.interval, args.max_rounds)
+        return code
 
     # ---- all：先原语、后拟真 ----
     code = 0
+    ai_was_stopped = False
     if args.ai in ("off", "auto"):
-        if not _ensure_ai(False):
+        ai_was_stopped = _ensure_ai(False)
+        if not ai_was_stopped:
             print("[soak] ⚠ AI 容器未能停掉，原语结果可能被自发动作污染", flush=True)
     elif _is_connected(_bridge_state()):
         print("[soak] ⚠ 桥接在线：AI 自发动作可能顶掉原语命令（N6 已实证），"
               "建议 --ai auto", flush=True)
-    code |= _run_phase("原语组", prim_keys, args.duration, args.interval,
-                       args.max_rounds)
+    phase_code, stopped = _run_phase("原语组", prim_keys, args.duration,
+                                     args.interval, args.max_rounds)
+    code |= phase_code
+    if stopped:
+        print("[soak] 已收到停止信号，不再进入拟真组", flush=True)
+        if ai_was_stopped:      # 把环境还原成跑之前的样子（AI 本来是开着的）
+            _ensure_ai(True)
+        return code
 
     if args.ai in ("on", "auto"):
         if not _ensure_ai(True):
             print("[soak] ⚠ 桥接未就绪，拟真场景会记 MANUAL", flush=True)
-    code |= _run_phase("拟真组", real_keys, args.realistic_duration,
-                       args.interval, args.max_rounds)
+    phase_code, _ = _run_phase("拟真组", real_keys, args.realistic_duration,
+                               args.interval, args.max_rounds)
+    code |= phase_code
     return code
 
 

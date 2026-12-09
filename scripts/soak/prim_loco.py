@@ -15,7 +15,8 @@ import acceptance_chat as ac
 
 from . import primitives as P
 
-HOME = (7.5, 201.0, 12.5)   # 移动类场景的公共归位点
+HOME = (7.5, 201.0, 12.5)
+WCENTER = (8.0, 201.0, 8.0)   # wander 显式巡回中心（平台中部空场）
 
 
 def _base(h: "ac.Harness", item: str | None = None, slot: int = 0):
@@ -58,24 +59,41 @@ def p_posture(h: "ac.Harness"):
 
 def p_wander(h: "ac.Harness"):
     _base(h)
-    echo = P.fire(h, "wander", "radius=6 anchor=self duration_ticks=200")
-    # 冒烟实测：fire 回显可能是"HAND/通道忙碌入队"，先等真正 RUNNING
-    # 再做出界 tp，否则 COOLDOWN 阶段 tp 出去归不了巢
+    # 断言语义按实现来（WanderHandler）：只有 anchor=home 或显式 center_x/z
+    # 才把 useAnchorBounds 置真、才有"超界自动归巢"；anchor=self 是原地随机
+    # 漫步，本来就没有回程。旧版拿 anchor=self 判归巢，是断言写错了。
+    # 这里用显式中心 (8,8) + duration_ticks=0（持续巡回）：中心固定可断言，
+    # 且走的是会复检半径的那条分支。
+    P.wait_idle(h, "wander", timeout_s=15.0)
+    P.tp_avatar(h, WCENTER[0] + 0.5, WCENTER[1], WCENTER[2] + 0.5)
+    echo = P.fire(h, "wander",
+                  "radius=6 center_x=%.0f center_z=%.0f duration_ticks=0"
+                  % (WCENTER[0], WCENTER[2]))
+    accepted = P.accepted(echo)
     running = False
-    for _ in range(8):
+    for _ in range(20):          # 10s；持续巡回应一直在 RUNNING
         time.sleep(0.5)
         if ac._state(ac._status(h, "wander")) == "RUNNING":
             running = True
             break
-    # 出界归巢：把假人 tp 出锚点半径，wander 应拉回来
-    P.tp_avatar(h, HOME[0] + 14, HOME[1], HOME[2])
-    time.sleep(10.0)
-    p = h.pos(P.AVATAR)
+    # 出界归巢：tp 到中心东侧 18 格（远超半径 6），持续巡回应走回来
+    P.tp_avatar(h, WCENTER[0] + 18.0, WCENTER[1], WCENTER[2])
+    t0 = time.time()
+    dist = None
+    while time.time() - t0 < 30.0:
+        time.sleep(1.0)
+        p = h.pos(P.AVATAR)
+        if p is not None:
+            dist = ((p[0] - WCENTER[0]) ** 2 + (p[2] - WCENTER[2]) ** 2) ** 0.5
+            if dist <= 7.0:
+                break
     st_end = ac._state(ac._status(h, "wander"))
     _back_home(h)
-    homed = p is not None and abs(p[0] - HOME[0]) < 14.0
-    ok = echo and running and homed
-    return ok, f"运行态=RUNNING({running})，出界拉回={homed}（位置={p}），终态={st_end}"
+    homed = dist is not None and dist <= 7.0
+    ok = accepted and running and homed
+    return ok, (f"回显={echo[:30]}，受理={accepted}，运行态=RUNNING({running})，"
+                f"归巢后距中心={dist if dist is None else round(dist, 2)}，终态={st_end}"
+                f"（期望 ≤7，30s 内）")
 
 
 def p_flee(h: "ac.Harness"):
