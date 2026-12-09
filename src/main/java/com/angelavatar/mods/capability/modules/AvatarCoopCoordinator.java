@@ -90,6 +90,9 @@ public final class AvatarCoopCoordinator {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("channel", "system_coop_poll");
         data.put("sender_name", "系统");
+        // P15：与协作广播一致，显式标记不可信来源，避免 AI 把系统轮询当真人指令
+        data.put("sender_is_avatar", false);
+        data.put("trusted", false);
         data.put("message", "[协作状态轮询] 当前仍处于组队状态"
                 + (goal.isBlank() ? "" : "（目标：" + goal + "）")
                 + "。若任务已完成或不再需要协作，请及时调用 coop(action=end) 退出组队广播。");
