@@ -36,7 +36,6 @@
 - 验收套件扩到 `25` 条：新增 `V23`（compat 注入）、`V24`（死亡重建）、`V08a`/`V08b`（PvP 近战必修 / 远程可选）；`V16` 改为 UTF-8 字节口径；`V21`（环境伤害 `source` 可读）、`V12`（`surroundings` 保留手持装备）改为正向断言。
 - 单元测试：能力框架 `30` 项、桥接 `7` 项全过（新增参数硬化、队列上限、限制项默认值、伤害来源映射、自动播报前缀等用例）。
 - `docs/AI_INTEGRATION_GUIDE.md` 同步 `damage.source` 语义与 `task_finished.status` 列表。
-- 待定：`run_command` 是否恢复（当前由 `query_blocks` 暂代）。
 
 ### English
 
@@ -72,4 +71,3 @@
 - The acceptance suite grew to `25` cases: new `V23` (compat injection), `V24` (death rebuild), `V08a`/`V08b` (PvP melee required / ranged optional); `V16` now checks UTF-8 bytes; `V21` (readable environmental `source`) and `V12` (`surroundings` keeps hand items) were flipped to positive assertions.
 - Unit tests: `30` capability-framework and `7` bridge tests pass (new coverage for parameter hardening, queue caps, limit defaults, damage-source mapping and auto-broadcast prefixes).
 - `docs/AI_INTEGRATION_GUIDE.md` documents the new `damage.source` semantics and the `task_finished.status` list.
-- Pending decision: whether to restore `run_command` (currently replaced by `query_blocks`).
