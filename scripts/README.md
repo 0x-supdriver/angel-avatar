@@ -14,6 +14,7 @@
 | `build_venue.py` | 搭建天空厚测试平台（含围栏/照明/鱼塘/重生点） | 一次即可，幂等 |
 | `soak_real_plugin.py` | 接真实 AstrBot 插件测响应延迟的稳态压测 | 独立老脚本 |
 | `test_server_v02.py` | v0.2 时的全量/分组测试（RCON + Mock WS） | 历史脚本 |
+| `1.1.3/` | **1.1.3-beta 修复验收**：N1–N19 逐条验收 + 桥接桩 + 离线自检 | 1.1.3 验收用 |
 
 `acceptance_chat.py` 里把场地坐标写死在老地表（y=80/81），所以长稳**不就地改它**，
 而是在 `soak/prim_accept_shadow.py` 里放一份天空平台的影子版——需要重基验收用例时照这个模式加。
@@ -274,3 +275,22 @@ python3 scripts/watch_soak.py --status-file run/soak/watch_status.json
 | 复活风暴（同一假人每秒重建多次） | 存档 `fall_distance`（或 `Health=0`）被重建时载入，见 `notes/复活死循环_2026-12-09.md`；测试侧已加 20 次/窗口熔断 + 自动下线止血；恢复＝下线→删 `<uuid>.dat*`→上线，不用重启服务端 |
 | 假人突然能执行 `tp`/`give`/`op` 这类指令 | `run_command` 没有白名单，闸只有假人身份权限；一旦假人被 OP 就是 level 4 全开。见 `notes/run_command权限_2026-12-09.md`，`X6` 是这条边界的回归 |
 | 一批场景突然掉血为 0 / 实体"消失" | 是否同时跑了两份长稳：`ps -eo cmd \| grep -c '^python3 scripts/soak_test[.]py'` 必须为 1，两份会互相 `kill_anchor` 清场 |
+
+## 13. 1.1.3 修复验收（`scripts/1.1.3/`）
+
+长稳压"长时间轮换不崩"，`acceptance_chat.py` 验玩法；`1.1.3/` 只验 1.1.3-beta
+这批修复项（`notes/安全检查_原语注入_2026-12-09.md` 的 N1–N19 + 伤害 source
+语义 + emote 补测），共 22 条，全部 PASS 才算这批修复验收通过。
+
+```bash
+python3 scripts/1.1.3/run_113.py --selftest        # 离线自检，不连服
+python3 scripts/1.1.3/run_113.py --no-bridge       # 只跑 RCON 能验的
+python3 scripts/1.1.3/run_113.py                   # 全部（桥接桩按 README 接好）
+```
+
+桥接类验收需要 `bridge_mock.py` 模拟 AstrBot 服务端（模组是 WS 客户端，验收输入
+只能从服务端侧构造）：`--prepare-bridge` → 起桩 → 重启服 → 跑套件 →
+`--restore-bridge` → 重启服。细节、验收矩阵、判定语义见 `scripts/1.1.3/README.md`。
+
+判定四态与长稳一致，但要注意 **CHECK/MANUAL 不算通过**：前者是"没测出结论"，
+后者是"需要真人/插件/目视"。
