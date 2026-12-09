@@ -47,7 +47,7 @@ DEFAULT_KEYS = [
     # 兼容（依赖第三方模组，缺失时 MANUAL）
     "TPAREQ", "TPARES", "WARP",
     # soak 专属（服务健康 + 压力）
-    "X1", "X2", "X4",
+    "X1", "X2", "X4", "X6",
 ]
 
 # 依赖真实插件（AstrBot WS 在线）才有意义的用例，默认不进长稳轮换。

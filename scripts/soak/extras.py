@@ -154,6 +154,46 @@ def run_x5(h: "ac.Harness"):
     return ok, detail
 
 
+# --- X6：run_command 权限边界 ---------------------------------------------
+def prep_x6(h: "ac.Harness"):
+    _reset_near(h)
+    h.cmd(f"clear {ac.AVATAR}")
+    h.cmd(f"tp {ac.AVATAR} 4.5 201 4.5 0 0")
+    time.sleep(0.3)
+
+
+def _rc(h: "ac.Harness", cmd: str, wait: float = 1.4) -> str:
+    """通过 run_command 原语执行一条指令，返回能力回显（不判成功）。"""
+    r = h.cmd(f'angela set {ac.AVATAR} run_command act command="{cmd}"') or ""
+    time.sleep(wait)
+    return r
+
+
+def run_x6(h: "ac.Harness"):
+    """run_command 没有白名单，唯一的闸是假人身份权限（未 OP = level 0）。
+
+    这里锁死两条边界，任何一条被突破都说明权限被放开：
+    - 高权限指令（tp/give）必须被权限拒绝，不能真生效；
+    - 生效即 CHECK，提示"有人给假人开了 OP"，这是高危配置回退。
+    """
+    p0 = h.pos(ac.AVATAR)
+    _rc(h, "tp @s 8 201 8", 1.6)
+    p1 = h.pos(ac.AVATAR)
+    moved = (p0 is not None and p1 is not None
+             and (abs(p1[0] - p0[0]) > 0.5 or abs(p1[2] - p0[2]) > 0.5))
+
+    _rc(h, "give @s minecraft:diamond 1", 1.6)
+    inv = h.cmd(f"data get entity {ac.AVATAR} Inventory") or ""
+    got = "diamond" in inv
+
+    # level 0 的指令（me）应能执行，用来证明"不是通道坏了，是权限挡住的"
+    me_echo = _rc(h, "me x6_probe", 1.0)
+    h.cmd(f"clear {ac.AVATAR}")
+    ok = (not moved) and (not got)
+    return ok, (f"tp 生效={moved}，give 生效={got}，me 回显={me_echo[:14]}"
+                f"（期望高权限指令被拒；run_command 当前无白名单，见 notes）")
+
+
 X_CASES: list[Case] = [
     Case("X1", "X", "config reload + kill_aura 回显",
          "reload 后发动 kill_aura，应正常回显配置值并进入 RUNNING→IDLE。",
@@ -167,6 +207,9 @@ X_CASES: list[Case] = [
     Case("X5", "X", "苦力怕贴脸护盾反射 + 刷屏探针",
          "4 格内放 NoAI 苦力怕并给盾：应触发护盾反射；速率 >5 行/秒算刷屏。",
          prep_x5, run_x5),
+    Case("X6", "X", "run_command 权限边界",
+         "未 OP 的假人执行 tp/give 应被权限拒绝；若生效说明权限被放开（高危）。",
+         prep_x6, run_x6),
     Case("X4", "X", "bridge/服务巡检",
          "bridge status 应 CONNECTED；统计在线假人数。WS 断开时记 CHECK。",
          prep_x4, run_x4),
