@@ -94,7 +94,8 @@ public final class CapabilityFrameworkTest {
         testMoveCoordModeAndStandHeightResolution();
         testLocalAStarDirectConnectAndTopLayerBounds();
         testParamSchemaHardening();
-        System.out.println("ALL 29 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        testLimitConfigDefaultsAndParse();
+        System.out.println("ALL 30 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -1362,6 +1363,34 @@ public final class CapabilityFrameworkTest {
         Map<String, Object> json = schemas.get(2).toJsonSchema();
         assertEq(1, json.get("minLength"), "toJsonSchema 应输出 minLength");
         assertEq(500, json.get("maxLength"), "toJsonSchema 应输出 maxLength");
+    }
+
+    /** limits.yml：默认值与解析/回落（距离单位=格，时长单位=tick）。 */
+    private static void testLimitConfigDefaultsAndParse() {
+        var d = com.angelavatar.mods.config.LimitConfig.DEFAULTS;
+        assertEq(256.0, d.moveMaxDistanceBlocks(), "默认 move 距离");
+        assertEq(64.0, d.followMaxDistanceBlocks(), "默认 follow 距离");
+        assertEq(32.0, d.lookAtMaxDistanceBlocks(), "默认 look_at 距离");
+        assertEq(4.5, d.dropItemMaxDistanceBlocks(), "默认 drop_item 距离");
+        assertEq(6000, d.maxMovementTaskTicks(), "默认移动任务时长");
+        assertEq(0, d.sayRateLimitMaxMessages(), "say 限速默认关闭");
+        assertEq(600, d.lookAtTrackMaxTicks(), "默认 track 时长");
+        assertEq(20, d.queryBlocksCooldownTicks(), "默认 query_blocks 冷却");
+
+        var parsed = com.angelavatar.mods.config.LimitConfig.fromMap(Map.of(
+                "move_max_distance_blocks", 10,
+                "say_rate_limit_max_messages", 5,
+                "query_blocks_cooldown_ticks", 0,
+                "look_at_track_max_ticks", 100));
+        assertEq(10.0, parsed.moveMaxDistanceBlocks(), "解析 move");
+        assertEq(5, parsed.sayRateLimitMaxMessages(), "解析 say 限速");
+        assertEq(0, parsed.queryBlocksCooldownTicks(), "解析 query_blocks 冷却 0");
+        assertEq(100, parsed.lookAtTrackMaxTicks(), "解析 track 上限");
+
+        var bad = com.angelavatar.mods.config.LimitConfig.fromMap(Map.of(
+                "move_max_distance_blocks", -1, "max_movement_task_ticks", 0));
+        assertEq(256.0, bad.moveMaxDistanceBlocks(), "非法距离回落默认");
+        assertEq(6000, bad.maxMovementTaskTicks(), "非法时长回落默认");
     }
 
     private static void assertEq(Object expected, Object actual, String msg) {

@@ -172,9 +172,7 @@ public final class SocialCapabilities {
         return maxEnd;
     }
 
-    /** P19：say 频率上限（每 100 tick = 5 秒最多 3 条）。 */
-    private static final int SAY_RATE_WINDOW_TICKS = 100;
-    private static final int SAY_RATE_MAX_MESSAGES = 3;
+    /** say 限速状态；限速本身由 limits.yml 的 say_rate_limit_* 控制，默认 0 = 关闭。 */
     private static final java.util.Map<String, long[]> SAY_RATE = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** P19：剥掉 § 格式码与不可见控制字符，避免伪造系统口吻或污染聊天栏。 */
@@ -186,13 +184,20 @@ public final class SocialCapabilities {
     }
 
     private static boolean allowSayRate(AngelFakePlayer player, long now) {
+        var limits = com.angelavatar.mods.config.AvatarConfig.limits;
+        int maxMessages = limits.sayRateLimitMaxMessages();
+        if (maxMessages <= 0) {
+            // 0 = 关闭限速（默认）
+            return true;
+        }
+        int windowTicks = Math.max(1, limits.sayRateLimitWindowTicks());
         long[] state = SAY_RATE.computeIfAbsent(player.getPlayerId(), k -> new long[]{now, 0L});
         synchronized (state) {
-            if (now - state[0] >= SAY_RATE_WINDOW_TICKS) {
+            if (now - state[0] >= windowTicks) {
                 state[0] = now;
                 state[1] = 0L;
             }
-            if (state[1] >= SAY_RATE_MAX_MESSAGES) {
+            if (state[1] >= maxMessages) {
                 return false;
             }
             state[1]++;
@@ -217,8 +222,9 @@ public final class SocialCapabilities {
 
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null && !allowSayRate(player, ctx.gameTime())) {
-                return CapabilityResult.rejected("发言过于频繁（每 " + SAY_RATE_WINDOW_TICKS + " tick 最多 "
-                        + SAY_RATE_MAX_MESSAGES + " 条），请稍后再试。");
+                var limits = com.angelavatar.mods.config.AvatarConfig.limits;
+                return CapabilityResult.rejected("发言过于频繁（每 " + limits.sayRateLimitWindowTicks()
+                        + " tick 最多 " + limits.sayRateLimitMaxMessages() + " 条），请稍后再试。");
             }
             if (player != null && !targetPlayer.isEmpty()) {
                 MinecraftServer server = player.level().getServer();

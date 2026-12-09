@@ -24,6 +24,7 @@ public final class AvatarConfig {
     public static ModSettings settings = ModSettings.DEFAULTS;
     public static TelemetryConfig telemetry = TelemetryConfig.DEFAULTS;
     public static BehaviorConfig behavior = BehaviorConfig.DEFAULTS;
+    public static LimitConfig limits = LimitConfig.DEFAULTS;
     private static volatile Path lastConfigDir;
 
     private AvatarConfig() {
@@ -151,6 +152,7 @@ public final class AvatarConfig {
         settings = settingsRead.settings;
         telemetry = TelemetryConfig.loadOrCreate(dir.resolve("telemetry.yml"));
         behavior = BehaviorConfig.loadOrCreate(dir.resolve("behavior.yml"));
+        limits = LimitConfig.loadOrCreate(dir.resolve("limits.yml"));
         overrides.clear();
         overrides.putAll(AvatarBehaviorOverride.loadAll(dir.resolve("overrides.json")));
 

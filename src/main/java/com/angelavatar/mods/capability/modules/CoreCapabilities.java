@@ -35,6 +35,8 @@ public final class CoreCapabilities {
     private static final int QUERY_BLOCKS_MAX_TYPES = 24;
     /** query_blocks 返回的样本坐标上限。 */
     private static final int QUERY_BLOCKS_MAX_SAMPLES = 16;
+    /** query_blocks 每假人上次成功查询的 tick（冷却判定）。 */
+    private static final Map<String, Long> LAST_QUERY_BLOCKS_TICK = new java.util.concurrent.ConcurrentHashMap<>();
 
     private CoreCapabilities() {
     }
@@ -71,7 +73,7 @@ public final class CoreCapabilities {
                 CapabilityChannel.NONE,
                 true,
                 true,
-                20,
+                0,
                 List.of(
                         ParamSchema.optional("radius", ParamSchema.ParamType.INT, 2, "1..4")
                 ),
@@ -93,6 +95,17 @@ public final class CoreCapabilities {
         var player = ctx.fakePlayer();
         if (player == null || player.level() == null) {
             return CapabilityResult.failed("假人未上线或世界不可用。");
+        }
+        // 冷却由 limits.yml 的 query_blocks_cooldown_ticks 控制（0 = 无冷却），动态生效
+        int cooldown = com.angelavatar.mods.config.AvatarConfig.limits.queryBlocksCooldownTicks();
+        if (cooldown > 0) {
+            long now = ctx.gameTime();
+            Long last = LAST_QUERY_BLOCKS_TICK.get(player.getPlayerId());
+            if (last != null && now - last < cooldown) {
+                long remain = cooldown - (now - last);
+                return CapabilityResult.rejected("query_blocks 冷却中（剩余 " + remain + " tick）。");
+            }
+            LAST_QUERY_BLOCKS_TICK.put(player.getPlayerId(), now);
         }
         int radius = ((Number) args.getOrDefault("radius", 2)).intValue();
         radius = Math.max(1, Math.min(4, radius));
