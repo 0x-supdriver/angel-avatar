@@ -10,6 +10,7 @@ CoreCapabilities（源码只读分析，见 notes/长稳测试方案_1.1.2.md �
 """
 from __future__ import annotations
 
+import re
 import time
 
 import acceptance_chat as ac
@@ -124,14 +125,27 @@ def p_attack(h: "ac.Harness"):
     h.cmd('summon minecraft:zombie 6.5 201 4.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,CustomName:\'"PATKDummy"\',Tags:["patkdummy"]}')
     time.sleep(0.3)
     echo = P.fire(h, "attack", "target=PATKDummy")
-    time.sleep(1.2)
+    # 固定 1.2s 采样有两个坑：上一场景的通道任务还没退会推后出手；而僵尸
+    # 被打死后 Health 读取直接失败（None），旧断言把它当"没打到"（实机踩过，
+    # 日志里僵尸明明是被天使一号机打死的）。改成轮询到"掉血或消失"。
+    zh = None
+    hit = False
+    deadline = time.time() + 6.0
+    while time.time() < deadline:
+        time.sleep(0.4)
+        raw = h.cmd("data get entity @e[type=minecraft:zombie,tag=patkdummy,limit=1] Health")
+        if "No entity" in raw or "no entity" in raw.lower():
+            hit, zh = True, 0.0          # 目标已消失 = 被击杀
+            break
+        m = re.search(r":\s*([\d.]+)f", raw)
+        zh = float(m.group(1)) if m else None
+        if zh is not None and zh < 20.0:
+            hit = True
+            break
     st = ac._state(ac._status(h, "attack"))
-    zh = h.health("@e[type=minecraft:zombie,tag=patkdummy,limit=1]") \
-        if h.cmd("data get entity @e[type=minecraft:zombie,tag=patkdummy,limit=1] Health") else None
     h.cmd("kill @e[type=minecraft:zombie,tag=patkdummy,limit=1]")
-    hit = zh is not None and zh < 20.0
     ok = echo and "未找到" not in echo and (hit or "已攻击" in echo) and st != "ERROR"
-    return ok, f"回显={echo[:40]}，终态={st}，僵尸血量={zh}"
+    return ok, f"回显={echo[:40]}，终态={st}，僵尸血量={zh}，命中={'是' if hit else '否'}"
 
 
 def p_use_item(h: "ac.Harness"):

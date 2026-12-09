@@ -91,20 +91,39 @@ def _ka_damage(h: "ac.Harness") -> tuple:
     return hp, dmg
 
 
+def _aura_hit(h: "ac.Harness", timeout_s: float = 20.0) -> tuple:
+    """等 kill_aura 真正打出伤害并进入终态，返回 (伤害, 状态, 耗时)。
+
+    固定 6.5s 采样在"上一场景光环还在跑 / 冷却排队"时读到 0 伤害，把正常
+    命中误判成没伤害：实机日志里 KADummy 是在采样后 1 秒才被打死的。
+    目标消失（Health 读不到）按满血 500 计，即已被打死。
+    """
+    t0 = time.time()
+    dmg, st = 0.0, ""
+    while time.time() - t0 < timeout_s:
+        hp, d = _ka_damage(h)
+        if d is not None:
+            dmg = d
+        elif hp is None:
+            dmg = 500.0
+        st = ac._state(ac._status(h, "kill_aura"))
+        if dmg > 0.2 and st in ("IDLE", "COOLDOWN", "ERROR"):
+            return dmg, st, time.time() - t0
+        time.sleep(0.5)
+    return dmg, st or "?", time.time() - t0
+
+
 def run_k1(h: "ac.Harness"):
     yaw0 = h.rotation(ac.AVATAR)
     start = h.cmd(f"angela set {ac.AVATAR} kill_aura act duration_ticks=100")
-    for _ in range(13):
-        time.sleep(0.5)
+    dmg, st, el = _aura_hit(h)
     yaw1 = h.rotation(ac.AVATAR)
-    st = ac._state(ac._status(h, "kill_aura"))
-    hp, dmg = _ka_damage(h)
     h.cmd("angela config set enable_pvp true")
     spun = yaw0 is not None and yaw1 is not None and abs(((yaw1 - yaw0 + 180.0) % 360.0) - 180.0) > 15.0
     ok = ("转速 75" in start and "间隔 1" in start and "伤害 50%" in start
-          and dmg is not None and dmg > 3.0 and spun and st == "IDLE")
+          and dmg > 3.0 and spun and st in ("IDLE", "COOLDOWN"))
     return ok, (f"启动参数含转速75/间隔1/伤害50%={'转速 75' in start and '间隔 1' in start and '伤害 50%' in start}；"
-                f"KADummy 掉血={0 if dmg is None else round(dmg, 2)}，旋转={spun}，终态={st}")
+                f"KADummy 掉血={round(dmg, 2)}，旋转={spun}，终态={st}，用时={el:.1f}s")
 
 
 def run_k2(h: "ac.Harness"):
@@ -114,17 +133,14 @@ def run_k2(h: "ac.Harness"):
     yaw0 = h.rotation(ac.AVATAR)
     start = h.cmd(f"angela set {ac.AVATAR} kill_aura act duration_ticks=100 "
                   "spin_speed=165 click_interval_ticks=3 damage_scale=0.1")
-    for _ in range(13):
-        time.sleep(0.5)
+    dmg, st, el = _aura_hit(h)
     yaw1 = h.rotation(ac.AVATAR)
-    st = ac._state(ac._status(h, "kill_aura"))
-    hp, dmg = _ka_damage(h)
     h.cmd("angela config set enable_pvp true")
     spun = yaw0 is not None and yaw1 is not None and abs(((yaw1 - yaw0 + 180.0) % 360.0) - 180.0) > 15.0
     ok = ("转速 165" in start and "间隔 3" in start and "伤害 10%" in start
-          and dmg is not None and 0.2 < dmg < 6.0 and spun and st == "IDLE")
+          and 0.2 < dmg < 6.0 and spun and st in ("IDLE", "COOLDOWN"))
     return ok, (f"启动参数含转速165/间隔3/伤害10%={'转速 165' in start and '间隔 3' in start and '伤害 10%' in start}；"
-                f"KADummy 掉血={0 if dmg is None else round(dmg, 2)}（应远低于默认 50%），旋转={spun}，终态={st}")
+                f"KADummy 掉血={round(dmg, 2)}（应远低于默认 50%），旋转={spun}，终态={st}，用时={el:.1f}s")
 
 
 # --- N1/N2：追击 / 原地转 ---------------------------------------------------
