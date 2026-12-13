@@ -1,5 +1,8 @@
 package com.angelavatar.mods.entity;
 
+import com.angelavatar.mods.bridge.event.EventRegistry;
+import com.angelavatar.mods.bridge.event.EventSignal;
+
 import org.slf4j.Logger;
 
 import com.mojang.authlib.GameProfile;
@@ -106,7 +109,8 @@ public class AngelFakePlayer extends ServerPlayer {
         data.put("text", text);
         data.put("channel", isWhisper ? "whisper" : "team");
         data.put("target_player", this.displayName);
-        com.angelavatar.mods.bridge.BridgeManager.sendGameEvent(this.playerId, "chat", data);
+        com.angelavatar.mods.bridge.BridgeManager.sendGameEvent(this.playerId,
+                EventSignal.of(isWhisper ? EventRegistry.CHAT_WHISPER : EventRegistry.CHAT_TEAM, data));
     }
 
     public String getPlayerId() {
@@ -354,7 +358,7 @@ public class AngelFakePlayer extends ServerPlayer {
         data.put("sender_id", "system");
         data.put("text", "[TPA提示] " + notice);
         data.put("channel", "system");
-        com.angelavatar.mods.bridge.BridgeManager.sendGameEvent(this.playerId, "chat", data);
+        com.angelavatar.mods.bridge.BridgeManager.sendGameEvent(this.playerId, EventSignal.of(EventRegistry.CHAT_TPA, data));
     }
 
     private static String extractTpaNotice(net.minecraft.network.chat.Component root) {

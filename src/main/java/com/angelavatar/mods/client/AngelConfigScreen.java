@@ -40,7 +40,7 @@ public final class AngelConfigScreen extends Screen {
 
     private static final Type MODEL_LIST_TYPE = new TypeToken<List<ModelEntry>>() {}.getType();
     private static final String[] COLLECTOR_NAMES = {
-            "pose", "vitals", "runtime", "hands", "hotbar", "inventory", "world_env", "entities", "sight_player"
+            "pose", "vitals", "runtime", "hands", "hotbar", "inventory", "world_env", "entities"
     };
 
     private final Screen parent;
@@ -679,33 +679,13 @@ public final class AngelConfigScreen extends Screen {
         int half = (w - 8) / 2;
         int row = 22;
 
-        y = addSectionHeader(left, y, w, "── 全局采集与退避 (telemetry.yml) ──");
+        y = addSectionHeader(left, y, w, "── 状态采集 (telemetry.yml) ──");
         addScrollToggle(left, y, half, "采集调试日志", telemetryDraft.debug(),
-                v -> telemetryDraft = withTelemetry(v, null, null, null, null, null));
-        addScrollToggle(left + half + 8, y, half, "空闲指数退避", telemetryDraft.backoffEnabled(),
-                v -> telemetryDraft = withTelemetry(null, null, v, null, null, null));
-        y += row;
-
-        addScrollNumeric(left, y, w, "专有采集与视野事件最小间隔",
-                String.format(Locale.ROOT, "%.2f 秒", telemetryDraft.minReportIntervalSeconds()),
-                () -> telemetryDraft = withTelemetry(null, Math.max(0.0D, round2(telemetryDraft.minReportIntervalSeconds() - 0.1D)), null, null, null, null),
-                () -> telemetryDraft = withTelemetry(null, Math.min(10.0D, round2(telemetryDraft.minReportIntervalSeconds() + 0.1D)), null, null, null, null));
-        y += row;
-
-        addScrollNumeric(left, y, w, "退避倍率",
-                String.format(Locale.ROOT, "%.1fx", telemetryDraft.backoffMultiplier()),
-                () -> telemetryDraft = withTelemetry(null, null, null, Math.max(1.0D, round2(telemetryDraft.backoffMultiplier() - 0.5D)), null, null),
-                () -> telemetryDraft = withTelemetry(null, null, null, Math.min(5.0D, round2(telemetryDraft.backoffMultiplier() + 0.5D)), null, null));
-        y += row;
-
-        addScrollNumeric(left, y, w, "最大退避周期",
-                String.format(Locale.ROOT, "%.1f 秒", telemetryDraft.maxBackoffIntervalSeconds()),
-                () -> telemetryDraft = withTelemetry(null, null, null, null, Math.max(5.0D, telemetryDraft.maxBackoffIntervalSeconds() - 5.0D), null),
-                () -> telemetryDraft = withTelemetry(null, null, null, null, Math.min(120.0D, telemetryDraft.maxBackoffIntervalSeconds() + 5.0D), null));
+                v -> telemetryDraft = new TelemetryConfig.SnapshotDto(v, telemetryDraft.collectors()));
         y += row + 4;
 
         for (String name : COLLECTOR_NAMES) {
-            y = addSectionHeader(left, y, w, ("sight_player".equals(name) ? "── 事件: " : "── 采集器: ") + name + " ──");
+            y = addSectionHeader(left, y, w, "── 采集器: " + name + " ──");
             CollectorPolicy pol = telemetryDraft.collectors().getOrDefault(
                     name, new CollectorPolicy(false, false, true, 5.0D, 0.5D));
             addScrollToggle(left, y, half, "定期上报", pol.periodic(),
@@ -742,7 +722,7 @@ public final class AngelConfigScreen extends Screen {
     private void updateCollector(String name, CollectorPolicy next) {
         Map<String, CollectorPolicy> copy = new LinkedHashMap<>(telemetryDraft.collectors());
         copy.put(name, next);
-        telemetryDraft = withTelemetry(null, null, null, null, null, copy);
+        telemetryDraft = new TelemetryConfig.SnapshotDto(telemetryDraft.debug(), copy);
     }
 
     // ==================== 全局 Tab 3：models.yml（假人管理） ====================
@@ -1213,21 +1193,6 @@ public final class AngelConfigScreen extends Screen {
                 Math.max(1, Math.min(300, fenceDecaySeconds)),
                 Math.max(5, Math.min(1800, leaderResetDecaySeconds)),
                 g.killAuraSpinSpeed(), g.killAuraClickIntervalTicks(), g.killAuraDamageScale()
-        );
-    }
-
-    private TelemetryConfig.SnapshotDto withTelemetry(
-            Boolean debug, Double minInt, Boolean backoffEn, Double backoffMult, Double maxBackoff,
-            Map<String, CollectorPolicy> collectors
-    ) {
-        TelemetryConfig.SnapshotDto t = telemetryDraft;
-        return new TelemetryConfig.SnapshotDto(
-                debug != null ? debug : t.debug(),
-                minInt != null ? minInt : t.minReportIntervalSeconds(),
-                backoffEn != null ? backoffEn : t.backoffEnabled(),
-                backoffMult != null ? backoffMult : t.backoffMultiplier(),
-                maxBackoff != null ? maxBackoff : t.maxBackoffIntervalSeconds(),
-                collectors != null ? collectors : t.collectors()
         );
     }
 

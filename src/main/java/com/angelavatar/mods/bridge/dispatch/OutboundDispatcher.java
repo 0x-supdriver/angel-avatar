@@ -12,6 +12,8 @@ public final class OutboundDispatcher {
     private final BridgeTransport socket;
     private final Runnable failure;
     private final Queue<BridgeEnvelope> control = new ArrayDeque<>(), responses = new ArrayDeque<>(), events = new ArrayDeque<>();
+    // 聊天在事件内部优先，普通事件不能占满最后 32 个名额。
+    private final Queue<BridgeEnvelope> chats = new ArrayDeque<>();
     private final Map<String, Map<String, Object>> pending = new LinkedHashMap<>();
     private final Map<String, Map<String, Object>> ready = new LinkedHashMap<>();
     private long seq, lastTick = Long.MIN_VALUE;
@@ -27,10 +29,13 @@ public final class OutboundDispatcher {
         if (closed) return SendResult.OFFLINE;
         var queue = switch (frame.type()) {
             case BridgeEnvelope.TYPE_QUERY_RESULT -> responses;
-            case BridgeEnvelope.TYPE_EVENT -> events;
+            case BridgeEnvelope.TYPE_EVENT -> "chat".equals(frame.payload().get("event")) ? chats : events;
             default -> control;
         };
-        if (queue.size() >= (queue == events ? 256 : 32)) return SendResult.BACKPRESSURE;
+        if (queue == events || queue == chats) {
+            if (events.size() + chats.size() >= 256 || (queue == events && events.size() >= 224))
+                return SendResult.BACKPRESSURE;
+        } else if (queue.size() >= 32) return SendResult.BACKPRESSURE;
         queue.add(frame);
         wake();
         return SendResult.ACCEPTED;
@@ -68,9 +73,9 @@ public final class OutboundDispatcher {
     private synchronized BridgeEnvelope next() {
         if (!control.isEmpty()) return control.remove();
         if (!responses.isEmpty()) return responses.remove();
-        if (!events.isEmpty() && (!preferState || ready.isEmpty())) {
+        if ((!chats.isEmpty() || !events.isEmpty()) && (!preferState || ready.isEmpty())) {
             preferState = true;
-            return events.remove();
+            return chats.isEmpty() ? events.remove() : chats.remove();
         }
         if (ready.isEmpty()) {
             writing = false;
@@ -107,6 +112,7 @@ public final class OutboundDispatcher {
         control.clear();
         responses.clear();
         events.clear();
+        chats.clear();
         pending.clear();
         ready.clear();
     }

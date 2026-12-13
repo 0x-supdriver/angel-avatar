@@ -1,0 +1,19 @@
+# 每个假人在滑动 20 ticks 内的普通事件额度。聊天、死亡、受伤和任务结果独立。
+normal_per_second: 4
+# cooldown_ticks 按事件类型，dedup_ticks 按同一来源去重，0 关闭。task_finished 由 ACK 管理。
+events:
+  chat.global: {enabled: true}
+  chat.whisper: {enabled: true}
+  chat.team: {enabled: true}
+  chat.tpa: {enabled: true}
+  chat.coop: {enabled: true}
+  chat.coop_system: {enabled: true}
+  chat.coop_poll: {enabled: true}
+  chat.debug: {enabled: true}
+  damage: {enabled: true, cooldown_ticks: 10, dedup_ticks: 0}
+  death: {enabled: true}
+  kill_player: {enabled: true, cooldown_ticks: 0, dedup_ticks: 0}
+  join: {enabled: true, cooldown_ticks: 0, dedup_ticks: 1}
+  leave: {enabled: true, cooldown_ticks: 0, dedup_ticks: 1}
+  game_mode_change: {enabled: true, cooldown_ticks: 0, dedup_ticks: 1}
+  player_crouch_spam: {enabled: true, cooldown_ticks: 0, dedup_ticks: 100}

@@ -21,7 +21,36 @@ final class EntityCollector {
 
     private EntityCollector() {}
 
-    static Map<String, Object> collect(AngelFakePlayer fake, Map<String, Object> params) {
+    record Snapshot(double radius, List<Map<String, Object>> entities) {
+        Map<String, Object> payload() { return Map.of("radius", radius, "entities", entities); }
+
+        /** 按已上报的距离选最近五个，只投影事件需要的字段，避免重复扫描和视线测试。 */
+        List<Map<String, Object>> damageNearby() {
+            return entities.stream()
+                    .filter(e -> distance(e) <= 8.0)
+                    .sorted(java.util.Comparator.comparingDouble(Snapshot::distance))
+                    .limit(5)
+                    .map(Snapshot::compact)
+                    .toList();
+        }
+
+        private static double distance(Map<String, Object> entity) {
+            return ((Number) entity.get("dist")).doubleValue();
+        }
+
+        private static final List<String> DAMAGE_KEYS = List.of("uuid", "channel", "name", "type", "dist",
+                "x", "y", "z", "blocked", "main_hand", "off_hand", "game_mode");
+
+        private static Map<String, Object> compact(Map<String, Object> entity) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            for (String key : DAMAGE_KEYS) {
+                if (entity.containsKey(key)) result.put(key, entity.get(key));
+            }
+            return result;
+        }
+    }
+
+    static Snapshot collect(AngelFakePlayer fake, Map<String, Object> params) {
         double radius = DEFAULT_RADIUS;
         if (params != null && params.get("radius") instanceof Number n) {
             radius = Math.max(1.0D, Math.min(24.0D, n.doubleValue()));
@@ -42,7 +71,7 @@ final class EntityCollector {
             EntityDetails.append(channel, e, info);
             list.add(info);
         }
-        return Map.of("radius", radius, "entities", list);
+        return new Snapshot(radius, list);
     }
 
     /** 水平极坐标。+X 转向 +Z 为正，速度单位为格/tick。水平重合时没有径向基。 */
@@ -66,8 +95,8 @@ final class EntityCollector {
         return Math.round(speed * 1000) / 1000.0;
     }
 
-    /** 单条周边实体的上报字段（管线与受击原路共用，名称统一走 {@link TelemetryIds}）。 */
-    static Map<String, Object> describeSurroundingEntity(Entity e, AngelFakePlayer fake) {
+    /** 单条周边实体的上报字段（名称统一走 {@link TelemetryIds}）。 */
+    private static Map<String, Object> describeSurroundingEntity(Entity e, AngelFakePlayer fake) {
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("name", e.getName().getString());
         info.put("type", TelemetryIds.of(e.getType()));

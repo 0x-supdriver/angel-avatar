@@ -49,7 +49,7 @@ public final class BridgeFrameworkTest {
         testWsAuthRejected();
         ReverseBridgeTest.run();
         com.angelavatar.mods.bridge.telemetry.StateSyncTest.run();
-        testTelemetrySchedulerBackoffIgnoresVolatileClock();
+        com.angelavatar.mods.bridge.event.EventPipelineTest.run();
         testDamageSourceEnvironmentMapping();
         testPluginAutoMessagePrefixFilter();
         testTelemetryIdNamespaceStripping();
@@ -149,7 +149,7 @@ public final class BridgeFrameworkTest {
             BridgeSession client = new BridgeSession(new ModelEntry("a","angel_ws","default","",
                     "ws://127.0.0.1:" + server.port(),"bot_ws_01","secret-123"),"26.1.2","1.2.0-beta",
                     NetworkConfig.disabled(), Runnable::run, pool, http, (id,tasks) -> receivedTasks.offer(tasks),
-                    (id,key,params) -> Map.of(), listener, policy -> {});
+                    (id,key,params) -> Map.of(), listener);
             try {
                 client.start();
 
@@ -183,8 +183,8 @@ public final class BridgeFrameworkTest {
                 assertEq("runtime", ((Map<?, ?>)((Map<?, ?>) items.get(1)).get("payload")).get("kind"), "运行态");
                 client.sendStateReport("pose", "change", Map.of("x", 1));
                 assertTrue(!client.flushStateReports(100), "同 tick 不能重复提交");
-                client.sendGameEvent("sight_player", Map.of("players", List.of("Alex")));
-                assertEq("event", BridgeEnvelope.parse(server.takeText(5)).type(), "视野事件不等待状态额度");
+                client.sendGameEvent("join", Map.of("player_name", "Alex"));
+                assertEq("event", BridgeEnvelope.parse(server.takeText(5)).type(), "加入事件不等待状态额度");
                 client.sendStateReport("pose", "change", Map.of("x", 2));
                 client.flushStateReports(101);
                 var pose = BridgeEnvelope.parse(server.takeText(5));
@@ -236,30 +236,6 @@ public final class BridgeFrameworkTest {
         }
     }
 
-    private static void testTelemetrySchedulerBackoffIgnoresVolatileClock() {
-        var scheduler = new com.angelavatar.mods.bridge.telemetry.TelemetryScheduler();
-        var policy = new com.angelavatar.mods.config.CollectorPolicy(true, false, true, 1.0D, 0.0D);
-        var config = new com.angelavatar.mods.config.TelemetryConfig(
-                false, 0.0D, true, 2.0D, 30.0D, Map.of("runtime", policy));
-
-        // 首次触发（tick=0），之后仅 tick 字段变化：20t 触发后退避到 40t（tick=40 不触发，tick=60 触发并退避到 80t）
-        assertEq("periodic", scheduler.evaluate("p1", "runtime", 0L, policy, config,
-                Map.of("tick", 0L, "running", List.of(), "queued", List.of())), "tick=0 应触发");
-        assertEq("periodic", scheduler.evaluate("p1", "runtime", 20L, policy, config,
-                Map.of("tick", 20L, "running", List.of(), "queued", List.of())), "tick=20 首次无变化触发并退避至 40t");
-        assertEq(null, scheduler.evaluate("p1", "runtime", 40L, policy, config,
-                Map.of("tick", 40L, "running", List.of(), "queued", List.of())), "退避至 40t 后 tick=40 不应触发");
-        assertEq("periodic", scheduler.evaluate("p1", "runtime", 60L, policy, config,
-                Map.of("tick", 60L, "running", List.of(), "queued", List.of())), "退避 40t 后 tick=60 应触发");
-        // 当有真实状态变化（如 done 非空）时，下次应重置回基础间隔 20t
-        assertEq("periodic", scheduler.evaluate("p1", "runtime", 140L, policy, config,
-                Map.of("tick", 140L, "running", List.of(), "done", List.of(Map.of("action", "say")))),
-                "真实变化后应触发并重置间隔");
-        assertEq("periodic", scheduler.evaluate("p1", "runtime", 160L, policy, config,
-                Map.of("tick", 160L, "running", List.of(), "done", List.of(Map.of("action", "say")))),
-                "重置后 20t 应再次触发");
-    }
-
     private static void testWsAuthRejected() throws Exception {
         try (MiniWsServer server = new MiniWsServer()) {
             server.start();
@@ -268,7 +244,7 @@ public final class BridgeFrameworkTest {
             BridgeSession client = new BridgeSession(new ModelEntry("a","angel_bad","default","",
                     "ws://127.0.0.1:" + server.port(),"bot_bad","wrong-token"),"26.1.2","1.2.0-beta",
                     NetworkConfig.disabled(), Runnable::run, pool, http, (id,tasks) -> {},
-                    (id,key,params) -> Map.of(), NOOP, policy -> {});
+                    (id,key,params) -> Map.of(), NOOP);
             try {
                 client.start();
                 server.takeText(5); // auth

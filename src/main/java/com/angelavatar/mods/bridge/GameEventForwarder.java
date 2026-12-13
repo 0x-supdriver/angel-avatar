@@ -1,5 +1,8 @@
 package com.angelavatar.mods.bridge;
 
+import com.angelavatar.mods.bridge.event.EventRegistry;
+import com.angelavatar.mods.bridge.event.EventSignal;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,7 +17,6 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import com.angelavatar.mods.config.AvatarConfig;
-import com.angelavatar.mods.bridge.telemetry.TelemetryCollectors;
 import com.angelavatar.mods.bridge.telemetry.TelemetryIds;
 import com.angelavatar.mods.entity.AngelFakePlayer;
 import com.angelavatar.mods.entity.AvatarManager;
@@ -36,12 +38,10 @@ public final class GameEventForwarder {
 
     private static final long CROUCH_WINDOW_TICKS = 40L;   // 2 秒滑窗
     private static final int CROUCH_MIN_PRESSES = 3;       // 2 秒内至少连按 3 次 Shift
-    private static final long CROUCH_COOLDOWN_TICKS = 100L; // 每次汇总上报后 5 秒防抖冷却
     private static final double CROUCH_NOTIFY_RADIUS = 16.0D;
 
     private static final class ShiftBurstTracker {
         boolean lastSneaking = false;
-        long lastReportedTick = -CROUCH_COOLDOWN_TICKS;
         final java.util.ArrayDeque<Long> pressTicks = new java.util.ArrayDeque<>();
     }
 
@@ -60,7 +60,7 @@ public final class GameEventForwarder {
         data.put("sender_is_avatar", false);
         data.put("text", event.getRawText());
         data.put("channel", "global");
-        BridgeManager.broadcastGameEvent("chat", data);
+        BridgeManager.broadcastGameEvent(EventSignal.of(EventRegistry.CHAT_GLOBAL, data));
     }
 
     /** 聊天文本是否以插件自动播报前缀开头（匹配列表见 {@link #PLUGIN_AUTO_MESSAGE_PREFIXES}）。 */
@@ -108,26 +108,27 @@ public final class GameEventForwarder {
         if (!(event.getEntity() instanceof AngelFakePlayer fake)) {
             return;
         }
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("amount", Math.round(event.getOriginalDamage() * 10.0F) / 10.0F);
-        data.put("health_after", Math.round(fake.getHealth() * 10.0F) / 10.0F);
-        data.put("max_hp", Math.round(fake.getMaxHealth() * 10.0F) / 10.0F);
-        data.put("food", fake.getFoodData().getFoodLevel());
-        data.put("armor", fake.getArmorValue());
-        var source = event.getSource();
-        var attacker = source.getEntity();
-        // source 对 AI 只表达"谁/什么弄伤的"：有实体攻击者给实体名；环境伤害把原版伤害消息 id
-        // 映射成中文并标上"环境"，例如 inWall → 环境(窒息)。避免把 inWall/fall 拟人化成偷袭者，
-        // 也不额外加字段（插件侧格式化成"受到来自 环境(窒息) 的 1 点伤害"即可读）。
-        data.put("source", attacker != null
-                ? attacker.getName().getString()
-                : environmentSource(source));
-        // 受击事件的附近实体走原始路径，不参与实体上报的通道/配额管线
-        List<Map<String, Object>> nearby = TelemetryCollectors.collectNearbyForDamage(fake, 8.0D, 5);
-        if (!nearby.isEmpty()) {
-            data.put("nearby", nearby);
-        }
-        BridgeManager.sendGameEvent(fake.getPlayerId(), "damage", data);
+        BridgeManager.sendGameEvent(fake.getPlayerId(), new EventSignal(EventRegistry.DAMAGE, event.getSource().getMsgId(), () -> {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("amount", Math.round(event.getOriginalDamage() * 10.0F) / 10.0F);
+            data.put("health_after", Math.round(fake.getHealth() * 10.0F) / 10.0F);
+            data.put("max_hp", Math.round(fake.getMaxHealth() * 10.0F) / 10.0F);
+            data.put("food", fake.getFoodData().getFoodLevel());
+            data.put("armor", fake.getArmorValue());
+            var source = event.getSource();
+            var attacker = source.getEntity();
+            // source 对 AI 只表达"谁/什么弄伤的"：有实体攻击者给实体名；环境伤害把原版伤害消息 id
+            // 映射成中文并标上"环境"，例如 inWall → 环境(窒息)。避免把 inWall/fall 拟人化成偷袭者，
+            // 也不额外加字段（插件侧格式化成"受到来自 环境(窒息) 的 1 点伤害"即可读）。
+            data.put("source", attacker != null
+                    ? attacker.getName().getString()
+                    : environmentSource(source));
+            var nearby = BridgeManager.damageNearby(fake);
+            if (!nearby.isEmpty()) {
+                data.put("nearby", nearby);
+            }
+            return data;
+        }));
     }
 
     /**
@@ -213,43 +214,46 @@ public final class GameEventForwarder {
         var victim = event.getEntity();
         var source = event.getSource();
         var killer = resolveKiller(source, victim);
-        String deathMsg = source.getLocalizedDeathMessage(victim).getString();
 
         // 1. 假人自身死亡：保留原有 death 事件并补齐击杀者与是否被玩家击杀的结构化字段
         if (victim instanceof AngelFakePlayer fake) {
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("message", deathMsg);
-            data.put("damage_source", source.getMsgId());
-            if (killer != null && killer != fake) {
-                boolean killerIsPlayer = killer instanceof net.minecraft.world.entity.player.Player;
-                boolean killerIsAvatar = killer instanceof AngelFakePlayer;
-                data.put("killer_name", killer.getName().getString());
-                data.put("killer_type", TelemetryIds.of(killer.getType()));
-                data.put("killer_is_player", killerIsPlayer);
-                data.put("killer_is_avatar", killerIsAvatar);
-                data.put("killed_by_player", killerIsPlayer);
-            } else {
-                data.put("killed_by_player", false);
-            }
-            BridgeManager.sendGameEvent(fake.getPlayerId(), "death", data);
+            BridgeManager.sendGameEvent(fake.getPlayerId(), new EventSignal(EventRegistry.DEATH, "", () -> {
+                Map<String, Object> data = new LinkedHashMap<>();
+                data.put("message", source.getLocalizedDeathMessage(victim).getString());
+                data.put("damage_source", source.getMsgId());
+                if (killer != null && killer != fake) {
+                    boolean killerIsPlayer = killer instanceof net.minecraft.world.entity.player.Player;
+                    boolean killerIsAvatar = killer instanceof AngelFakePlayer;
+                    data.put("killer_name", killer.getName().getString());
+                    data.put("killer_type", TelemetryIds.of(killer.getType()));
+                    data.put("killer_is_player", killerIsPlayer);
+                    data.put("killer_is_avatar", killerIsAvatar);
+                    data.put("killed_by_player", killerIsPlayer);
+                } else {
+                    data.put("killed_by_player", false);
+                }
+                return data;
+            }));
         }
 
         // 2. 假人击杀玩家（真人或另一假人）：单独向击杀方假人上报 kill_player 事件，增强互动性
         if (victim instanceof net.minecraft.world.entity.player.Player victimPlayer
                 && killer instanceof AngelFakePlayer fakeKiller
                 && victim != fakeKiller) {
-            Map<String, Object> killData = new LinkedHashMap<>();
-            killData.put("victim_name", victimPlayer.getName().getString());
-            killData.put("victim_id", victimPlayer.getUUID().toString());
-            killData.put("victim_is_avatar", victimPlayer instanceof AngelFakePlayer);
-            killData.put("message", deathMsg);
-            killData.put("damage_source", source.getMsgId());
-            var weapon = fakeKiller.getMainHandItem();
-            if (!weapon.isEmpty()) {
-                killData.put("weapon", TelemetryIds.of(net.minecraft.core.registries.BuiltInRegistries.ITEM
-                        .getKey(weapon.getItem())));
-            }
-            BridgeManager.sendGameEvent(fakeKiller.getPlayerId(), "kill_player", killData);
+            BridgeManager.sendGameEvent(fakeKiller.getPlayerId(), new EventSignal(EventRegistry.KILL_PLAYER, victimPlayer.getStringUUID(), () -> {
+                Map<String, Object> killData = new LinkedHashMap<>();
+                killData.put("victim_name", victimPlayer.getName().getString());
+                killData.put("victim_id", victimPlayer.getUUID().toString());
+                killData.put("victim_is_avatar", victimPlayer instanceof AngelFakePlayer);
+                killData.put("message", source.getLocalizedDeathMessage(victim).getString());
+                killData.put("damage_source", source.getMsgId());
+                var weapon = fakeKiller.getMainHandItem();
+                if (!weapon.isEmpty()) {
+                    killData.put("weapon", TelemetryIds.of(net.minecraft.core.registries.BuiltInRegistries.ITEM
+                            .getKey(weapon.getItem())));
+                }
+                return killData;
+            }));
         }
     }
 
@@ -278,7 +282,8 @@ public final class GameEventForwarder {
                     AvatarConfig.settings.healthLimit()
             );
         }
-        BridgeManager.broadcastGameEvent("join", Map.of("player_name", event.getEntity().getName().getString()));
+        BridgeManager.broadcastGameEvent(new EventSignal(EventRegistry.JOIN, event.getEntity().getStringUUID(),
+                () -> Map.of("player_name", event.getEntity().getName().getString())));
     }
 
     @SubscribeEvent
@@ -287,7 +292,8 @@ public final class GameEventForwarder {
             return;
         }
         shiftTrackers.remove(event.getEntity().getUUID());
-        BridgeManager.broadcastGameEvent("leave", Map.of("player_name", event.getEntity().getName().getString()));
+        BridgeManager.broadcastGameEvent(new EventSignal(EventRegistry.LEAVE, event.getEntity().getStringUUID(),
+                () -> Map.of("player_name", event.getEntity().getName().getString())));
     }
 
     @SubscribeEvent
@@ -301,12 +307,14 @@ public final class GameEventForwarder {
         if (oldMode.equals(newMode)) {
             return;
         }
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("player_name", playerName);
-        data.put("old_mode", oldMode);
-        data.put("new_mode", newMode);
-        data.put("text", "玩家 " + playerName + " 将游戏模式从 " + oldMode + " 切换为 " + newMode);
-        BridgeManager.broadcastGameEvent("game_mode_change", data);
+        BridgeManager.broadcastGameEvent(new EventSignal(EventRegistry.GAME_MODE_CHANGE, playerName + "/" + newMode, () -> {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("player_name", playerName);
+            data.put("old_mode", oldMode);
+            data.put("new_mode", newMode);
+            data.put("text", "玩家 " + playerName + " 将游戏模式从 " + oldMode + " 切换为 " + newMode);
+            return data;
+        }));
     }
 
     @SubscribeEvent
@@ -429,7 +437,9 @@ public final class GameEventForwarder {
      * 通知 16 格内的在线假人（每玩家 5 秒冷却），避免裸 Shift 事件风暴拖垮 LLM。
      */
     private void detectPlayerCrouchSpam(net.minecraft.server.MinecraftServer server) {
-        if (server == null || AvatarManager.all().isEmpty()) {
+        if (server == null || AvatarManager.all().isEmpty()
+                || !AvatarConfig.events.rules().get(EventRegistry.PLAYER_CROUCH_SPAM).enabled()) {
+            shiftTrackers.clear();
             return;
         }
         for (var sp : server.getPlayerList().getPlayers()) {
@@ -449,12 +459,8 @@ public final class GameEventForwarder {
             if (tracker.pressTicks.size() < CROUCH_MIN_PRESSES) {
                 continue;
             }
-            if ((tickCounter - tracker.lastReportedTick) < CROUCH_COOLDOWN_TICKS) {
-                continue;
-            }
             int count = tracker.pressTicks.size();
             tracker.pressTicks.clear();
-            tracker.lastReportedTick = tickCounter;
 
             String playerName = sp.getName().getString();
             var lookVec = sp.getLookAngle().normalize();
@@ -466,18 +472,20 @@ public final class GameEventForwarder {
                 if (dist > CROUCH_NOTIFY_RADIUS) {
                     continue;
                 }
-                var toFake = fake.getEyePosition().subtract(sp.getEyePosition());
-                boolean facing = toFake.lengthSqr() > 1.0e-4 && lookVec.dot(toFake.normalize()) > 0.55D;
-                double distRounded = Math.round(dist * 10.0D) / 10.0D;
+                BridgeManager.sendGameEvent(fake.getPlayerId(), new EventSignal(EventRegistry.PLAYER_CROUCH_SPAM, sp.getStringUUID(), () -> {
+                    var toFake = fake.getEyePosition().subtract(sp.getEyePosition());
+                    boolean facing = toFake.lengthSqr() > 1.0e-4 && lookVec.dot(toFake.normalize()) > 0.55D;
+                    double distRounded = Math.round(dist * 10.0D) / 10.0D;
 
-                Map<String, Object> data = new LinkedHashMap<>();
-                data.put("player", playerName);
-                data.put("count", count);
-                data.put("distance", distRounded);
-                data.put("facing_you", facing);
-                data.put("text", "玩家 " + playerName + " 在你附近（" + distRounded + " 格"
-                        + (facing ? "，正面对着你" : "") + "）短时间内连续蹲起了 " + count + " 次（可能是打招呼或挑衅嘲讽）。");
-                BridgeManager.sendGameEvent(fake.getPlayerId(), "player_crouch_spam", data);
+                    Map<String, Object> data = new LinkedHashMap<>();
+                    data.put("player", playerName);
+                    data.put("count", count);
+                    data.put("distance", distRounded);
+                    data.put("facing_you", facing);
+                    data.put("text", "玩家 " + playerName + " 在你附近（" + distRounded + " 格"
+                            + (facing ? "，正面对着你" : "") + "）短时间内连续蹲起了 " + count + " 次（可能是打招呼或挑衅嘲讽）。");
+                    return data;
+                }));
             }
         }
     }

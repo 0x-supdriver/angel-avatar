@@ -16,7 +16,7 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
 
 /** 单个连接的状态采集。任务队列每 tick 检查版本号，变化时才构造快照。 */
 final class StateSync {
-    private final EntitySync entities = new EntitySync();
+    final EntitySync entities = new EntitySync();
     private final Channel runtime = new Channel();
     private CapabilitySet owner;
     private long revision = -1;
@@ -34,6 +34,7 @@ final class StateSync {
 
     void markTeleported() {
         teleported = true;
+        entities.invalidate();
     }
 
     void tick(AngelFakePlayer fake, long tick, TelemetryConfig config) {

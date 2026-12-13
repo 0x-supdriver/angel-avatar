@@ -752,6 +752,10 @@ public final class CapabilityFrameworkTest {
                 assertTrue(network.enabled() && network.port() == 6200 && network.host().equals("127.0.0.1")
                         && !network.serverToken().isEmpty(), "首次自动生成全局回环监听配置");
 
+                var eventFile = tmp.resolve("angelavatar/events.yml");
+                assertTrue(java.nio.file.Files.isRegularFile(eventFile), "首次加载生成事件策略");
+                java.nio.file.Files.writeString(eventFile, "normal_per_second: 7\nevents:\n  damage: {cooldown_ticks: 15}\n");
+
                 // 2. 保存并重载 common.yml
                 var common = new com.angelavatar.mods.config.ModSettings(40, false, true, 15, true, true);
                 com.angelavatar.mods.config.AvatarConfig.saveCommon(common);
@@ -771,7 +775,7 @@ public final class CapabilityFrameworkTest {
                 // 4. 保存并重载 telemetry.yml
                 var cols = new java.util.LinkedHashMap<>(com.angelavatar.mods.config.TelemetryConfig.DEFAULTS.collectors());
                 cols.put("pose", new com.angelavatar.mods.config.CollectorPolicy(true, true, true, 3.0D, 0.25D));
-                var tel = new com.angelavatar.mods.config.TelemetryConfig(true, 0.5D, false, 3.0D, 60.0D, cols);
+                var tel = new com.angelavatar.mods.config.TelemetryConfig(true, cols);
                 com.angelavatar.mods.config.AvatarConfig.saveTelemetry(tel);
 
                 // 5. 保存并重载 models.yml
@@ -816,6 +820,10 @@ public final class CapabilityFrameworkTest {
                 assertEq(2, com.angelavatar.mods.config.AvatarConfig.behavior.killAuraClickIntervalTicks(), "behavior 杀戮光环间隔往返");
                 assertEq(0.4D, com.angelavatar.mods.config.AvatarConfig.behavior.killAuraDamageScale(), "behavior 杀戮光环伤害倍率往返");
 
+                var eventConfig = com.angelavatar.mods.config.AvatarConfig.events;
+                assertEq(7, eventConfig.normalPerSecond(), "重载普通事件额度");
+                assertEq(15, eventConfig.rules().get(com.angelavatar.mods.bridge.event.EventRegistry.DAMAGE).cooldownTicks(),
+                        "重载独立冷却");
                 assertEq(true, com.angelavatar.mods.config.AvatarConfig.telemetry.debug(), "telemetry debug 往返");
                 assertEq(3.0D, com.angelavatar.mods.config.AvatarConfig.telemetry.policy("pose").intervalSeconds(), "telemetry pose 周期往返");
 
@@ -852,6 +860,7 @@ public final class CapabilityFrameworkTest {
                 // 恢复默认内存态以免影响后续测试
                 com.angelavatar.mods.config.AvatarConfig.settings = com.angelavatar.mods.config.ModSettings.DEFAULTS;
                 com.angelavatar.mods.config.AvatarConfig.behavior = com.angelavatar.mods.config.BehaviorConfig.DEFAULTS;
+                com.angelavatar.mods.config.AvatarConfig.events = com.angelavatar.mods.config.EventConfig.DEFAULTS;
                 com.angelavatar.mods.config.AvatarConfig.telemetry = com.angelavatar.mods.config.TelemetryConfig.DEFAULTS;
                 com.angelavatar.mods.config.AvatarConfig.overrides.clear();
                 com.angelavatar.mods.config.AvatarConfig.models.clear();

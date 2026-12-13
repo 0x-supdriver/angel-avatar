@@ -59,7 +59,7 @@ final class ReverseBridgeTest {
                 var model = new ModelEntry(id,id,"","","","sameBot","",ModelEntry.Mode.BOT_TO_MOD);
                 var s = new BridgeSession(model,"mc","test",conf,Runnable::run,pool,http,
                         (pid,tasks) -> actions.add(pid), (pid,key,args) -> Map.of("pid",pid),
-                        BridgeFrameworkTest.NOOP, policy -> {});
+                        BridgeFrameworkTest.NOOP);
                 sessions.put(id,s);
                 s.start();
             }

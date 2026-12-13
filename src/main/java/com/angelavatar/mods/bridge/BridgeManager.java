@@ -8,6 +8,8 @@ import java.util.concurrent.*;
 import com.angelavatar.mods.bridge.session.BridgeSession;
 import com.angelavatar.mods.bridge.transport.BridgeListener;
 import com.angelavatar.mods.bridge.telemetry.*;
+import com.angelavatar.mods.bridge.event.EventRegistry;
+import com.angelavatar.mods.bridge.event.EventSignal;
 import com.angelavatar.mods.config.NetworkConfig;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -104,7 +106,7 @@ public final class BridgeManager {
             }
         };
         var session = new BridgeSession(model, server.getServerVersion(), version, applied, server, workers, http,
-                actionHandler, queryHandler, events, policy -> checkPluginPolicyConflicts(server, id, policy));
+                actionHandler, queryHandler, events);
         sessions.put(id, session);
         session.start();
     }
@@ -123,8 +125,13 @@ public final class BridgeManager {
             adapter.tick(fake, tick);
             s.flushStateReports(tick);
             var outbox = results.get(id);
-            if (outbox != null) outbox.flush(tick, adapter.generation, data -> s.sendGameEvent("task_finished", data));
+            if (outbox != null) outbox.flush(tick, adapter.generation, data -> sendGameEvent(id, EventSignal.of(EventRegistry.TASK_FINISHED, data)));
         }
+    }
+
+    static List<Map<String, Object>> damageNearby(AngelFakePlayer fake) {
+        var adapter = adapters.get(fake.getPlayerId());
+        return adapter == null ? List.of() : adapter.damageNearby(fake);
     }
 
     public static void markTeleported(String id) {
@@ -209,45 +216,37 @@ public final class BridgeManager {
         }
     }
 
+    /** 保留原字符串门面，未注册事件拒绝发送。 */
     public static Map<String,SendResult> broadcastGameEvent(String name, Map<String,Object> data) {
-        Map<String,SendResult> results = new java.util.LinkedHashMap<>();
-        sessions.forEach((id,s) -> {
-            if (s.state() == SessionState.ONLINE) results.put(id, s.sendGameEvent(name, data));
-        });
-        return results;
+        var payload = data == null ? Map.<String,Object>of() : data;
+        var type = EventRegistry.resolve(name, payload);
+        return type == null ? Map.of() : broadcastGameEvent(EventSignal.of(type, payload));
     }
 
     public static SendResult sendGameEvent(String id, String name, Map<String,Object> data) {
-        var s = sessions.get(id);
-        return s == null ? SendResult.OFFLINE : s.sendGameEvent(name, data);
+        var payload = data == null ? Map.<String,Object>of() : data;
+        var type = EventRegistry.resolve(name, payload);
+        return type == null ? SendResult.INVALID : sendGameEvent(id, EventSignal.of(type, payload));
+    }
+
+    public static Map<String,SendResult> broadcastGameEvent(EventSignal signal) {
+        var deliveries = new java.util.LinkedHashMap<String,SendResult>();
+        sessions.forEach((id, session) -> {
+            if (session.state() == SessionState.ONLINE) deliveries.put(id, sendGameEvent(id, signal));
+        });
+        return deliveries;
+    }
+
+    public static SendResult sendGameEvent(String id, EventSignal signal) {
+        var session = sessions.get(id);
+        var adapter = adapters.get(id);
+        if (session == null || adapter == null || session.state() != SessionState.ONLINE
+                || session.view().generation() != adapter.generation) return SendResult.OFFLINE;
+        return adapter.events.submit(signal, server.getTickCount(), AvatarConfig.events, session::sendGameEvent);
     }
 
     public static SendResult sendStateReport(String id, String kind, String reason, Map<String,Object> data) {
         var s = sessions.get(id);
         return s == null ? SendResult.OFFLINE : s.sendStateReport(kind, reason, data);
-    }
-
-    /** 握手协商：对比插件侧 {@code plugin_policy} 与本地 {@code telemetry.yml}，存在覆盖/节流冲突时在游戏内播报警告。 */
-    private static void checkPluginPolicyConflicts(MinecraftServer server, String playerId, Map<String, Object> policy) {
-        var sightPolicy = com.angelavatar.mods.config.AvatarConfig.telemetry.policy("sight_player");
-        boolean sightActive = sightPolicy.periodic() || sightPolicy.onChange();
-        boolean triggerOnSight = Boolean.TRUE.equals(policy.get("trigger_on_sight_player"));
-        double eventRateLimit = policy.get("event_rate_limit_sec") instanceof Number n ? n.doubleValue() : 1.5D;
-
-        if (sightActive && !triggerOnSight) {
-            broadcastChatWarning(server, "[AngelAvatar] 警告(" + playerId + ")：模组已启用 sight_player 上报，但 AstrBot 插件当前关闭了 trigger_on_sight_player，该事件不会唤醒 AI 思考。");
-        } else if (sightActive && sightPolicy.intervalSeconds() < eventRateLimit) {
-            broadcastChatWarning(server, "[AngelAvatar] 警告(" + playerId + ")：模组 sight_player 间隔(" + sightPolicy.intervalSeconds() + "s) 小于插件冷却(" + eventRateLimit + "s)，高频触发将被插件节流丢弃。");
-        }
-    }
-
-    private static void broadcastChatWarning(MinecraftServer server, String msg) {
-        LOGGER.warn(msg);
-        var component = net.minecraft.network.chat.Component.literal(msg);
-        for (var p : server.getPlayerList().getPlayers()) {
-            if (!(p instanceof com.angelavatar.mods.entity.AngelFakePlayer)) {
-                p.sendSystemMessage(component);
-            }
-        }
     }
 }

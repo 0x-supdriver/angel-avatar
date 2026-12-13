@@ -16,8 +16,11 @@
 - All inbound avatars share the Server Token. The plugin sends it in the WebSocket upgrade header. For public WSS, use an external TLS proxy that preserves the path and Authorization header.
 - A second connection to an occupied avatar receives HTTP 409. The existing connection stays online. Outbound clients retry with backoff when the plugin reports `already_connected`.
 - Changing the listener or rotating the Server Token leaves outbound connections running. After rotation, update the token on all inbound clients.
+- The inbound listener retries once after 50 ms if the port is temporarily unavailable during a rebind.
 
 #### Telemetry
+
+- Removed sight_player and its query. Existing events now use a shared registry and per-avatar limits in events.yml. Chat takes priority over gameplay notifications. Damage reuses recent entity snapshots.
 
 - **Breaking change**. Runtime snapshots now refresh on task and cooldown changes. Resolve target UUIDs from entities. Cache each task_finished event by task ID and send task_ack with up to three retries per task. Each avatar retains up to ten unacknowledged results for five minutes, evicting the oldest first. Only notify=true can request an AI turn. Pending results survive reconnects in memory.
 
@@ -26,8 +29,8 @@
 - Entity snapshots and queries now default to 16 blocks and report UUIDs, channels, relative facing and velocity, and type-specific details such as item counts, equipment and targets. Damage events retain their compact format.
 - Slot reports skip temporary hand previews and resume on completion or cancellation. Disabled inventory reporting skips slot checks. Unchanged vitals reuse their previous sample.
 
-- Each avatar submits at most one state frame per server tick. Multiple snapshots share a batch. Sight events run independently.
-- New configurations check movement every two ticks, check vitals and inventory slots each tick, and refresh the world environment every second. Existing `telemetry.yml` settings are preserved.
+- Each avatar submits at most one state frame per server tick. Multiple snapshots share a batch.
+- New configurations check movement every two ticks, check vitals and inventory slots each tick, and refresh the world environment every second. Existing settings for active collectors are preserved.
 
 ---
 
@@ -45,8 +48,11 @@
 - 所有反向连接共用本服的 Server Token，由插件在 WebSocket 握手请求头中提交。公网 WSS 由外部反代终止 TLS，需保留路径和 Authorization 请求头。
 - 已有健康连接的假人会拒绝重复接入，向新连接返回 HTTP 409。正向连接收到插件的 `already_connected` 后会退避重试。
 - 修改监听设置或轮换 Server Token 不会中断正向连接。轮换后需在所有反向连接的插件端更新凭据。
+- 反向监听重启时若端口暂未释放，延迟 50 毫秒重试一次。
 
 #### 状态与事件
+
+- 移除 sight_player 事件、查询和配置。现有事件统一注册，events.yml 支持热重载。聊天优先于游戏事件，普通事件按假人限频。受伤事件复用近期实体快照。
 
 - **破坏性变更**。runtime 默认在任务和冷却变化时同步，目标通过 UUID 复用实体快照。移除 done 和 active_targets。插件需按任务 ID 缓存 task_finished 并回传 task_ack，首次确认后每个任务最多补发 3 次 ACK。每个假人最多保留 10 条待确认结果，满 5 分钟清理，超量淘汰最旧记录。只有 notify=true 的首次投递可请求唤醒。未确认记录在内存中保留并支持断线重发。
 
@@ -55,8 +61,8 @@
 - 实体快照和查询默认范围扩大到 16 格，新增 UUID、通道、相对朝向、径向、切向和垂直速度，以及物品数量、装备、目标等分类信息。受伤事件保留精简格式。
 - 切物品时跳过临时预览槽位，落位或取消后恢复检查。全部装备采集关闭时跳过槽位检测。生命值未变时复用上次采样。
 
-- 每个假人每个服务端 tick 最多提交一帧状态，多项快照合并为 batch。视野事件独立调度。
-- 新配置每 2 ticks 检查位姿，每 tick 检查生命值和物品槽变化，每秒刷新世界环境。已有 `telemetry.yml` 保留原策略。
+- 每个假人每个服务端 tick 最多提交一帧状态，多项快照合并为 batch。
+- 新配置每 2 ticks 检查位姿，每 tick 检查生命值和物品槽变化，每秒刷新世界环境。已有 `telemetry.yml` 保留仍在使用的采集器策略。
 
 ## [1.1.4-beta] - 2026-12-10
 

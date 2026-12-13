@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.*;
 import com.angelavatar.mods.bridge.*;
 import com.angelavatar.mods.bridge.dispatch.*;
 import com.angelavatar.mods.bridge.protocol.BridgeEnvelope;
@@ -27,7 +26,6 @@ public final class BridgeSession {
     private final ActionHandler actions;
     private final QueryHandler queries;
     private final SessionListener listener;
-    private final Consumer<Map<String,Object>> policy;
     private NetworkConfig config;
     private BridgeTransport socket;
     private OutboundDispatcher writer;
@@ -39,7 +37,7 @@ public final class BridgeSession {
 
     public BridgeSession(ModelEntry model, String mcVersion, String modVersion, NetworkConfig config,
                          Executor main, ScheduledExecutorService pool, HttpClient http, ActionHandler actions,
-                         QueryHandler queries, SessionListener listener, Consumer<Map<String,Object>> policy) {
+                         QueryHandler queries, SessionListener listener) {
         this.model = model;
         id = model.playerId();
         this.main = main;
@@ -50,7 +48,6 @@ public final class BridgeSession {
         this.actions = actions;
         this.queries = queries;
         this.listener = listener;
-        this.policy = policy;
         this.config = config;
         delay = config.retry();
     }
@@ -177,7 +174,6 @@ public final class BridgeSession {
     public synchronized void stop() { disconnect(); state = DISABLED; }
     public synchronized void reconnectNow() { disconnect(); start(); }
 
-    @SuppressWarnings("unchecked")
     public void receive(BridgeTransport source, String raw) {
         if (raw.getBytes(StandardCharsets.UTF_8).length > BridgeTransport.MAX_BYTES) { lost(source); return; }
         BridgeEnvelope frame;
@@ -201,8 +197,6 @@ public final class BridgeSession {
                     return;
                 }
                 online();
-                if (frame.payload().get("plugin_policy") instanceof Map<?,?> p)
-                    main.execute(() -> { if (current(source)) policy.accept((Map<String,Object>) p); });
                 return;
             }
             if (state != ONLINE) return;

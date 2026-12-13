@@ -24,25 +24,10 @@ public final class TelemetryConfig {
     public static final TelemetryConfig DEFAULTS = createDefaults();
 
     private volatile boolean debug;
-    private final double minReportIntervalSeconds;
-    private final boolean backoffEnabled;
-    private final double backoffMultiplier;
-    private final double maxBackoffIntervalSeconds;
     private final Map<String, CollectorPolicy> collectors;
 
-    public TelemetryConfig(
-            boolean debug,
-            double minReportIntervalSeconds,
-            boolean backoffEnabled,
-            double backoffMultiplier,
-            double maxBackoffIntervalSeconds,
-            Map<String, CollectorPolicy> collectors
-    ) {
+    public TelemetryConfig(boolean debug, Map<String, CollectorPolicy> collectors) {
         this.debug = debug;
-        this.minReportIntervalSeconds = Math.max(0.0D, minReportIntervalSeconds);
-        this.backoffEnabled = backoffEnabled;
-        this.backoffMultiplier = Math.max(1.0D, backoffMultiplier);
-        this.maxBackoffIntervalSeconds = Math.max(1.0D, maxBackoffIntervalSeconds);
         this.collectors = Collections.unmodifiableMap(new LinkedHashMap<>(collectors));
     }
 
@@ -52,30 +37,6 @@ public final class TelemetryConfig {
 
     public void setDebug(boolean debug) {
         this.debug = debug;
-    }
-
-    public double minReportIntervalSeconds() {
-        return minReportIntervalSeconds;
-    }
-
-    public int minReportIntervalTicks() {
-        return Math.max(0, (int) Math.round(minReportIntervalSeconds * 20.0D));
-    }
-
-    public boolean backoffEnabled() {
-        return backoffEnabled;
-    }
-
-    public double backoffMultiplier() {
-        return backoffMultiplier;
-    }
-
-    public double maxBackoffIntervalSeconds() {
-        return maxBackoffIntervalSeconds;
-    }
-
-    public int maxBackoffIntervalTicks() {
-        return Math.max(20, (int) Math.round(maxBackoffIntervalSeconds * 20.0D));
     }
 
     public Map<String, CollectorPolicy> collectors() {
@@ -94,33 +55,18 @@ public final class TelemetryConfig {
     }
 
     /** 用于网络同步的扁平 JSON 传输对象。 */
-    public record SnapshotDto(
-            boolean debug,
-            double minReportIntervalSeconds,
-            boolean backoffEnabled,
-            double backoffMultiplier,
-            double maxBackoffIntervalSeconds,
-            Map<String, CollectorPolicy> collectors
-    ) {
+    public record SnapshotDto(boolean debug, Map<String, CollectorPolicy> collectors) {
         public TelemetryConfig toConfig() {
             Map<String, CollectorPolicy> merged = new LinkedHashMap<>(DEFAULTS.collectors);
             if (collectors != null) {
                 collectors.forEach((key, policy) -> merged.replace(key, policy));
             }
-            return new TelemetryConfig(
-                    debug, minReportIntervalSeconds,
-                    backoffEnabled, backoffMultiplier, maxBackoffIntervalSeconds,
-                    merged
-            );
+            return new TelemetryConfig(debug, merged);
         }
     }
 
     public SnapshotDto toSnapshotDto() {
-        return new SnapshotDto(
-                debug, minReportIntervalSeconds,
-                backoffEnabled, backoffMultiplier, maxBackoffIntervalSeconds,
-                new LinkedHashMap<>(collectors)
-        );
+        return new SnapshotDto(debug, new LinkedHashMap<>(collectors));
     }
 
     public void save(Path file) {
@@ -140,11 +86,6 @@ public final class TelemetryConfig {
         sb.append("# AngelAvatar 数据采集与上报配置（支持 OP2 游戏内实时热更新）\n");
         sb.append("global:\n");
         sb.append("  debug: ").append(debug).append('\n');
-        sb.append(String.format(java.util.Locale.ROOT, "  min_report_interval_seconds: %.2f\n", minReportIntervalSeconds));
-        sb.append("  backoff:\n");
-        sb.append("    enabled: ").append(backoffEnabled).append('\n');
-        sb.append(String.format(java.util.Locale.ROOT, "    multiplier: %.2f\n", backoffMultiplier));
-        sb.append(String.format(java.util.Locale.ROOT, "    max_interval_seconds: %.1f\n", maxBackoffIntervalSeconds));
         sb.append("\ncollectors:\n");
         for (Map.Entry<String, CollectorPolicy> e : collectors.entrySet()) {
             CollectorPolicy p = e.getValue();
@@ -180,23 +121,8 @@ public final class TelemetryConfig {
     @SuppressWarnings("unchecked")
     public static TelemetryConfig fromMap(Map<String, Object> root) {
         boolean debug = DEFAULTS.debug;
-        double minInterval = DEFAULTS.minReportIntervalSeconds;
-        boolean backoffEnabled = DEFAULTS.backoffEnabled;
-        double backoffMultiplier = DEFAULTS.backoffMultiplier;
-        double maxBackoff = DEFAULTS.maxBackoffIntervalSeconds;
-
-        Object globalObj = root.get("global");
-        if (globalObj instanceof Map<?, ?> globalRaw) {
-            Map<String, Object> global = (Map<String, Object>) globalRaw;
+        if (root.get("global") instanceof Map<?, ?> global) {
             debug = asBoolean(global.get("debug"), debug);
-            minInterval = asDouble(global.get("min_report_interval_seconds"), minInterval);
-            Object backoffObj = global.get("backoff");
-            if (backoffObj instanceof Map<?, ?> backoffRaw) {
-                Map<String, Object> backoff = (Map<String, Object>) backoffRaw;
-                backoffEnabled = asBoolean(backoff.get("enabled"), backoffEnabled);
-                backoffMultiplier = asDouble(backoff.get("multiplier"), backoffMultiplier);
-                maxBackoff = asDouble(backoff.get("max_interval_seconds"), maxBackoff);
-            }
         }
 
         Map<String, CollectorPolicy> merged = new LinkedHashMap<>(DEFAULTS.collectors);
@@ -219,7 +145,7 @@ public final class TelemetryConfig {
                 ));
             }
         }
-        return new TelemetryConfig(debug, minInterval, backoffEnabled, backoffMultiplier, maxBackoff, merged);
+        return new TelemetryConfig(debug, merged);
     }
 
     private static TelemetryConfig createDefaults() {
@@ -232,8 +158,7 @@ public final class TelemetryConfig {
         map.put("inventory", new CollectorPolicy(false, true, true, 10.0D, 0.0D));
         map.put("world_env", new CollectorPolicy(true, true, true, 1.0D, 0.0D));
         map.put("entities", new CollectorPolicy(true, false, true, 0.15D, 0.0D));
-        map.put("sight_player", new CollectorPolicy(false, true, false, 1.0D, 0.5D));
-        return new TelemetryConfig(false, 0.2D, true, 2.0D, 30.0D, map);
+        return new TelemetryConfig(false, map);
     }
 
     private static void writeDefaultYaml(Path file) {

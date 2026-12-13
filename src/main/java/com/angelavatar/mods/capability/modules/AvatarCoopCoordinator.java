@@ -1,5 +1,8 @@
 package com.angelavatar.mods.capability.modules;
 
+import com.angelavatar.mods.bridge.event.EventRegistry;
+import com.angelavatar.mods.bridge.event.EventSignal;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -99,7 +102,7 @@ public final class AvatarCoopCoordinator {
                 + (goal.isBlank() ? "" : "（目标：" + goal + "）")
                 + "。若任务已完成或不再需要协作，请及时调用 coop(action=end) 退出组队广播。");
         data.put("is_avatar_chat", false);
-        BridgeManager.sendGameEvent(leaderId, "chat", data);
+        BridgeManager.sendGameEvent(leaderId, EventSignal.of(EventRegistry.CHAT_COOP_POLL, data));
     }
 
     private static boolean isSameTeamOrNoTeam(AngelFakePlayer a, AngelFakePlayer b) {
@@ -229,7 +232,7 @@ public final class AvatarCoopCoordinator {
             data.put("fence_limit", fenceLimit);
             data.put("text", fullText);
             data.put("channel", channel);
-            BridgeManager.sendGameEvent(receiver.getPlayerId(), "chat", data);
+            BridgeManager.sendGameEvent(receiver.getPlayerId(), EventSignal.of(EventRegistry.CHAT_COOP, data));
         }
 
         if (tripNow) {
@@ -541,7 +544,7 @@ public final class AvatarCoopCoordinator {
         data.put("coop_leader_name", leaderName == null ? "" : leaderName);
         data.put("text", text);
         data.put("channel", "coop_system");
-        BridgeManager.sendGameEvent(receiverPlayerId, "chat", data);
+        BridgeManager.sendGameEvent(receiverPlayerId, EventSignal.of(EventRegistry.CHAT_COOP_SYSTEM, data));
     }
 
     private static List<AngelFakePlayer> collectRecipients(

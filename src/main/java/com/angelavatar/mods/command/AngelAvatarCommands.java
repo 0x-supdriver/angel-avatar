@@ -1,5 +1,8 @@
 package com.angelavatar.mods.command;
 
+import com.angelavatar.mods.bridge.event.EventRegistry;
+import com.angelavatar.mods.bridge.event.EventSignal;
+
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -318,7 +321,7 @@ public final class AngelAvatarCommands {
         data.put("spoofed", true);
         data.put("text", message);
         data.put("channel", "global");
-        BridgeManager.broadcastGameEvent("chat", data);
+        BridgeManager.broadcastGameEvent(EventSignal.of(EventRegistry.CHAT_DEBUG, data));
         com.angelavatar.mods.AngelAvatarMod.LOGGER.warn(
                 "审计：debug chat 冒充 {} 发送消息：{}", sender, message);
         return Command.SINGLE_SUCCESS;

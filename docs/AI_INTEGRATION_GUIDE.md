@@ -14,7 +14,7 @@
 |  AngelAvatar Mod (WS Client)  |   c2s: auth / heartbeat / event /          |   (WS Server + LLM + Memory)  |
 |  - 每个假人一条独立长连接       |        state_report / query_result         |  - 鉴权并维护假人状态缓存       |
 |  - 本地 3D A* 寻路 & 保命反射   |   s2c: auth_result / heartbeat /           |  - 消费动态能力 Schema          |
-|  - 限速 / 防抖 / 空闲退避采集   |        action / query / error              |  - 下发任务队列 & 按需查询       |
+|  - 限速 / 防抖 / 事件去重   |        action / query / error              |  - 下发任务队列 & 按需查询       |
 +-------------------------------+                                            +-------------------------------+
 ```
 
@@ -105,7 +105,6 @@
   "payload": {
     "ok": true,
     "plugin_policy": {
-      "trigger_on_sight_player": false,
       "event_rate_limit_sec": 1.5
     }
   }
@@ -128,7 +127,7 @@
 }
 ```
 
-- `plugin_policy` 为**可选字段**：若 AI 服务端声明了 `trigger_on_sight_player` 与 `event_rate_limit_sec`，模组会与本地 `telemetry.yml` 自动比对，发现冲突时在游戏聊天栏提醒管理员，避免两侧配置打架。不需要时可直接省略。
+- `plugin_policy` 可省略。模组按 events.yml 筛选事件，插件自行决定唤醒与冷却。
 - 当 `ok: false` 时，模组会自动断开连接并进入 `AUTH_REJECTED` 状态，不再重连。
 
 ---
@@ -269,12 +268,14 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 
 | `event` | 触发时机 | `data` 字段 |
 |---|---|---|
-| `chat` | 真实玩家发送公屏聊天（已过滤假人自身发言，无回环） | `sender_name`, `sender_id`, `text`, `channel` (`"global"`) |
-| `damage` | 假人受到伤害（每次受击触发） | `amount` (float), `health_after` (float), `max_hp` (float), `food` (int), `armor` (int), `source`（有实体攻击者时是实体名；原版环境机制是 `环境(<中文名>)`，如 `环境(窒息)`、`环境(摔落)`；模组自定义伤害类型是 `模组(<原 id>)`，如 `模组(acid)`）, 可选 `nearby[]`（8 格内最多 5 个实体） |
+| `chat` | 聊天、私聊、队伍、协作、TPA、调试消息 | `sender_name`, 可选 `sender_id`, `text` 或 `message`, `channel` |
+| `damage` | 假人受伤，默认独立冷却 10 ticks | `amount` (float), `health_after` (float), `max_hp` (float), `food` (int), `armor` (int), `source`（有实体攻击者时是实体名；原版环境机制是 `环境(<中文名>)`，如 `环境(窒息)`、`环境(摔落)`；模组自定义伤害类型是 `模组(<原 id>)`，如 `模组(acid)`）, 可选 `nearby[]`（8 格内最多 5 个实体） |
 | `death` | 假人死亡 | `message` (本地化死亡消息) |
 | `join` | 真实玩家加入服务器 | `player_name` |
 | `leave` | 真实玩家离开服务器 | `player_name` |
-| `sight_player` | 16 格内真实玩家列表变化/定时触发（受 `telemetry.yml` 控制） | `players` (`string[]`，已排序的玩家名列表) |
+| `kill_player` | 假人击杀玩家或另一假人 | `victim_name`, `victim_id`, `victim_is_avatar`, `message`, `damage_source`, 可选 `weapon` |
+| `game_mode_change` | 玩家切换游戏模式 | `player_name`, `old_mode`, `new_mode`, `text` |
+| `player_crouch_spam` | 同维度 16 格内的玩家在 40 ticks 内连续蹲起至少 3 次 | `player`, `count`, `distance`, `facing_you`, `text` |
 | `task_finished` | 非待机任务终态。先缓存并回传 `task_ack`（每个任务最多重发 3 次），仅首次收到且 `notify=true` 才判断是否唤醒 | `action`, `task_id`, `status`, `tick`, `notify`, 可选 `reason`、`target_uuid` 和原语扩展字段 |
 
 ### 6.2 状态上报（`c2s` `state_report`）
@@ -368,7 +369,7 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 }
 ```
 
-- 支持的 `target`：`pose`, `vitals`, `runtime`, `hands`, `hotbar`, `inventory`, `world_env`, `entities`（支持 `params.radius`，范围 `1.0`–`24.0`，默认 `16.0`）, `sight_player`。
+- 支持的 `target`：`pose`, `vitals`, `runtime`, `hands`, `hotbar`, `inventory`, `world_env`, `entities`（支持 `params.radius`，范围 `1.0`–`24.0`，默认 `16.0`）。
 - 若未传 `request_id`，模组会默认回填外层信封的 `id`。
 - 常见错误码（`ok: false` 时的 `error` 字段）：
   - `missing_target`：缺少 `target`
@@ -383,13 +384,13 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 
 1. **状态缓存静默更新，事件驱动唤醒 LLM**：
    - 收到 `state_report`（`pose` / `vitals` / `runtime` 等）时，仅更新服务端内存中的假人状态快照，**不要每次都触发 LLM 推理**。
-   - 仅在 `chat`、`damage`、`death`（或按需开启的 `sight_player`）到达时，将最新状态快照拼入 Prompt 唤醒 LLM。
+   - 在聊天或通过插件筛选的游戏事件到达时，将最新状态快照拼入 Prompt 唤醒 LLM。
 2. **把高频细节交给模组本地算法**：
    - 寻路避障、边缘防坠落、低价值方块搭桥、坐船划行、战斗放风筝、以及低血量零延迟保命反射均已在模组内本地实现，**无需让 LLM 逐格微操**。
    - LLM 只需下发高层意图（如 `follow`、`move`、`kite`、`fish`、`eat`、`mine`）。
 3. **重数据走 `query` 按需拉取**：
    - 1.2.0-beta 默认每 20 ticks 同步 `world_env`，昼夜、雨、雷、群系变化时补发。时间自然流逝不会触发额外同步。
-   - `entities` 的 `interval_seconds` 控制实体扫描周期，默认 0.15 秒（3 ticks）。默认每次扫描都发送完整快照，空列表用于清空缓存。定向查询立即扫描，不改变主动采集周期。两条路径都走实体配额，不再扫描熔炉。受伤事件的 `nearby` 保持独立。
+   - `entities` 的 `interval_seconds` 控制实体扫描周期，默认 0.15 秒（3 ticks）。默认每次扫描都发送完整快照，空列表用于清空缓存。定向查询立即扫描，不改变主动采集周期。两条路径都走实体配额，不再扫描熔炉。受伤事件的 `nearby` 复用最近 3 ticks 内的主动实体快照。插件只将它用于本次受伤上下文，不要覆盖完整实体缓存。
 4. **多假人路由**：
    - 服务端可按 `auth.payload.player_id`（或 `astrbot_id`）索引每条 WS 连接，轻松支持单进程托管多个不同人设的 MC 假人。
 

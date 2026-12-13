@@ -3,12 +3,6 @@
 
 global:
   debug: false
-  # 仅用于模组专有采集器和独立的视野事件调度器。
-  min_report_interval_seconds: 0.2
-  backoff:
-    enabled: true
-    multiplier: 2.0
-    max_interval_seconds: 30.0
 
 collectors:
   # 位姿每 2 ticks 判变，周期用于强制校准。
@@ -62,9 +56,3 @@ collectors:
     queryable: true
     interval_seconds: 0.15
     debounce_seconds: 0.0
-  sight_player:
-    periodic: false
-    on_change: true
-    queryable: false
-    interval_seconds: 1.0
-    debounce_seconds: 0.5

@@ -18,6 +18,16 @@ public final class StateSyncTest {
         }
         testScan();
         testRelativeMotion();
+        var snapshot = new EntityCollector.Snapshot(16, java.util.List.of(
+                Map.of("dist", 9.0), Map.of("dist", 8.0), Map.of("dist", 4.0),
+                Map.of("dist", 5.0), Map.of("dist", 2.0), Map.of("dist", 3.0),
+                Map.of("dist", 1.0, "uuid", "target", "hp", 10.0)));
+        var nearby = snapshot.damageNearby();
+        if (nearby.size() != 5 || !nearby.getFirst().equals(Map.of("dist", 1.0, "uuid", "target"))
+                || !nearby.getLast().get("dist").equals(5.0) || snapshot.entities().size() != 7)
+            throw new AssertionError("受伤事件应只读取快照中最近的五个实体");
+        if (!new EntityCollector.Snapshot(16, java.util.List.of(Map.of("dist", 8.1))).damageNearby().isEmpty())
+            throw new AssertionError("受伤事件不应包含 8 格外的实体");
         var runtime = new StateSync.Channel();
         var tasks = TelemetryConfig.DEFAULTS.policy("runtime");
         check(runtime, tasks, 0, 1, false, "change");

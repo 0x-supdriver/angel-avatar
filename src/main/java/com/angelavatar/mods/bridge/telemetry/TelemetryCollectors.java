@@ -7,7 +7,6 @@ import java.util.Map;
 
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -76,8 +75,7 @@ public final class TelemetryCollectors {
             case "hotbar" -> collectHotbar(fake);
             case "inventory" -> collectInventory(fake);
             case "world_env" -> collectWorldEnv(fake);
-            case "entities" -> EntityCollector.collect(fake, params);
-            case "sight_player" -> SightPlayerEvent.collect(fake);
+            case "entities" -> EntityCollector.collect(fake, params).payload();
             default -> null;
         };
     }
@@ -198,20 +196,6 @@ public final class TelemetryCollectors {
 
     public static Map<String, Object> collectWorldEnv(AngelFakePlayer fake) {
         return environment(fake).snapshot(fake.level());
-    }
-
-    /**
-     * 受击事件用的原始附近实体（不进通道/配额管线）：保持 {@code getEntities} 原顺序，最多 {@code limit} 条。
-     */
-    public static List<Map<String, Object>> collectNearbyForDamage(AngelFakePlayer fake, double radius, int limit) {
-        AABB box = fake.getBoundingBox().inflate(radius);
-        List<Entity> entities = fake.level().getEntities(fake, box);
-        int take = Math.min(entities.size(), Math.max(0, limit));
-        List<Map<String, Object>> list = new ArrayList<>(take);
-        for (int i = 0; i < take; i++) {
-            list.add(EntityCollector.describeSurroundingEntity(entities.get(i), fake));
-        }
-        return list;
     }
 
     private static Map<String, Object> describeStack(ItemStack stack) {

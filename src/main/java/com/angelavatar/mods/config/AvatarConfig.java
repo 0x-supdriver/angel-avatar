@@ -22,6 +22,7 @@ public final class AvatarConfig {
     public static final List<ModelEntry> models = new ArrayList<>();
     public static final Map<String, AvatarBehaviorOverride> overrides = new java.util.concurrent.ConcurrentHashMap<>();
     public static ModSettings settings = ModSettings.DEFAULTS;
+    public static EventConfig events = EventConfig.DEFAULTS;
     public static TelemetryConfig telemetry = TelemetryConfig.DEFAULTS;
     public static BehaviorConfig behavior = BehaviorConfig.DEFAULTS;
     public static LimitConfig limits = LimitConfig.DEFAULTS;
@@ -153,8 +154,9 @@ public final class AvatarConfig {
     @SuppressWarnings("unchecked")
     public static void load(Path configDir) {
         if (!configDir.equals(lastConfigDir)) models.clear();
-        lastConfigDir = configDir;
         Path dir = configDir.resolve("angelavatar");
+        events = EventConfig.load(dir.resolve("events.yml"), configDir.equals(lastConfigDir) ? events : EventConfig.DEFAULTS);
+        lastConfigDir = configDir;
         network = NetworkConfig.load(dir.resolve("network.yml"));
         SettingsRead settingsRead = readCommon(dir.resolve("common.yml"));
         settings = settingsRead.settings;
