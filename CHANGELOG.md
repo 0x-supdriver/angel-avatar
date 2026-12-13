@@ -20,7 +20,7 @@
 
 #### Avatar vision
 
-- Added a reusable server-side visibility check for entities, blocks and points. It combines head orientation, range and field of view with block occlusion. Existing telemetry and events are unchanged.
+- Added a reusable server-side visibility check for entities, blocks and points. Each observation uses one absolute bearing clockwise from north, independent of head rotation. Horizontal field of view, 3D range and block occlusion apply at every elevation. Existing telemetry and events are unchanged.
 
 #### Telemetry
 
@@ -61,7 +61,7 @@
 
 #### 假人视觉
 
-- 新增可复用的服务端可见性判定，结合头部朝向、视距、视场角和方块遮挡，支持实体、方块和空间坐标。现有采集和事件的行为保持不变。
+- 新增可复用的服务端可见性判定，支持实体、方块和空间坐标。每次观察指定一个独立于头部朝向的绝对方位角，从正北 0° 顺时针计量。取消俯仰限制，保留水平视场角、三维视距和方块遮挡。现有采集和事件的行为保持不变。
 
 #### 状态与事件
 

@@ -6,48 +6,49 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 矩形透视视锥，另以眼睛到目标的欧氏距离限制视距。只做几何运算，不访问世界。
- * Minecraft 中 yaw=0 朝 +Z，yaw=90 朝 -X，正 pitch 向下。
- * 四个侧平面的法线朝内，点在所有平面内侧且位于眼前才入选。
- * 同一次观察复用基向量和侧平面，每个目标无需再计算角度或开方。
+ * 以眼睛为顶点的水平扇区。中心方位角从正北（-Z）起顺时针增加，东、南、西分别为 90°、180°、270°。
+ * 每次观察只有一个固定方位。两侧平面平行于 Y 轴，高度只影响三维视距和遮挡。
+ * 同一次观察复用侧平面，每个目标无需再计算角度或开方。
  */
 public final class ViewFrustum {
     private static final double EPS = 1e-9;
     private final Vec3 eye;
-    private final Vec3 forward;
+    private final double bearing;
     private final Vec3 farCenter;
     private final Vec3[] planes;
     private final double rangeSquared;
 
-    /** 角度均为度，水平和垂直视场角均为完整张角。 */
-    public ViewFrustum(Vec3 eye, double yaw, double pitch, double horizontalFov, double verticalFov, double range) {
+    /** bearing 为绝对方位角，horizontalFov 为水平全角，单位均为度。 */
+    public ViewFrustum(Vec3 eye, double bearing, double horizontalFov, double range) {
         if (!Double.isFinite(eye.x) || !Double.isFinite(eye.y) || !Double.isFinite(eye.z)
-                || !Double.isFinite(yaw) || !Double.isFinite(pitch)
-                || !(horizontalFov > 0 && horizontalFov < 180 && verticalFov > 0 && verticalFov < 180)
+                || !Double.isFinite(bearing) || !(horizontalFov > 0 && horizontalFov < 180)
                 || !(range > 0 && Double.isFinite(range * range))) {
-            throw new IllegalArgumentException("视点和朝向须有限，视场角须在 (0, 180) 度内，视距须为有限正数");
+            throw new IllegalArgumentException("视点和方位须有限，水平视场角须在 (0, 180) 度内，视距须为有限正数");
         }
         this.eye = eye;
+        this.bearing = (bearing % 360 + 360) % 360;
         rangeSquared = range * range;
-        double y = Math.toRadians(yaw), p = Math.toRadians(pitch);
-        double sy = Math.sin(y), cy = Math.cos(y), cp = Math.cos(p);
-        forward = new Vec3(-sy * cp, -Math.sin(p), cy * cp);
+        double angle = Math.toRadians(this.bearing);
+        double half = Math.toRadians(horizontalFov * 0.5);
+        Vec3 forward = new Vec3(Math.sin(angle), 0, -Math.cos(angle));
+        Vec3 right = new Vec3(-forward.z, 0, forward.x);
         farCenter = eye.add(forward.scale(range));
-        // 直接从 yaw 构造横轴，垂直仰视或俯视时仍然有效。
-        Vec3 lateral = new Vec3(cy, 0, sy);
-        Vec3 up = forward.cross(lateral);
-        Vec3 horizontal = forward.scale(Math.tan(Math.toRadians(horizontalFov * 0.5)));
-        Vec3 vertical = forward.scale(Math.tan(Math.toRadians(verticalFov * 0.5)));
-        planes = new Vec3[]{horizontal.add(lateral), horizontal.subtract(lateral),
-                vertical.add(up), vertical.subtract(up)};
+        // 两个单位法线朝向扇区内部。左右边界上的点均可见。
+        Vec3 along = forward.scale(Math.sin(half));
+        Vec3 across = right.scale(Math.cos(half));
+        planes = new Vec3[]{along.add(across), along.subtract(across)};
     }
+
+    /** 本次观察的绝对中心方位角，范围 [0, 360)。 */
+    public double bearing() { return bearing; }
 
     public boolean contains(Vec3 point) {
         double x = point.x - eye.x, y = point.y - eye.y, z = point.z - eye.z;
         if (!(x * x + y * y + z * z <= rangeSquared + EPS)) return false;
-        if (forward.x * x + forward.y * y + forward.z * z <= 0) return false;
+        // 正上方、正下方无水平方位，任意中心角都可见。视点自身除外。
+        if (x == 0 && z == 0) return y != 0;
         for (Vec3 n : planes) {
-            if (n.x * x + n.y * y + n.z * z < -EPS) return false;
+            if (n.x * x + n.z * z < -EPS) return false;
         }
         return true;
     }
@@ -57,9 +58,8 @@ public final class ViewFrustum {
         if (box.distanceToSqr(eye) > rangeSquared + EPS) return false;
         for (Vec3 n : planes) {
             double x = (n.x >= 0 ? box.maxX : box.minX) - eye.x;
-            double y = (n.y >= 0 ? box.maxY : box.minY) - eye.y;
             double z = (n.z >= 0 ? box.maxZ : box.minZ) - eye.z;
-            if (n.x * x + n.y * y + n.z * z < -EPS) return false;
+            if (n.x * x + n.z * z < -EPS) return false;
         }
         return true;
     }
@@ -81,7 +81,9 @@ public final class ViewFrustum {
                 Math.clamp(eye.y, box.minY, box.maxY), Math.clamp(eye.z, box.minZ, box.maxZ));
         if (contains(nearest) && clear.test(nearest)) return true;
         // 大型实体可横跨整个视野，所有角点和中心却都在视野外。
-        Vec3 axis = box.clip(eye, farCenter).orElse(null);
+        // 中心方位覆盖所有高度，在目标最近的高度切片上求交。
+        Vec3 axis = box.clip(new Vec3(eye.x, nearest.y, eye.z),
+                new Vec3(farCenter.x, nearest.y, farCenter.z)).orElse(null);
         if (axis != null && !axis.equals(nearest) && contains(axis) && clear.test(axis)) return true;
         double dx = (box.maxX - box.minX) * 0.49;
         double dy = (box.maxY - box.minY) * 0.49;

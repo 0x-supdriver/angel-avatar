@@ -12,15 +12,15 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
- * 假人的一次观察。服务端主线程上创建，在同一批判定中复用，移动、转头或切换世界后重新创建。
+ * 假人的一次观察。服务端主线程上创建，在同一批判定中复用，移动、改变观察方位或切换世界后重新创建。
+ * 中心方位独立于头部朝向，构造和判定都不会转动假人。
  * 仅判断空间可见性，不注册事件、不扫描周边、不改变原语的交互距离或寻路规则。
  * 遮挡采用方块的 VISUAL 形状，不考虑其他实体遮挡、流体表面、光照和雾。
  */
 public final class AvatarVision {
     public static final double DEFAULT_RANGE = 16;
-    public static final double DEFAULT_VERTICAL_FOV = 70;
-    public static final double DEFAULT_HORIZONTAL_FOV = Math.toDegrees(
-            2 * Math.atan(Math.tan(Math.toRadians(DEFAULT_VERTICAL_FOV / 2)) * 16 / 9));
+    /** 沿用原先 16:9 画幅、70° 垂直视场换算出的水平全角，仅用于水平判定。 */
+    public static final double DEFAULT_HORIZONTAL_FOV = 102.44785777798826;
 
     private final AngelFakePlayer observer;
     private final Level level;
@@ -28,16 +28,17 @@ public final class AvatarVision {
     private final ViewFrustum frustum;
     private final CollisionContext context;
 
-    public AvatarVision(AngelFakePlayer observer) {
-        this(observer, DEFAULT_HORIZONTAL_FOV, DEFAULT_VERTICAL_FOV, DEFAULT_RANGE);
+    /** 指定绝对中心方位角。正北 0°，顺时针为正。 */
+    public AvatarVision(AngelFakePlayer observer, double bearing) {
+        this(observer, bearing, DEFAULT_HORIZONTAL_FOV, DEFAULT_RANGE);
     }
 
-    /** 水平全角、垂直全角（度），视距（格）。 */
-    public AvatarVision(AngelFakePlayer observer, double horizontalFov, double verticalFov, double range) {
+    /** 绝对中心方位角、水平全角（度），三维视距（格）。 */
+    public AvatarVision(AngelFakePlayer observer, double bearing, double horizontalFov, double range) {
         this.observer = observer;
         level = observer.level();
         eye = observer.getEyePosition();
-        frustum = new ViewFrustum(eye, observer.getYHeadRot(), observer.getXRot(), horizontalFov, verticalFov, range);
+        frustum = new ViewFrustum(eye, bearing, horizontalFov, range);
         context = CollisionContext.of(observer);
     }
 
