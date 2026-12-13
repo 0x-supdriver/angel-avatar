@@ -14,7 +14,6 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import com.angelavatar.mods.config.AvatarConfig;
-import com.angelavatar.mods.config.CollectorPolicy;
 import com.angelavatar.mods.config.TelemetryConfig;
 import com.angelavatar.mods.entity.AngelFakePlayer;
 import com.angelavatar.mods.entity.AvatarManager;
@@ -29,7 +28,6 @@ public final class GameEventForwarder {
     /** 插件自动播报的固定前缀：这些行不是真人发言，转发给 AI 只会被复读（实测 [CursorFule] call. found）。 */
     private static final List<String> PLUGIN_AUTO_MESSAGE_PREFIXES = List.of("[CursorFule]");
 
-    private final TelemetryScheduler scheduler = new TelemetryScheduler();
     private final Map<java.util.UUID, ShiftBurstTracker> shiftTrackers = new java.util.concurrent.ConcurrentHashMap<>();
     private long tickCounter = 0L;
     private long noRealPlayerTicks = 0L;
@@ -123,10 +121,10 @@ public final class GameEventForwarder {
         data.put("source", attacker != null
                 ? attacker.getName().getString()
                 : environmentSource(source));
-        var nearby = TelemetryCollectors.collectSurroundings(fake, Map.of("radius", 8.0D));
-        Object entitiesObj = nearby.get("entities");
-        if (entitiesObj instanceof java.util.List<?> list && !list.isEmpty()) {
-            data.put("nearby", list.size() > 5 ? list.subList(0, 5) : list);
+        // 受击事件的附近实体走原始路径，不参与实体上报的通道/配额管线
+        List<Map<String, Object>> nearby = TelemetryCollectors.collectNearbyForDamage(fake, 8.0D, 5);
+        if (!nearby.isEmpty()) {
+            data.put("nearby", nearby);
         }
         BridgeManager.sendGameEvent(fake.getPlayerId(), "damage", data);
     }
@@ -225,8 +223,7 @@ public final class GameEventForwarder {
                 boolean killerIsPlayer = killer instanceof net.minecraft.world.entity.player.Player;
                 boolean killerIsAvatar = killer instanceof AngelFakePlayer;
                 data.put("killer_name", killer.getName().getString());
-                data.put("killer_type", net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE
-                        .getKey(killer.getType()).toString());
+                data.put("killer_type", TelemetryIds.of(killer.getType()));
                 data.put("killer_is_player", killerIsPlayer);
                 data.put("killer_is_avatar", killerIsAvatar);
                 data.put("killed_by_player", killerIsPlayer);
@@ -248,8 +245,8 @@ public final class GameEventForwarder {
             killData.put("damage_source", source.getMsgId());
             var weapon = fakeKiller.getMainHandItem();
             if (!weapon.isEmpty()) {
-                killData.put("weapon", net.minecraft.core.registries.BuiltInRegistries.ITEM
-                        .getKey(weapon.getItem()).toString());
+                killData.put("weapon", TelemetryIds.of(net.minecraft.core.registries.BuiltInRegistries.ITEM
+                        .getKey(weapon.getItem())));
             }
             BridgeManager.sendGameEvent(fakeKiller.getPlayerId(), "kill_player", killData);
         }
@@ -425,37 +422,11 @@ public final class GameEventForwarder {
         TelemetryConfig config = AvatarConfig.telemetry;
         for (AngelFakePlayer fake : AvatarManager.all()) {
             String playerId = fake.getPlayerId();
-            if (BridgeManager.findClient(playerId).map(c -> c.state() != AvatarBridgeClient.State.CONNECTED).orElse(true)) {
+            AvatarBridgeClient client = BridgeManager.findClient(playerId).orElse(null);
+            if (client == null || client.state() != AvatarBridgeClient.State.CONNECTED) {
                 continue;
             }
-            for (String target : TelemetryCollectors.PERIODIC_OR_CHANGE_TARGETS) {
-                CollectorPolicy policy = config.policy(target);
-                if (!policy.periodic() && !policy.onChange()) {
-                    continue;
-                }
-                // 评估阶段不消费 done_task_q，避免因限速/防抖/未到周期而丢失完成态任务
-                Map<String, Object> data = TelemetryCollectors.collect(fake, target, Map.of(), false);
-                String reason = scheduler.evaluate(playerId, target, tickCounter, policy, config, data);
-                if (reason != null) {
-                    Map<String, Object> payloadToSend = "runtime".equals(target)
-                            ? TelemetryCollectors.collect(fake, target, Map.of(), true)
-                            : data;
-                    if (config.debug()) {
-                        com.angelavatar.mods.AngelAvatarMod.LOGGER.info(
-                                "[Telemetry-Debug] report player={} target={} reason={}", playerId, target, reason);
-                    }
-                    BridgeManager.sendStateReport(playerId, target, reason, payloadToSend);
-                }
-            }
-
-            CollectorPolicy sightPolicy = config.policy("sight_player");
-            if (sightPolicy.periodic() || sightPolicy.onChange()) {
-                Map<String, Object> sightData = TelemetryCollectors.collectSightPlayers(fake);
-                String sightReason = scheduler.evaluate(playerId, "sight_player", tickCounter, sightPolicy, config, sightData);
-                if (sightReason != null) {
-                    BridgeManager.sendGameEvent(playerId, "sight_player", sightData);
-                }
-            }
+            client.tickTelemetry(fake, tickCounter, config);
         }
     }
 

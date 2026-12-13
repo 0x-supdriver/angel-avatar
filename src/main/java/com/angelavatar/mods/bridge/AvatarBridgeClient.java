@@ -283,17 +283,67 @@ public final class AvatarBridgeClient {
         this.pluginPolicyConsumer = pluginPolicyConsumer;
     }
 
-    /** 主动上报一次 {@code state_report}。 */
-    public boolean sendStateReport(String kind, String reason, Map<String, Object> data) {
-        if (state != State.CONNECTED || data == null) {
-            return false;
+    // 仅服务器线程读写快照。鉴权成功后在下一次 tick 重新建立基线。
+    private final AtomicBoolean initialSync = new AtomicBoolean();
+    private StateSync states = new StateSync();
+    private SightPlayerEvent sight = new SightPlayerEvent();
+    private final Map<String, Map<String, Object>> pendingStates = new LinkedHashMap<>();
+    private long lastFlushTick = Long.MIN_VALUE;
+
+    public void markTeleported() {
+        states.markTeleported();
+    }
+
+    void tickTelemetry(com.angelavatar.mods.entity.AngelFakePlayer fake, long tick,
+                       com.angelavatar.mods.config.TelemetryConfig config) {
+        beginStateTick();
+        states.tick(fake, tick, config, this);
+        if (config.debug() && !pendingStates.isEmpty()) {
+            LOGGER.info("[Telemetry-Debug] state player={} tick={} kinds={}", playerId, tick, pendingStates.keySet());
         }
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("kind", kind);
-        payload.put("seq", seqCounter.incrementAndGet());
-        payload.put("reason", reason);
-        payload.put("data", data);
-        return sendEnvelope(BridgeEnvelope.c2s(BridgeEnvelope.TYPE_STATE_REPORT, payload));
+        flushStateReports(tick);
+        sight.tick(fake, tick, config, this);
+    }
+
+    public void beginStateTick() {
+        if (!initialSync.getAndSet(false)) return;
+        pendingStates.clear();
+        states = new StateSync();
+        sight = new SightPlayerEvent();
+        if (capabilitiesSupplier != null) sendStateReport("capabilities", "delta", capabilitiesSupplier.get());
+        if (runtimeStateSupplier != null) sendStateReport("runtime", "delta", runtimeStateSupplier.get());
+    }
+
+    boolean hasPendingState(String kind) {
+        return pendingStates.containsKey(kind);
+    }
+
+    /** 只暂存完整快照。运行态含一次性 done 队列，待发送时采集器跳过再次消费。 */
+    public boolean sendStateReport(String kind, String reason, Map<String, Object> data) {
+        if (state != State.CONNECTED || data == null) return false;
+        if ("runtime".equals(kind) && hasPendingState(kind)) return false;
+        pendingStates.put(kind, Map.of("kind", kind, "seq", seqCounter.incrementAndGet(),
+                "reason", reason, "data", data));
+        return true;
+    }
+
+    /** 每连接每 tick 至多向 writer 提交一帧状态。队列满时保留到下一 tick。 */
+    public boolean flushStateReports(long tick) {
+        if (lastFlushTick == tick || pendingStates.isEmpty()) return false;
+        lastFlushTick = tick;
+        BridgeEnvelope frame;
+        if (pendingStates.size() == 1) {
+            frame = BridgeEnvelope.c2s(BridgeEnvelope.TYPE_STATE_REPORT, pendingStates.values().iterator().next());
+        } else {
+            var items = new ArrayList<Map<String, Object>>(pendingStates.size());
+            for (var payload : pendingStates.values()) {
+                items.add(Map.of("type", BridgeEnvelope.TYPE_STATE_REPORT, "payload", payload));
+            }
+            frame = BridgeEnvelope.c2s(BridgeEnvelope.TYPE_BATCH, Map.of("items", items));
+        }
+        if (!sendEnvelope(frame)) return false;
+        pendingStates.clear();
+        return true;
     }
 
     /** 主动上报一次游戏事件 {@code event}。 */
@@ -436,6 +486,7 @@ public final class AvatarBridgeClient {
             return;
         }
 
+        initialSync.set(true);
         state = State.CONNECTED;
         reconnectDelaySec = INITIAL_RECONNECT_SEC;
         lastError = "";
@@ -447,18 +498,6 @@ public final class AvatarBridgeClient {
             pluginPolicyConsumer.accept(policy);
         }
 
-        // 建连/重连后异步上报一次能力集与运行时状态（避免在 WS IO 线程阻塞等待 MC 主线程）
-        scheduler.execute(() -> {
-            if (state != State.CONNECTED) {
-                return;
-            }
-            if (capabilitiesSupplier != null) {
-                sendStateReport("capabilities", "delta", capabilitiesSupplier.get());
-            }
-            if (runtimeStateSupplier != null) {
-                sendStateReport("runtime", "delta", runtimeStateSupplier.get());
-            }
-        });
         startHeartbeat();
     }
 

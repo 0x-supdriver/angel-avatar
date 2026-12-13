@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 import com.angelavatar.mods.bridge.AvatarBridgeClient;
 import com.angelavatar.mods.bridge.BridgeEnvelope;
 import com.angelavatar.mods.bridge.GameEventForwarder;
+import com.angelavatar.mods.bridge.TelemetryIds;
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.Capability;
 import com.angelavatar.mods.capability.CapabilityRegistry;
@@ -36,10 +37,12 @@ public final class BridgeFrameworkTest {
         testNormalizeWsUri();
         testWsAuthSuccessAndCapabilitiesRuntimeAndTasks();
         testWsAuthRejected();
+        com.angelavatar.mods.bridge.StateSyncTest.run();
         testTelemetrySchedulerBackoffIgnoresVolatileClock();
         testDamageSourceEnvironmentMapping();
         testPluginAutoMessagePrefixFilter();
-        System.out.println("ALL 7 v0.3 BRIDGE FRAMEWORK TESTS PASSED.");
+        testTelemetryIdNamespaceStripping();
+        System.out.println("ALL 9 v0.3 BRIDGE FRAMEWORK TESTS PASSED.");
     }
 
     /** 插件自动播报前缀过滤：只认配置的前缀，真人正常发言不受影响。 */
@@ -51,6 +54,17 @@ public final class BridgeFrameworkTest {
                 "前缀不在开头时不过滤（避免误伤真人发言）");
         assertTrue(!GameEventForwarder.isPluginAutoMessage("你好，CursorFule"), "普通聊天不应被过滤");
         assertTrue(!GameEventForwarder.isPluginAutoMessage(null), "null 不应被当成自动消息");
+    }
+
+    /** 上报名称规范化：原版去 minecraft: 前缀，模组保留命名空间。 */
+    private static void testTelemetryIdNamespaceStripping() {
+        assertEq("zombie", TelemetryIds.strip("minecraft:zombie"), "原版字符串应去掉命名空间");
+        assertEq("mymod:golem", TelemetryIds.strip("mymod:golem"), "模组字符串应保留命名空间");
+        assertEq("", TelemetryIds.strip("minecraft:"), "只有前缀时应剥成空串");
+        assertEq("plain", TelemetryIds.strip("plain"), "无命名空间应原样返回");
+        assertEq("modid:minecraft:zombie", TelemetryIds.strip("modid:minecraft:zombie"),
+                "非前缀位置的 minecraft: 不受影响");
+        assertTrue(TelemetryIds.strip(null) == null, "null 应安全返回 null");
     }
 
     /** P16：无攻击者的伤害 source 必须读得懂，且原版机制与模组效果要分得开。 */
@@ -138,14 +152,29 @@ public final class BridgeFrameworkTest {
                 server.sendText(BridgeEnvelope.s2c(BridgeEnvelope.TYPE_AUTH_RESULT,
                         Map.of("ok", true, "astrbot_id", "bot_ws_01", "protocol", 1)).toJson());
 
-                // 3. 模组自动上报 capabilities 与 runtime
-                BridgeEnvelope capReport = BridgeEnvelope.parse(server.takeText(5));
-                assertEq(BridgeEnvelope.TYPE_STATE_REPORT, capReport.type(), "应收到 capabilities 上报");
-                assertEq("capabilities", capReport.payload().get("kind"), "kind 应为 capabilities");
-
-                BridgeEnvelope rtReport = BridgeEnvelope.parse(server.takeText(5));
-                assertEq("runtime", rtReport.payload().get("kind"), "kind 应为 runtime");
-                assertEq(AvatarBridgeClient.State.CONNECTED, client.state(), "客户端应进入 CONNECTED 状态");
+                // 3. 鉴权后的下一 tick 合并初始状态，事件独立发送。
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (client.state() != AvatarBridgeClient.State.CONNECTED && System.nanoTime() < deadline) {
+                    Thread.sleep(5);
+                }
+                client.beginStateTick();
+                assertTrue(client.flushStateReports(100), "初始状态应入队");
+                BridgeEnvelope batch = BridgeEnvelope.parse(server.takeText(5));
+                assertEq("batch", batch.type(), "多项状态应合帧");
+                var items = (List<?>) batch.payload().get("items");
+                assertEq(2, items.size(), "鉴权需要能力集和运行态");
+                assertEq("capabilities", ((Map<?, ?>)((Map<?, ?>) items.get(0)).get("payload")).get("kind"), "能力集");
+                assertEq("runtime", ((Map<?, ?>)((Map<?, ?>) items.get(1)).get("payload")).get("kind"), "运行态");
+                client.sendStateReport("pose", "change", Map.of("x", 1));
+                assertTrue(!client.flushStateReports(100), "同 tick 不能重复提交");
+                client.sendGameEvent("sight_player", Map.of("players", List.of("Alex")));
+                assertEq("event", BridgeEnvelope.parse(server.takeText(5)).type(), "视野事件不等待状态额度");
+                client.sendStateReport("pose", "change", Map.of("x", 2));
+                client.flushStateReports(101);
+                var pose = BridgeEnvelope.parse(server.takeText(5));
+                assertEq("state_report", pose.type(), "单项沿用原帧");
+                assertEq(2, ((Number)((Map<?, ?>)pose.payload().get("data")).get("x")).intValue(), "合并后使用最新位置");
+                assertTrue(!client.flushStateReports(102), "空 tick 不发帧");
 
                 // 4. 服务端下发任务队列 action -> 模组路由至 CapabilitySet -> done_task_q 记录终态
                 server.sendText(BridgeEnvelope.s2c(BridgeEnvelope.TYPE_ACTION, Map.of(
@@ -160,6 +189,7 @@ public final class BridgeFrameworkTest {
 
                 // 5. 再次上报 runtime，done 队列应包含已完成的 say
                 client.sendStateReport("runtime", "periodic", capSet.exportRuntimeStateForModel(101L, true));
+                client.flushStateReports(103);
                 BridgeEnvelope rtAfter = BridgeEnvelope.parse(server.takeText(5));
                 String rtJson = rtAfter.toJson();
                 assertTrue(rtJson.contains("\"action\":\"say\",\"status\":\"completed\""), "done 队列应包含已完成的 say");

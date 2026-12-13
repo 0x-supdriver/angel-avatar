@@ -152,7 +152,7 @@ public final class TelemetryConfig {
             sb.append("    periodic: ").append(p.periodic()).append('\n');
             sb.append("    on_change: ").append(p.onChange()).append('\n');
             sb.append("    queryable: ").append(p.queryable()).append('\n');
-            sb.append(String.format(java.util.Locale.ROOT, "    interval_seconds: %.1f\n", p.intervalSeconds()));
+            sb.append(String.format(java.util.Locale.ROOT, "    interval_seconds: %.2f\n", p.intervalSeconds()));
             sb.append(String.format(java.util.Locale.ROOT, "    debounce_seconds: %.2f\n", p.debounceSeconds()));
         }
         return sb.toString();
@@ -226,13 +226,13 @@ public final class TelemetryConfig {
 
     private static TelemetryConfig createDefaults() {
         Map<String, CollectorPolicy> map = new LinkedHashMap<>();
-        map.put("pose", new CollectorPolicy(true, false, true, 1.0D, 0.0D));
-        map.put("vitals", new CollectorPolicy(true, false, true, 1.0D, 0.0D));
+        map.put("pose", new CollectorPolicy(true, true, true, 20.0D, 0.0D));
+        map.put("vitals", new CollectorPolicy(false, true, true, 1.0D, 0.0D));
         map.put("runtime", new CollectorPolicy(true, false, true, 1.0D, 0.0D));
-        map.put("hands", new CollectorPolicy(true, true, true, 2.0D, 0.3D));
-        map.put("hotbar", new CollectorPolicy(false, true, true, 5.0D, 0.5D));
-        map.put("inventory", new CollectorPolicy(false, false, true, 10.0D, 0.5D));
-        map.put("world_env", new CollectorPolicy(true, false, true, 15.0D, 0.0D));
+        map.put("hands", new CollectorPolicy(false, true, true, 2.0D, 0.0D));
+        map.put("hotbar", new CollectorPolicy(false, true, true, 5.0D, 0.0D));
+        map.put("inventory", new CollectorPolicy(false, true, true, 10.0D, 0.0D));
+        map.put("world_env", new CollectorPolicy(true, false, true, 1.0D, 0.0D));
         map.put("surroundings", new CollectorPolicy(false, false, true, 5.0D, 0.5D));
         map.put("sight_player", new CollectorPolicy(false, true, false, 1.0D, 0.5D));
         return new TelemetryConfig(false, 0.2D, true, 2.0D, 30.0D, map);
@@ -251,74 +251,7 @@ public final class TelemetryConfig {
     }
 
     public static String defaultYamlText() {
-        return """
-                # AngelAvatar 数据采集与上报配置
-                # 模组会自动将秒数（支持小数）对齐换算为服务端 tick（1秒 = 20 ticks）
-
-                global:
-                  debug: false
-                  min_report_interval_seconds: 0.2
-                  backoff:
-                    enabled: true
-                    multiplier: 2.0
-                    max_interval_seconds: 30.0
-
-                collectors:
-                  pose:
-                    periodic: true
-                    on_change: false
-                    queryable: true
-                    interval_seconds: 1.0
-                    debounce_seconds: 0.0
-                  vitals:
-                    periodic: true
-                    on_change: false
-                    queryable: true
-                    interval_seconds: 1.0
-                    debounce_seconds: 0.0
-                  runtime:
-                    periodic: true
-                    on_change: false
-                    queryable: true
-                    interval_seconds: 1.0
-                    debounce_seconds: 0.0
-                  hands:
-                    periodic: true
-                    on_change: true
-                    queryable: true
-                    interval_seconds: 2.0
-                    debounce_seconds: 0.3
-                  hotbar:
-                    periodic: false
-                    on_change: true
-                    queryable: true
-                    interval_seconds: 5.0
-                    debounce_seconds: 0.5
-                  inventory:
-                    periodic: false
-                    on_change: false
-                    queryable: true
-                    interval_seconds: 10.0
-                    debounce_seconds: 0.5
-                  world_env:
-                    periodic: true
-                    on_change: false
-                    queryable: true
-                    interval_seconds: 15.0
-                    debounce_seconds: 0.0
-                  surroundings:
-                    periodic: false
-                    on_change: false
-                    queryable: true
-                    interval_seconds: 5.0
-                    debounce_seconds: 0.5
-                  sight_player:
-                    periodic: false
-                    on_change: true
-                    queryable: false
-                    interval_seconds: 1.0
-                    debounce_seconds: 0.5
-                """;
+        return DEFAULTS.toYamlText();
     }
 
     private static boolean asBoolean(Object obj, boolean def) {

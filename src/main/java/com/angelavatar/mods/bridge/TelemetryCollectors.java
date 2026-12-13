@@ -26,12 +26,7 @@ import com.angelavatar.mods.entity.AvatarManager;
  */
 public final class TelemetryCollectors {
 
-    public static final List<String> PERIODIC_OR_CHANGE_TARGETS = List.of(
-            "pose", "vitals", "runtime", "hands", "hotbar", "inventory", "world_env", "surroundings"
-    );
-
     private static final double DEFAULT_SURROUNDINGS_RADIUS = 8.0D;
-    private static final double SIGHT_PLAYER_RADIUS = 16.0D;
 
     private TelemetryCollectors() {
     }
@@ -86,7 +81,7 @@ public final class TelemetryCollectors {
             case "inventory" -> collectInventory(fake);
             case "world_env" -> collectWorldEnv(fake);
             case "surroundings" -> collectSurroundings(fake, params);
-            case "sight_player" -> collectSightPlayers(fake);
+            case "sight_player" -> SightPlayerEvent.collect(fake);
             default -> null;
         };
     }
@@ -137,7 +132,7 @@ public final class TelemetryCollectors {
         pose.put("z", round1(fake.getZ()));
         pose.put("yaw", round1(fake.getYRot()));
         pose.put("pitch", round1(fake.getXRot()));
-        pose.put("dim", fake.level().dimension().identifier().toString());
+        pose.put("dim", TelemetryIds.of(fake.level().dimension().identifier()));
         return pose;
     }
 
@@ -155,14 +150,22 @@ public final class TelemetryCollectors {
     }
 
     public static Map<String, Object> collectHands(AngelFakePlayer fake) {
+        return collectHands(fake, countReturningLoyaltyTridents(fake));
+    }
+
+    static Map<String, Object> collectHands(AngelFakePlayer fake, int returning) {
         Map<String, Object> hands = new LinkedHashMap<>();
         hands.put("main_hand", describeStack(fake.getMainHandItem()));
         hands.put("off_hand", describeStack(fake.getOffhandItem()));
-        appendReturningLoyaltyTridents(fake, hands);
+        appendReturningLoyaltyTridents(returning, hands);
         return hands;
     }
 
     public static Map<String, Object> collectHotbar(AngelFakePlayer fake) {
+        return collectHotbar(fake, countReturningLoyaltyTridents(fake));
+    }
+
+    static Map<String, Object> collectHotbar(AngelFakePlayer fake, int returning) {
         Inventory inv = fake.getInventory();
         Map<String, Object> hotbar = new LinkedHashMap<>();
         hotbar.put("selected_slot", inv.getSelectedSlot());
@@ -176,7 +179,7 @@ public final class TelemetryCollectors {
             }
         }
         hotbar.put("slots", slots);
-        appendReturningLoyaltyTridents(fake, hotbar);
+        appendReturningLoyaltyTridents(returning, hotbar);
         return hotbar;
     }
 
@@ -215,7 +218,7 @@ public final class TelemetryCollectors {
         env.put("raining", level.isRaining());
         env.put("thundering", level.isThundering());
         var biomeKey = level.getBiome(fake.blockPosition()).unwrapKey();
-        env.put("biome", biomeKey.map(k -> k.identifier().toString()).orElse("unknown"));
+        env.put("biome", biomeKey.map(k -> TelemetryIds.of(k.identifier())).orElse("unknown"));
         return env;
     }
 
@@ -226,36 +229,10 @@ public final class TelemetryCollectors {
         }
         AABB box = fake.getBoundingBox().inflate(radius);
         List<Entity> entities = fake.level().getEntities(fake, box);
-        List<Map<String, Object>> list = new ArrayList<>();
-        for (Entity e : entities) {
-            if (list.size() >= 24) {
-                break;
-            }
-            Map<String, Object> info = new LinkedHashMap<>();
-            info.put("name", e.getName().getString());
-            info.put("type", BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).toString());
-            info.put("dist", round1(Math.sqrt(e.distanceToSqr(fake))));
-            info.put("x", round1(e.getX()));
-            info.put("y", round1(e.getY()));
-            info.put("z", round1(e.getZ()));
-            if (!fake.hasLineOfSight(e)) {
-                info.put("blocked", true);
-            }
-            if (e instanceof Player otherPlayer) {
-                if (!otherPlayer.getMainHandItem().isEmpty()) {
-                    info.put("main_hand", BuiltInRegistries.ITEM.getKey(otherPlayer.getMainHandItem().getItem()).toString());
-                }
-                if (!otherPlayer.getOffhandItem().isEmpty()) {
-                    info.put("off_hand", BuiltInRegistries.ITEM.getKey(otherPlayer.getOffhandItem().getItem()).toString());
-                }
-                if (otherPlayer instanceof net.minecraft.server.level.ServerPlayer sp) {
-                    var gm = sp.gameMode.getGameModeForPlayer();
-                    if (gm != net.minecraft.world.level.GameType.SURVIVAL) {
-                        info.put("game_mode", gm.getName());
-                    }
-                }
-            }
-            list.add(info);
+        List<Entity> picked = EntityReporter.select(entities, fake.position());
+        List<Map<String, Object>> list = new ArrayList<>(picked.size());
+        for (Entity e : picked) {
+            list.add(describeSurroundingEntity(e, fake));
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("radius", radius);
@@ -290,46 +267,57 @@ public final class TelemetryCollectors {
         return out;
     }
 
-    public static Map<String, Object> collectSightPlayers(AngelFakePlayer fake) {
-        AABB box = fake.getBoundingBox().inflate(SIGHT_PLAYER_RADIUS);
-        List<Player> players = fake.level().getEntitiesOfClass(
-                Player.class,
-                box,
-                p -> p != fake && !(p instanceof AngelFakePlayer)
-        );
-        players.sort(java.util.Comparator.comparing(p -> p.getName().getString()));
-        List<String> names = new ArrayList<>(players.size());
-        Map<String, Map<String, String>> playerHands = new LinkedHashMap<>();
-        for (Player p : players) {
-            String name = p.getName().getString();
-            names.add(name);
-            Map<String, String> held = new LinkedHashMap<>();
-            if (!p.getMainHandItem().isEmpty()) {
-                held.put("main_hand", BuiltInRegistries.ITEM.getKey(p.getMainHandItem().getItem()).toString());
+    /**
+     * 受击事件用的原始附近实体（不进通道/配额管线）：保持 {@code getEntities} 原顺序，最多 {@code limit} 条。
+     */
+    public static List<Map<String, Object>> collectNearbyForDamage(AngelFakePlayer fake, double radius, int limit) {
+        AABB box = fake.getBoundingBox().inflate(radius);
+        List<Entity> entities = fake.level().getEntities(fake, box);
+        int take = Math.min(entities.size(), Math.max(0, limit));
+        List<Map<String, Object>> list = new ArrayList<>(take);
+        for (int i = 0; i < take; i++) {
+            list.add(describeSurroundingEntity(entities.get(i), fake));
+        }
+        return list;
+    }
+
+    /** 单条周边实体的上报字段（管线与受击原路共用，名称统一走 {@link TelemetryIds}）。 */
+    private static Map<String, Object> describeSurroundingEntity(Entity e, AngelFakePlayer fake) {
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("name", e.getName().getString());
+        info.put("type", TelemetryIds.of(e.getType()));
+        info.put("dist", round1(Math.sqrt(e.distanceToSqr(fake))));
+        info.put("x", round1(e.getX()));
+        info.put("y", round1(e.getY()));
+        info.put("z", round1(e.getZ()));
+        if (!fake.hasLineOfSight(e)) {
+            info.put("blocked", true);
+        }
+        if (e instanceof Player otherPlayer) {
+            if (!otherPlayer.getMainHandItem().isEmpty()) {
+                info.put("main_hand", TelemetryIds.of(BuiltInRegistries.ITEM.getKey(otherPlayer.getMainHandItem().getItem())));
             }
-            if (!p.getOffhandItem().isEmpty()) {
-                held.put("off_hand", BuiltInRegistries.ITEM.getKey(p.getOffhandItem().getItem()).toString());
+            if (!otherPlayer.getOffhandItem().isEmpty()) {
+                info.put("off_hand", TelemetryIds.of(BuiltInRegistries.ITEM.getKey(otherPlayer.getOffhandItem().getItem())));
             }
-            if (!held.isEmpty()) {
-                playerHands.put(name, held);
+            if (otherPlayer instanceof net.minecraft.server.level.ServerPlayer sp) {
+                var gm = sp.gameMode.getGameModeForPlayer();
+                if (gm != net.minecraft.world.level.GameType.SURVIVAL) {
+                    info.put("game_mode", gm.getName());
+                }
             }
         }
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("players", names);
-        if (!playerHands.isEmpty()) {
-            out.put("player_hands", playerHands);
-        }
-        return out;
+        return info;
     }
 
     private static Map<String, Object> describeStack(ItemStack stack) {
         Map<String, Object> map = new LinkedHashMap<>();
         if (stack == null || stack.isEmpty()) {
-            map.put("item", "minecraft:air");
+            map.put("item", "air");
             map.put("count", 0);
             return map;
         }
-        map.put("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+        map.put("item", TelemetryIds.of(BuiltInRegistries.ITEM.getKey(stack.getItem())));
         map.put("count", stack.getCount());
         Map<String, Integer> enchants = collectEnchantments(stack);
         if (!enchants.isEmpty()) {
@@ -351,21 +339,20 @@ public final class TelemetryCollectors {
         }
         for (var entry : enchants.entrySet()) {
             String key = entry.getKey().unwrapKey()
-                    .map(k -> k.identifier().getPath())
-                    .orElseGet(() -> entry.getKey().getRegisteredName());
+                    .map(k -> TelemetryIds.of(k.identifier()))
+                    .orElseGet(() -> TelemetryIds.strip(entry.getKey().getRegisteredName()));
             out.put(key, entry.getIntValue());
         }
     }
 
-    private static void appendReturningLoyaltyTridents(AngelFakePlayer fake, Map<String, Object> target) {
-        int count = countReturningLoyaltyTridents(fake);
+    private static void appendReturningLoyaltyTridents(int count, Map<String, Object> target) {
         if (count > 0) {
             target.put("returning_loyalty_tridents", count);
             target.put("hint", "有 " + count + " 把忠诚附魔三叉戟正在飞行/返回途中，并未丢失，稍候会自动回到背包。");
         }
     }
 
-    private static int countReturningLoyaltyTridents(AngelFakePlayer fake) {
+    static int countReturningLoyaltyTridents(AngelFakePlayer fake) {
         if (fake == null) {
             return 0;
         }
@@ -392,8 +379,8 @@ public final class TelemetryCollectors {
                 continue;
             }
             String key = entry.getKey().unwrapKey()
-                    .map(k -> k.identifier().getPath())
-                    .orElseGet(() -> entry.getKey().getRegisteredName());
+                    .map(k -> TelemetryIds.of(k.identifier()))
+                    .orElseGet(() -> TelemetryIds.strip(entry.getKey().getRegisteredName()));
             if ("loyalty".equals(key)) {
                 return true;
             }
