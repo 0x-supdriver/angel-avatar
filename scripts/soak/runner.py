@@ -22,7 +22,11 @@ from . import config, extras
 from .monitor import SoakMonitor
 from .primitives import ensure_online, kill_anchor, reset_avatar, restore_venue
 
-RESULT_LABEL = {True: "PASS", False: "CHECK", None: "MANUAL"}
+# action 可返回 True/False/None，也可直接返回 "PASS"/"FAIL"/"CHECK"/"MANUAL"。
+# R 组的硬失败（如死亡重建循环）用 "FAIL"，不再混进 CHECK。
+RESULT_LABEL = {True: "PASS", False: "CHECK", None: "MANUAL",
+                "PASS": "PASS", "FAIL": "FAIL", "CHECK": "CHECK", "MANUAL": "MANUAL"}
+HARD_FAIL = "FAIL"
 
 
 class SoakRunner:
@@ -75,10 +79,11 @@ class SoakRunner:
                 return False
         return False
 
-    def _record(self, round_no: int, case: Case, ok: Optional[bool],
+    def _record(self, round_no: int, case: Case, ok,
                 detail: str, elapsed: float):
         label = RESULT_LABEL[ok]
-        stat = self.stats.setdefault(case.key, {"PASS": 0, "CHECK": 0, "MANUAL": 0})
+        stat = self.stats.setdefault(
+            case.key, {"PASS": 0, "FAIL": 0, "CHECK": 0, "MANUAL": 0})
         stat[label] += 1
         record = {
             "time": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -90,7 +95,7 @@ class SoakRunner:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
         except OSError:
             pass
-        if ok is False:
+        if ok is False or ok == HARD_FAIL:
             self.fail_details.append(f"R{round_no} {case.key}: {detail}")
             self.consecutive_fail[case.key] = self.consecutive_fail.get(case.key, 0) + 1
             if self.consecutive_fail[case.key] >= config.QUARANTINE_AFTER:
@@ -203,13 +208,14 @@ class SoakRunner:
             f"实际时长 {elapsed/3600:.2f}h，完成 {round_no} 轮，场景 {len(self.keys)} 个",
             f"结果文件 {self.result_path}",
             "-" * 62,
-            f"{'场景':6} {'PASS':>6} {'CHECK':>6} {'MANUAL':>7}  备注",
+            f"{'场景':6} {'PASS':>6} {'FAIL':>6} {'CHECK':>6} {'MANUAL':>7}  备注",
         ]
         for key in self.keys:
-            st = self.stats.get(key, {"PASS": 0, "CHECK": 0, "MANUAL": 0})
+            st = self.stats.get(key, {"PASS": 0, "FAIL": 0, "CHECK": 0, "MANUAL": 0})
             note = "已隔离" if key in self.quarantined else ""
             lines.append(
-                f"{key:6} {st['PASS']:>6} {st['CHECK']:>6} {st['MANUAL']:>7}  {note}")
+                f"{key:6} {st['PASS']:>6} {st['FAIL']:>6} {st['CHECK']:>6} "
+                f"{st['MANUAL']:>7}  {note}")
         lines += [
             "-" * 62,
             f"日志异常：{snap['errors_total']} 条 / 去重 {snap['error_unique']} 种",
@@ -235,7 +241,7 @@ class SoakRunner:
                                   key=lambda kv: -kv[1])[:8]:
                 lines.append(f"  x{n}  {line[:120]}")
         if self.fail_details:
-            lines.append("CHECK 明细（首 20 条）：")
+            lines.append("FAIL/CHECK 明细（首 20 条）：")
             lines.extend(f"  {d}" for d in self.fail_details[:20])
         text = "\n".join(lines)
         print(text, flush=True)

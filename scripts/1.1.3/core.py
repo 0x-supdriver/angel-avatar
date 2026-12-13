@@ -49,8 +49,10 @@ import acceptance_chat as ac            # noqa: E402  (RconClient / 日志解析
 from soak import primitives as P        # noqa: E402  (场地常量与复位)
 
 RUN_DIR = os.path.join(ROOT, "run")
-DEBUG_LOG = os.path.join(RUN_DIR, "logs", "debug.log")
-LATEST_LOG = os.path.join(RUN_DIR, "logs", "latest.log")
+# 日志目录默认 run/logs；测试服从快照启动时用 ANGELA_LOG_DIR 指到快照的 logs。
+LOG_DIR = os.environ.get("ANGELA_LOG_DIR") or os.path.join(RUN_DIR, "logs")
+DEBUG_LOG = os.path.join(LOG_DIR, "debug.log")
+LATEST_LOG = os.path.join(LOG_DIR, "latest.log")
 SERVER_PROPERTIES = os.path.join(RUN_DIR, "server.properties")
 OUT_DIR = os.path.join(RUN_DIR, "1.1.3")
 MODELS_YML = os.path.join(RUN_DIR, "config", "angelavatar", "models.yml")

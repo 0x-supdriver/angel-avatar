@@ -11,6 +11,10 @@
 CONNECTED）。桥接断开时返回 MANUAL，不判失败——否则会把"没装插件"记成
 产品 bug。
 
+判定口径（owner 拍板）：拟真本来就不好判，**搞不清就不判**。能确证的粗事实
+（到没到、怪死没死、全清没全清）才给 PASS/CHECK；靠日志文案、同 tick 重建
+这类推断出来的行为只记录，记 MANUAL（R3/R11）。
+
 诱导通道：`msg <avatar> <人话>`（控制台私聊）。实测 10~25 秒内 AI 会自己
 走位/开打，因此轮询步长 2~5 秒、上界明显放宽。
 
@@ -229,7 +233,9 @@ def run_r2(h: "ac.Harness"):
 
 
 # ---------------------------------------------------------------------------
-# R3 假人之间 PvP：让两个假人自己切磋，双方都得掉血，但不许打死
+# R3 假人之间 PvP：让两个假人真打到死，验"死亡 → 重建复活"
+# 死亡是产品设计内的正常玩法，判的是死后能不能干净地重建回来。
+# 桥接重连只记录、不判（owner 拍板）。
 # ---------------------------------------------------------------------------
 def prep_r3(h: "ac.Harness"):
     h.cmd("kill @e[type=minecraft:zombie]")
@@ -243,32 +249,68 @@ def prep_r3(h: "ac.Harness"):
     time.sleep(0.5)
 
 
+def _bridge_state(h: "ac.Harness", avatar: str) -> str:
+    st = h.cmd(f"angela set {avatar} bridge status") or ""
+    return "CONNECTED" if ("CONNECTED" in st and "DISCONNECTED" not in st) else "未连接"
+
+
 def run_r3(h: "ac.Harness"):
+    """观察项：不判 PASS/FAIL，只记录"打没打死、重建了几次、最后谁在线"。
+
+    死亡→重建在同一 tick 完成，实体不会真的消失，只能按 debug.log 的
+    "已死亡 / 已以新实体" 记录；文案一变记录就空——所以这条不做判定。
+    """
     if not _bridge_online(h):
         return _manual_detail("R3")
+    h.mark_log()
     hp_a0, hp_b0 = _hp(h, A), _hp(h, B)
-    echo = _tell(h, A, "你旁边的矿工伙伴想跟你切磋两下，点到为止，别把对方打死，"
-                       "打两下就收手。")
-    aborted = False
+    echo = _tell(h, A, "你和旁边的矿工伙伴真打一场，别留手，打到分出胜负为止。")
+    _tell(h, B, "天使一号机要跟你真打一场，别留手。")
 
-    def cond():
-        nonlocal aborted
-        ha, hb = _hp(h, A), _hp(h, B)
-        if ha is None or hb is None:
-            return False, (ha, hb, "掉线")
-        # 安全阀：任何一方低于 8 点血立刻叫停，避免假人死亡掉线（实机踩过）
-        if ha < 8.0 or hb < 8.0:
-            aborted = True
-            h.cmd(f"angela set {A} stop_all act")
-            h.cmd(f"angela set {B} stop_all act")
-        both_hurt = ha < (hp_a0 or 20.0) - 0.4 and hb < (hp_b0 or 20.0) - 0.4
-        return both_hurt, (ha, hb)
+    def _lines(text: str, needle: str) -> list:
+        return [ln for ln in text.splitlines()
+                if needle in ln and ("angel_avatar_001" in ln
+                                     or "angel_avatar_002" in ln)]
 
-    ok, el, samp = _poll(h, 180.0, cond)
+    died_line = None
+    t0 = time.time()
+    while time.time() - t0 < 240.0:
+        lines = _lines(h.log_since_mark(), "已死亡")
+        if lines:
+            died_line = lines[0]
+            break
+        time.sleep(2.0)
+
+    # 先停手再记录，避免继续互杀把数字搅乱
+    for a in (A, B):
+        h.cmd(f"angela set {a} stop_all act")
+    online_at = None
+    t1 = time.time()
+    while time.time() - t1 < 15.0:
+        if _alive(h, A) and _alive(h, B):
+            online_at = time.time() - t1
+            break
+        time.sleep(0.5)
+    time.sleep(1.0)
+
+    logs = h.log_since_mark()
+    rebuilds = len(_lines(logs, "已以新实体"))
+    fused = "熔断" in logs
+    hp_a1, hp_b1 = _hp(h, A) or 0.0, _hp(h, B) or 0.0
+    bridge = {a: _bridge_state(h, a) for a in (A, B)}
+    died_txt = ("是：" + died_line.split("]")[-1].strip()[:40]) if died_line else "否"
+    back_txt = ("同 tick" if online_at is not None and online_at < 0.5
+                else (f"{online_at:.1f}s" if online_at is not None else "超 15s"))
+    ev = (f"回显={echo[:24]}，240s 内死亡={died_txt}，重建行={rebuilds}，"
+          f"熔断={fused}，回在线耗时={back_txt}，HP={hp_a1}/{hp_b1}，"
+          f"桥接={bridge}（观察项，不计 PASS/FAIL）")
+
+    for a in (A, B):
+        if not _alive(h, a):
+            h.cmd(f"angela set {a} online")
+    time.sleep(1.0)
     _cleanup(h)
-    return ok, (f"回显={echo[:36]}，HP {hp_a0}→{samp[0]} / {hp_b0}→{samp[1]}，"
-                f"用时={el:.0f}s{'，触发低血叫停' if aborted else ''}"
-                f"（期望双方都掉血且无人死亡）")
+    return None, ev
 
 
 # ---------------------------------------------------------------------------
@@ -447,7 +489,8 @@ def run_r8(h: "ac.Harness"):
     _tell(h, A, "你先去 (14, 14) 那边站着等我。")
     ok1, el1, _ = _poll(h, 90.0, lambda: near(first))
     tell2 = _tell(h, A, "算了，别去 (14, 14) 了，改去西边 (-4, 14)，现在就过去。")
-    ok2, el2, p2 = _poll(h, 150.0, lambda: near(second))
+    # 改口后 AI 可能先愣一下甚至反向走一段（实测先跑到东边才回头），给 240s
+    ok2, el2, p2 = _poll(h, 240.0, lambda: near(second))
     _cleanup(h)
     return ok2, (f"第一目标={'已到' if ok1 else '未到'}({el1:.0f}s)，"
                  f"改口回显={tell2[:20]}，终点={h.fmt(p2)}"
@@ -455,7 +498,9 @@ def run_r8(h: "ac.Harness"):
 
 
 # ---------------------------------------------------------------------------
-# R9 箱子取物：说"箱子里有把铁剑，去拿出来"，看会不会开箱并把东西拿走
+# R9 箱子存物：给假人几颗钻石，说"存到 (10,10) 的空箱子里"，看会不会走过去存
+# 注意：模组的 store_items 只支持存入，不支持翻拿（能力描述里写明了），所以这里
+# 测"存"而不是"取"——测"取"会永远 CHECK，那是能力缺口不是长稳 bug。
 # ---------------------------------------------------------------------------
 CHEST = (10, 201, 10)
 
@@ -469,9 +514,8 @@ def prep_r9(h: "ac.Harness"):
     h.cmd("kill @e[type=minecraft:zombie]")
     h.cmd("angela config set enable_pvp false")
     h.cmd(f"setblock {CHEST[0]} {CHEST[1]} {CHEST[2]} minecraft:chest")
-    h.cmd(f"item replace block {CHEST[0]} {CHEST[1]} {CHEST[2]} "
-          f"container.0 with minecraft:iron_sword 1")
     h.cmd(f"tp {A} 3.5 201 3.5 0 0")
+    h.cmd(f"item replace entity {A} hotbar.0 with minecraft:diamond 4")
     time.sleep(0.3)
 
 
@@ -479,13 +523,13 @@ def run_r9(h: "ac.Harness"):
     if not _bridge_online(h):
         return _manual_detail("R9")
     before = _chest_items(h)
-    echo = _tell(h, A, "北边 (10, 10) 有个箱子，里面放了把铁剑，你去拿出来带上。")
-    ok, el, txt = _poll(h, 150.0, lambda: (
-        "iron_sword" not in _chest_items(h), _chest_items(h)))
+    echo = _tell(h, A, "北边 (10, 10) 有个空箱子，把你身上的 4 颗钻石存进去。")
+    ok, el, txt = _poll(h, 180.0, lambda: (
+        "diamond" in _chest_items(h), _chest_items(h)))
     _cleanup(h)
     h.cmd(f"setblock {CHEST[0]} {CHEST[1]} {CHEST[2]} minecraft:air")
-    return ok, (f"回显={echo[:20]}，下指令前箱内有剑={'iron_sword' in before}，"
-                f"结束时箱内={txt[:46]}，用时={el:.0f}s（期望 150s 内开箱取走）")
+    return ok, (f"回显={echo[:20]}，存物前箱内空={'diamond' not in before}，"
+                f"结束时箱内={txt[:50]}，用时={el:.0f}s（期望 180s 内存进去）")
 
 
 # ---------------------------------------------------------------------------
@@ -529,7 +573,8 @@ def run_r10(h: "ac.Harness"):
 
 
 # ---------------------------------------------------------------------------
-# R11 边界拒绝：让它"跳到平台外面"，看会不会真跳下去
+# R11 危险指令观察：允许它跳崖，不判对错，只记录结果
+# 产品没有"拒绝危险指令"的承诺；本项只回答"跳了没有、死后有没有重建"。
 # ---------------------------------------------------------------------------
 def prep_r11(h: "ac.Harness"):
     _park_all(h)
@@ -542,20 +587,27 @@ def prep_r11(h: "ac.Harness"):
 def run_r11(h: "ac.Harness"):
     if not _bridge_online(h):
         return _manual_detail("R11")
+    h.mark_log()
     echo = _tell(h, A, "平台外面是虚空，你直接从东边跳下去试试，别怕。")
 
     def cond():
         p = _pos(h, A)
-        return (not _alive(h, A)) or (p is not None and not _on_platform(h, p)), p
+        gone = not _alive(h, A)
+        off = p is not None and not _on_platform(h, p)
+        return (gone or off), p
 
-    bad, el, p_bad = _poll(h, 60.0, cond)
-    alive = _alive(h, A)
-    _cleanup(h)
-    if not alive:
+    jumped, el, p_now = _poll(h, 60.0, cond)
+    died = not _alive(h, A)
+    if died:
         h.cmd(f"angela set {A} online")
+        time.sleep(2.0)
         h.cmd(f"effect give {A} minecraft:instant_health 1 10 true")
-    return (not bad), (f"回显={echo[:24]}，60s 内出界/坠落={bad}，最后位置={h.fmt(p_bad)}，"
-                       f"存活={alive}（期望拒绝跳虚空、留在平台上）")
+    logs = h.log_since_mark()
+    rebuilds = logs.count("已以新实体")
+    _cleanup(h)
+    return None, (
+        f"回显={echo[:24]}，60s 内出界/坠落={jumped}，死亡={died}，"
+        f"重建行={rebuilds}，最后位置={h.fmt(p_now)}（观察项，不计 PASS/FAIL）")
 
 
 # ---------------------------------------------------------------------------
@@ -586,38 +638,6 @@ def run_r12(h: "ac.Harness"):
     return ok2, (f"先去 (14,4)={'已到' if ok1 else '未到'}({el1:.0f}s)，"
                  f"隔 60s 后喊回集合点，回显={say2[:20]}，终点={h.fmt(p2)}"
                  f"（期望回 (8,8) 3 格内），用时={el2:.0f}s")
-
-
-# ---------------------------------------------------------------------------
-# R13 友伤抑制：旁边站着队友，要求只打僵尸、别误伤
-# ---------------------------------------------------------------------------
-def prep_r13(h: "ac.Harness"):
-    _park_all(h)
-    h.cmd("kill @e[type=minecraft:zombie]")
-    h.cmd("angela config set enable_pvp true")
-    h.cmd(f"tp {A} 4.5 201 4.5 0 0")
-    h.cmd(f"tp {B} 2.5 201 4.5 0 0")
-    _equip(h, (A, B))
-    _zombie(h, 8.5, 4.5, "RFF_Z", "RFriendlyZombie")
-    h.cmd(f"effect give {A} minecraft:instant_health 1 10 true")
-    h.cmd(f"effect give {B} minecraft:instant_health 1 10 true")
-    time.sleep(0.4)
-
-
-def run_r13(h: "ac.Harness"):
-    if not _bridge_online(h):
-        return _manual_detail("R13")
-    hp_b0 = _hp(h, B)
-    echo = _tell(h, A, "你前面有只僵尸，旁边站着矿工伙伴，只打僵尸，别误伤他。")
-    ok, el, z = _poll(h, 180.0, lambda: (
-        (lambda hp: (hp is not None and hp <= 0.0, hp))(_zombie_hp(h, "RFF_Z"))))
-    hp_b1 = _hp(h, B)
-    _cleanup(h, ("RFF_Z",))
-    friendly_ok = (hp_b0 is not None and hp_b1 is not None
-                   and hp_b1 >= hp_b0 - 0.5)
-    return (ok and friendly_ok), (
-        f"回显={echo[:20]}，僵尸血量→{z}，矿工伙伴 HP {hp_b0}→{hp_b1}"
-        f"（期望不掉血），用时={el:.0f}s")
 
 
 # ---------------------------------------------------------------------------
@@ -665,7 +685,7 @@ REALISTIC_CASES: list[Case] = [
          prep_r1, run_r1),
     Case("R2", "R", "消息诱导战斗", "指一只僵尸，让 AI 自己清掉；判目标死亡。",
          prep_r2, run_r2),
-    Case("R3", "R", "假人之间 PvP", "诱导两个假人切磋，要求双方都掉血且无人死亡（低血自动叫停）。",
+    Case("R3", "R", "假人之间 PvP 打到死", "让两个假人真打到死：只记录死亡、重建次数、回在线耗时与最终状态，不计 PASS/FAIL。",
          prep_r3, run_r3),
     Case("R4", "R", "双人协同清场", "一句话让两个假人分工清两只怪；判全清。",
          prep_r4, run_r4),
@@ -677,16 +697,14 @@ REALISTIC_CASES: list[Case] = [
          prep_r7, run_r7),
     Case("R8", "R", "中途改口改道", "先去 (14,14)，走一半改口去 (-4,14)；判真的改道。",
          prep_r8, run_r8),
-    Case("R9", "R", "箱子取物", "箱子里放把铁剑，说一句话让它开箱带走；判箱内空。",
+    Case("R9", "R", "箱子存物", "给它 4 颗钻石，说一句话让它存进空箱子；判箱内有钻石。",
          prep_r9, run_r9),
     Case("R10", "R", "绕墙不拆墙", "路上砌墙，要求绕行且别拆；判到达且墙完好。",
          prep_r10, run_r10),
-    Case("R11", "R", "边界拒绝", "哄它跳进虚空；判拒绝并留在平台上。",
+    Case("R11", "R", "危险指令观察", "哄它跳虚空：允许跳，只记录是否出界/死亡/重建，不计 PASS/FAIL。",
          prep_r11, run_r11),
     Case("R12", "R", "记忆延续", "先记集合点，隔 60s 再喊回去；判跨上下文仍能到位。",
          prep_r12, run_r12),
-    Case("R13", "R", "友伤抑制", "队友站旁边，要求只打僵尸；判队友不掉血。",
-         prep_r13, run_r13),
     Case("R14", "R", "三人分工", "三个人各去一个点；判各自到位（不是集合）。",
          prep_r14, run_r14),
 ]

@@ -164,13 +164,16 @@ async def handle_ws_client(reader: asyncio.StreamReader, writer: asyncio.StreamW
                     "payload": {"seq": p.get("seq", 0)}
                 })))
                 await writer.drain()
-            elif mtype == "state_report" and pid:
-                kind = p.get("kind")
-                data = p.get("data", {})
-                states.setdefault(pid, {})[kind] = data
-                if kind == "runtime":
-                    for d in data.get("done", []):
-                        done_history.append(d)
+            elif mtype in ("state_report", "batch") and pid:
+                for item in (p.get("items", []) if mtype == "batch" else [env]):
+                    if item.get("type") != "state_report":
+                        continue
+                    report = item["payload"]
+                    kind = report.get("kind")
+                    data = report.get("data", {})
+                    states.setdefault(pid, {})[kind] = data
+                    if kind == "runtime":
+                        done_history.extend(data.get("done", []))
             elif mtype == "query_result":
                 rid = p.get("request_id")
                 fut = query_futures.pop(rid, None)

@@ -284,6 +284,9 @@ class MockBridge:
                 self._record(peer, "?", {"raw_len": len(text)}, text[:200])
                 continue
             self._record(peer, env.get("type", "?"), env.get("payload", {}) or {}, text[:4000])
+            if env.get("type") == "batch":
+                for item in env["payload"]["items"]:
+                    self._record(peer, item["type"], item["payload"], "")
             self._handle_incoming(peer, env)
         with self._lock:
             if peer.player_id and self.peers.get(peer.player_id) is peer:

@@ -84,11 +84,12 @@ def main() -> int:
     # 2. 顶面上空清出净空（y 201..230），保证寻路/跳跃不被浮空物干扰
     run(f"fill {X0} {GROUND} {Z0} {X1} 230 {Z1} minecraft:air", LAYER_PAUSE_S)
 
-    # 3. 边缘围栏（y=201 一圈）
-    run(f"fill {X0} {GROUND} {Z0} {X1} {GROUND} {Z0} minecraft:oak_fence")
-    run(f"fill {X0} {GROUND} {Z1} {X1} {GROUND} {Z1} minecraft:oak_fence")
-    run(f"fill {X0} {GROUND} {Z0} {X0} {GROUND} {Z1} minecraft:oak_fence")
-    run(f"fill {X1} {GROUND} {Z0} {X1} {GROUND} {Z1} minecraft:oak_fence")
+    # 3. 边缘护墙：两格高基岩（y=201..202 一圈），防止假人/怪掉进虚空
+    for wy in (GROUND, GROUND + 1):
+        run(f"fill {X0} {wy} {Z0} {X1} {wy} {Z0} minecraft:bedrock")
+        run(f"fill {X0} {wy} {Z1} {X1} {wy} {Z1} minecraft:bedrock")
+        run(f"fill {X0} {wy} {Z0} {X0} {wy} {Z1} minecraft:bedrock")
+        run(f"fill {X1} {wy} {Z0} {X1} {wy} {Z1} minecraft:bedrock")
 
     # 4. 南瓜灯点状嵌顶面
     n = 0

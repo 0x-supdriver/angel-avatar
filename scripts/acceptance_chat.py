@@ -44,8 +44,10 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOG_PATH = os.path.join(ROOT, "run", "logs", "latest.log")
-DEBUG_LOG_PATH = os.path.join(ROOT, "run", "logs", "debug.log")
+# 日志目录默认 run/logs；测试服从快照启动时用 ANGELA_LOG_DIR 指到快照的 logs。
+LOG_DIR = os.environ.get("ANGELA_LOG_DIR") or os.path.join(ROOT, "run", "logs")
+LOG_PATH = os.path.join(LOG_DIR, "latest.log")
+DEBUG_LOG_PATH = os.path.join(LOG_DIR, "debug.log")
 RESULT_PATH = os.path.join(ROOT, "run", "acceptance_results.jsonl")
 
 AVATAR = "angel_avatar_001"
@@ -1058,12 +1060,18 @@ class Harness:
         except Exception as e:
             ok, detail, elapsed = False, f"脚本异常: {e}", 0.0
             traceback.print_exc()
-        if ok is True:
-            label, color = "PASS", "green"
+        # action 可以返回 True（PASS）/ False（CHECK）/ None（MANUAL），
+        # 也可以直接返回 "PASS"/"FAIL"/"CHECK"/"MANUAL" 四种标签之一。
+        if isinstance(ok, str):
+            label = ok.upper()
+        elif ok is True:
+            label = "PASS"
         elif ok is False:
-            label, color = "CHECK", "red"
+            label = "CHECK"
         else:
-            label, color = "MANUAL", "yellow"
+            label = "MANUAL"
+        color = {"PASS": "green", "FAIL": "red",
+                 "CHECK": "red", "MANUAL": "yellow"}[label]
         msg = f"[{label}] {case.key} · {detail}（{elapsed:.1f}s）"
         self.tell(msg, color)
         print(msg, flush=True)
