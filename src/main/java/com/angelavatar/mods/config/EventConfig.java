@@ -85,7 +85,7 @@ public record EventConfig(int normalPerSecond, Map<EventRegistry, Rule> rules) {
 
     public static String defaultYaml() {
         var out = new StringBuilder("""
-                # 每个假人在滑动 20 ticks 内的普通事件额度。聊天、死亡、受伤和任务结果独立。
+                # 每个假人在滑动 20 ticks 内的普通事件额度。聊天、假人自身死亡、受伤和任务结果独立。
                 normal_per_second: 4
                 # cooldown_ticks 按事件类型，dedup_ticks 按同一来源去重，0 关闭。task_finished 由 ACK 管理。
                 events:

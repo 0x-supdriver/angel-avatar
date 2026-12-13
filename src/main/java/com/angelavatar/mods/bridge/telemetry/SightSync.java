@@ -50,7 +50,9 @@ public final class SightSync {
         if (step == Step.SAMPLE || step == Step.SAMPLE_AND_REPORT) {
             text = null;
             try {
-                text = BlockSight.scan(fake, config);
+                var sample = BlockSight.scan(fake, config);
+                text = sample.summary();
+                if (!sample.ores().isEmpty() && fake.isAlive()) BridgeManager.reportOres(fake, sample.ores());
             } catch (RuntimeException e) {
                 // 模组方块的形状回调失败时，聊天和其它状态仍须正常发送。
                 com.angelavatar.mods.AngelAvatarMod.LOGGER.warn("假人 {} 视野采样失败", fake.getPlayerId(), e);

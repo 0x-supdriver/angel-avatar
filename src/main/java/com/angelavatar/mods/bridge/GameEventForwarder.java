@@ -8,7 +8,11 @@ import java.util.List;
 import java.util.Map;
 
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.event.ServerChatEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
@@ -209,7 +213,7 @@ public final class GameEventForwarder {
         };
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onLivingDeath(LivingDeathEvent event) {
         var victim = event.getEntity();
         var source = event.getSource();
@@ -236,17 +240,26 @@ public final class GameEventForwarder {
             }));
         }
 
+        // 击杀者沿用 kill_player，避免一次死亡对同一假人投递两条事件。
+        if (victim instanceof ServerPlayer player && !(player instanceof AngelFakePlayer)
+                && !(player instanceof FakePlayer)) {
+            var signal = new EventSignal(EventRegistry.NEARBY_PLAYER_DEATH, player.getStringUUID(),
+                    () -> playerDeathData(player, source));
+            for (var observer : AvatarManager.all()) {
+                if (receivesNearbyDeath(observer.isAlive(), observer.level() == player.level(),
+                        observer == killer, observer.distanceToSqr(player))) {
+                    BridgeManager.sendGameEvent(observer.getPlayerId(), signal);
+                }
+            }
+        }
+
         // 2. 假人击杀玩家（真人或另一假人）：单独向击杀方假人上报 kill_player 事件，增强互动性
         if (victim instanceof net.minecraft.world.entity.player.Player victimPlayer
                 && killer instanceof AngelFakePlayer fakeKiller
                 && victim != fakeKiller) {
             BridgeManager.sendGameEvent(fakeKiller.getPlayerId(), new EventSignal(EventRegistry.KILL_PLAYER, victimPlayer.getStringUUID(), () -> {
-                Map<String, Object> killData = new LinkedHashMap<>();
-                killData.put("victim_name", victimPlayer.getName().getString());
-                killData.put("victim_id", victimPlayer.getUUID().toString());
+                var killData = playerDeathData(victimPlayer, source);
                 killData.put("victim_is_avatar", victimPlayer instanceof AngelFakePlayer);
-                killData.put("message", source.getLocalizedDeathMessage(victim).getString());
-                killData.put("damage_source", source.getMsgId());
                 var weapon = fakeKiller.getMainHandItem();
                 if (!weapon.isEmpty()) {
                     killData.put("weapon", TelemetryIds.of(net.minecraft.core.registries.BuiltInRegistries.ITEM
@@ -255,6 +268,24 @@ public final class GameEventForwarder {
                 return killData;
             }));
         }
+    }
+
+    static boolean receivesNearbyDeath(boolean alive, boolean sameLevel, boolean killer, double distanceSquared) {
+        return alive && sameLevel && !killer && distanceSquared <= 16 * 16;
+    }
+
+    private static Map<String, Object> playerDeathData(Player victim, DamageSource source) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("victim_name", victim.getName().getString());
+        data.put("victim_id", victim.getStringUUID());
+        data.put("message", source.getLocalizedDeathMessage(victim).getString());
+        data.put("damage_source", source.getMsgId());
+        var pos = victim.blockPosition();
+        data.put("dim", TelemetryIds.of(victim.level().dimension().identifier()));
+        data.put("x", pos.getX());
+        data.put("y", pos.getY());
+        data.put("z", pos.getZ());
+        return data;
     }
 
     private static net.minecraft.world.entity.Entity resolveKiller(

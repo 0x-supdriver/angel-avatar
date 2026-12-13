@@ -10,6 +10,7 @@ import com.angelavatar.mods.bridge.transport.BridgeListener;
 import com.angelavatar.mods.bridge.telemetry.*;
 import com.angelavatar.mods.bridge.event.EventRegistry;
 import com.angelavatar.mods.bridge.event.EventSignal;
+import com.angelavatar.mods.vision.BlockSight;
 import com.angelavatar.mods.config.NetworkConfig;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -33,6 +34,7 @@ public final class BridgeManager {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<String, BridgeSession> sessions = new ConcurrentHashMap<>();
     private static final Map<String, TaskResultOutbox> results = new java.util.HashMap<>();
+    private static final OreSightings oreSightings = new OreSightings();
     private static final Map<String, TelemetryAdapter> adapters = new java.util.HashMap<>();
     private static final List<SessionListener> listeners = new CopyOnWriteArrayList<>();
     private static ActionHandler actionHandler = BridgeManager::executeIncomingTasks;
@@ -148,6 +150,7 @@ public final class BridgeManager {
         listener = null;
         for (String id : List.copyOf(sessions.keySet())) stopOne(id);
         adapters.clear();
+        oreSightings.clear();
         results.clear();
         if (http != null) http.shutdownNow();
         if (workers != null) workers.shutdownNow();
@@ -261,6 +264,14 @@ public final class BridgeManager {
             }
             return session.sendGameEvent(name, data);
         });
+    }
+
+    public static void reportOres(AngelFakePlayer fake, List<BlockSight.Ore> ores) {
+        if (!AvatarConfig.events.rules().get(EventRegistry.ORE_SPOTTED).enabled()) return;
+        var origin = fake.blockPosition();
+        String id = fake.getPlayerId();
+        oreSightings.report(id, fake.level().dimension().identifier().toString(), ores,
+                origin.getX(), origin.getY(), origin.getZ(), System.nanoTime(), signal -> sendGameEvent(id, signal));
     }
 
     public static boolean requestSight(AngelFakePlayer fake) {

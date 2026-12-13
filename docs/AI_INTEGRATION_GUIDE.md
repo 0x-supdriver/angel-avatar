@@ -265,7 +265,9 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `death` | 假人死亡 | `message` (本地化死亡消息) |
 | `join` | 真实玩家加入服务器 | `player_name` |
 | `leave` | 真实玩家离开服务器 | `player_name` |
-| `kill_player` | 假人击杀玩家或另一假人 | `victim_name`, `victim_id`, `victim_is_avatar`, `message`, `damage_source`, 可选 `weapon` |
+| `nearby_player_death` | 同维度 16 格内真人死亡，击杀方假人仅收到 `kill_player` | `victim_name`, `victim_id`, `dim`, `x`, `y`, `z`, `message`, `damage_source` |
+| `ore_spotted` | 视野命中钻石矿、铁矿或金矿，每个假人同维度同坐标 5 分钟内只提醒一次 | `dim`、`ores[]`，每项含 `block` 及相对采样时假人脚下方块的 `dx`、`dy`、`dz`。按整条事件处理 |
+| `kill_player` | 假人击杀玩家或另一假人 | `dim`, `x`, `y`, `z`, `victim_name`, `victim_id`, `victim_is_avatar`, `message`, `damage_source`, 可选 `weapon` |
 | `game_mode_change` | 玩家切换游戏模式 | `player_name`, `old_mode`, `new_mode`, `text` |
 | `inventory_changed` | 玩家操作假人背包并关闭后有净存取，仅通知该假人 | `player`、`player_id`（玩家 UUID）、`added`、`removed`（从假人视角各最多 12 项）、`truncated`，不要用差量覆盖背包状态 |
 | `player_crouch_spam` | 同维度 16 格内的玩家在 40 ticks 内连续蹲起至少 3 次 | `player`, `count`, `distance`, `facing_you`, `text` |

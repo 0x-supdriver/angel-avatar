@@ -18,6 +18,8 @@ public enum EventRegistry {
     CHAT_DEBUG("chat.debug", Source.INTERNAL, Group.CHAT),
     DAMAGE("damage", Source.NATIVE, Group.DAMAGE, 10, 0),
     DEATH("death", Source.NATIVE, Group.CRITICAL),
+    NEARBY_PLAYER_DEATH("nearby_player_death", Source.NATIVE, Group.NORMAL),
+    ORE_SPOTTED("ore_spotted", Source.DERIVED, Group.NORMAL),
     KILL_PLAYER("kill_player", Source.NATIVE, Group.NORMAL),
     JOIN("join", Source.NATIVE, Group.NORMAL, 0, 1),
     LEAVE("leave", Source.NATIVE, Group.NORMAL, 0, 1),

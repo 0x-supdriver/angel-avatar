@@ -1,5 +1,8 @@
 package com.angelavatar.mods.vision;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.angelavatar.mods.config.TelemetryConfig;
 import com.angelavatar.mods.entity.AngelFakePlayer;
 import com.angelavatar.mods.vision.SightSummary.Rank;
@@ -19,6 +22,10 @@ import net.neoforged.neoforge.common.Tags;
 
 /** 仅由在线假人的主线程采样入口调用。准星、扇面和脚边检查共享一次观察。 */
 public final class BlockSight {
+    public record Ore(String block, int x, int y, int z) {}
+    public record Sample(String summary, List<Ore> ores) {}
+
+    private final List<Ore> ores = new ArrayList<>();
     private final ServerLevel level;
     private final Vec3 eye;
     private final CollisionContext context;
@@ -32,7 +39,7 @@ public final class BlockSight {
         summary = new SightSummary(look.x, look.z, player.getYRot());
     }
 
-    public static String scan(AngelFakePlayer player, TelemetryConfig.Sight config) {
+    public static Sample scan(AngelFakePlayer player, TelemetryConfig.Sight config) {
         Vec3 look = player.getLookAngle();
         var scan = new BlockSight(player, look);
         scan.cast(look, config.focusRange(), true);
@@ -50,7 +57,7 @@ public final class BlockSight {
         scan.check(feet.relative(front.getOpposite()), "身后", true);
         scan.check(feet.relative(front.getCounterClockWise()), "左侧", true);
         scan.check(feet.relative(front.getClockWise()), "右侧", true);
-        return scan.summary.render(3 * config.columns(), config.maxKinds());
+        return new Sample(scan.summary.render(3 * config.columns(), config.maxKinds()), List.copyOf(scan.ores));
     }
 
     private void cast(Vec3 dir, double range, boolean focus) {
@@ -67,6 +74,12 @@ public final class BlockSight {
         if (hit.getType() == HitResult.Type.MISS) return;
         var state = level.getBlockState(hit.getBlockPos());
         String id = id(state);
+        // 只记录实际射线首个命中，在短句截断之前保留矿石，脚下定点检查不参与。
+        if (state.is(BlockTags.DIAMOND_ORES) || state.is(BlockTags.IRON_ORES) || state.is(BlockTags.GOLD_ORES)
+                || state.is(Tags.Blocks.ORES_DIAMOND) || state.is(Tags.Blocks.ORES_IRON) || state.is(Tags.Blocks.ORES_GOLD)) {
+            var pos = hit.getBlockPos();
+            ores.add(new Ore(id, pos.getX(), pos.getY(), pos.getZ()));
+        }
         if (focus) {
             focusPos = hit.getBlockPos();
             summary.focus(id, danger(state));
