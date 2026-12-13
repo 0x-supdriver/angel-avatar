@@ -1,20 +1,48 @@
 # Changelog
 
-## [1.1.5-beta] - Unreleased
+## [1.2.0-beta] - Unreleased
 
 ### English
 
-- Choose Mod → Bot WS, Mod → Bot WSS or Bot → Mod per avatar. Bot → Mod only saves settings for now, defaults to loopback and requires an external proxy for public WSS. Move any shared token to each avatar before upgrading.
+#### Upgrade notes
 
-- Each avatar queues at most one state frame per server tick. Multiple snapshots share a batch. Sight events run independently.
-- New configurations check movement every two ticks, sync changed vitals and inventory slots each tick, and refresh world time every second. Existing telemetry.yml settings are preserved. See template/common/telemetry.yml for the new defaults.
+- Update the Minecraft server and clients together. The in-game configuration packet format has changed.
+- Set a unique `player_id` and a nonempty `astrbot_id` for each avatar. Bot IDs may repeat. Outbound connections still require a unique Bot URL and Bot ID pair.
+- **Mod → Bot** supports WS and WSS. Move the old `common.yml` Bot Token into each outbound avatar’s `astrbot_token` in `models.yml`. The global fallback has been removed.
+
+#### WebSocket connections
+
+- **Bot → Mod** can run alongside outbound connections. The shared listener starts on `127.0.0.1:6200` by default. On first launch the mod creates `network.yml` and generates a Server Token. Copy it from the Network tab and configure the plugin to connect to `/avatar/{player_id}`.
+- All inbound avatars share the Server Token. The plugin sends it in the WebSocket upgrade header. For public WSS, use an external TLS proxy that preserves the path and Authorization header.
+- A second connection to an occupied avatar receives HTTP 409. The existing connection stays online. Outbound clients retry with backoff when the plugin reports `already_connected`.
+- Changing the listener or rotating the Server Token leaves outbound connections running. After rotation, update the token on all inbound clients.
+
+#### Telemetry
+
+- Each avatar submits at most one state frame per server tick. Multiple snapshots share a batch. Sight events run independently.
+- New configurations check movement every two ticks, check vitals and inventory slots each tick, and refresh the world environment every second. Existing `telemetry.yml` settings are preserved.
+
+---
 
 ### 中文
 
-- 假人可选 Mod → Bot WS、Mod → Bot WSS 或 Bot → Mod。反向模式暂仅保存配置，默认仅限本地，公网 WSS 由外部反代提供。移除全局 Token，升级前请为依赖全局值的假人分别填写 Bot Token。
+#### 升级说明
+
+- 游戏内配置同步包格式已变更，请同步更新 Minecraft 服务端和客户端。
+- 每个假人的 `player_id` 必须全服唯一，`astrbot_id` 必填、允许重复。正向连接仍要求 Bot URL 与 Bot ID 的组合唯一。
+- **Mod → Bot** 支持 WS 和 WSS。已取消全局 Bot Token 回退，原先依赖 `common.yml` 的假人需要在 `models.yml` 中分别填写 `astrbot_token`。
+
+#### WebSocket 连接
+
+- **Bot → Mod** 可与正向连接混用。共享监听器默认在 `127.0.0.1:6200` 启动。首次启动自动创建 `network.yml` 并生成 Server Token。在网络页复制该值，在插件侧通过 `/avatar/{player_id}` 指定假人。
+- 所有反向连接共用本服的 Server Token，由插件在 WebSocket 握手请求头中提交。公网 WSS 由外部反代终止 TLS，需保留路径和 Authorization 请求头。
+- 已有健康连接的假人会拒绝重复接入，向新连接返回 HTTP 409。正向连接收到插件的 `already_connected` 后会退避重试。
+- 修改监听设置或轮换 Server Token 不会中断正向连接。轮换后需在所有反向连接的插件端更新凭据。
+
+#### 状态与事件
 
 - 每个假人每个服务端 tick 最多提交一帧状态，多项快照合并为 batch。视野事件独立调度。
-- 新配置每 2 ticks 检查位姿，每 tick 对比生命值与物品槽变化，每秒刷新世界时间。已有 telemetry.yml 保留原策略，可对照 template/common/telemetry.yml 更新。
+- 新配置每 2 ticks 检查位姿，每 tick 检查生命值和物品槽变化，每秒刷新世界环境。已有 `telemetry.yml` 保留原策略。
 
 ## [1.1.4-beta] - 2026-12-10
 

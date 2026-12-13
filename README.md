@@ -35,7 +35,7 @@
 
 1. **（可选）** 如需 3D 模型渲染，安装 **Yes Steve Model (YSM)**（推荐，MC 26.1.2 NeoForge）或 **Fox Model Loader: Revival**；不安装也能直接以 2D 皮肤启动运行。
 2. 将 [template/common/](./template/common/)（或联调用 [template/debug/](./template/debug/)）中的配置文件复制到服务端的 `config/angelavatar/`：
-   - `common.yml`：血量上限、PVP、无敌、死亡保留物品栏、无人自动下线分钟数、默认 WS Token
+   - `common.yml`：血量上限、PVP、无敌、死亡保留物品栏、无人自动下线分钟数
    - `models.yml`：假人实例清单与 WS 地址
    - `telemetry.yml`：数据采集与限速退避策略（缺失自动生成）
    - `behavior.yml`：本地自主 AI 策略（均衡/保守/激进/建筑服防破坏，缺失自动生成）
@@ -46,6 +46,14 @@
    - `/angela set <player_id> bridge status | reconnect`：查看/重连 WS 桥接
    - `/angela set <player_id> <action> <act> [args...]`：直接执行/控制假人能力
    - `/angela config list | set <key> <value> | reload`：运行时查看、修改或热重载配置
+
+## 1.2.0-beta 网络配置
+
+同步更新 MC 客户端与服务端。首次启动自动创建 `config/angelavatar/network.yml`，默认监听 `127.0.0.1:6200`。在 `/angela ui` 的网络页管理监听、复制或轮换 Server Token。重新生成后需保存并更新所有接入本服的插件。
+
+- Mod → Bot 使用假人自己的 Bot URL、Bot ID 和 Bot Token，支持 WS 和 WSS。
+- Bot → Mod 在插件侧填写 `ws://127.0.0.1:6200/avatar/alice`，将 alice 换为对应的 player_id。Server Token 通过握手头传递。全服共用此凭据，持有者可选择任意在线 B2M 假人。跨主机连接请填写实际地址，公网使用保留路径和 Authorization 头的 WSS 反代。
+- 两种模式都要求填写 Bot ID。Player ID 在本服唯一。监听开关只影响反向连接。详情见[网络层接口契约](docs/网络层接口契约.md)。
 
 ## 开发与测试
 
