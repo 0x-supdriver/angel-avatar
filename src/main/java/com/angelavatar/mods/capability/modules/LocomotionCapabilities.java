@@ -165,7 +165,7 @@ public final class LocomotionCapabilities {
         ));
     }
 
-    private static final class MoveHandler implements CapabilityHandler {
+    private static final class MoveHandler implements CapabilityHandler.ControlsLook {
 
         private static final String KEY_TARGET = "move_target";
         private static final String KEY_FUZZY = "move_fuzzy";
@@ -703,7 +703,7 @@ public final class LocomotionCapabilities {
         return horizDist <= ARRIVAL_EPSILON && Math.abs(dy) <= ARRIVAL_Y_TOLERANCE_GROUND;
     }
 
-    private static final class FollowHandler implements CapabilityHandler {
+    private static final class FollowHandler implements CapabilityHandler.ControlsLook {
 
         private static final String KEY_TARGET_NAME = "follow_target";
         private static final String KEY_MIN_DIST = "follow_min_dist";
@@ -946,7 +946,7 @@ public final class LocomotionCapabilities {
         }
     }
 
-    private static final class WanderHandler implements CapabilityHandler {
+    private static final class WanderHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_RADIUS = "wander_radius";
         private static final String KEY_CENTER = "wander_center";
         private static final String KEY_USE_ANCHOR = "wander_use_anchor";
@@ -1103,7 +1103,7 @@ public final class LocomotionCapabilities {
         }
     }
 
-    private static final class FleeHandler implements CapabilityHandler {
+    private static final class FleeHandler implements CapabilityHandler.ControlsLook {
         private final MoveHandler delegate = new MoveHandler();
 
         @Override
@@ -1163,7 +1163,7 @@ public final class LocomotionCapabilities {
      * - leap_down：无视高度差强行向目标方向跃下（不检查掉落深度）
      * - parkour：跑酷跳跃（沿射线探测悬崖边缘，按水平距离与高度差自动选择走路/疾跑助跑并在最佳边缘距起跳）
      */
-    private static final class JumpHandler implements CapabilityHandler {
+    private static final class JumpHandler implements CapabilityHandler.ControlsLook {
 
         private static final String KEY_MODE = "jump_mode";
         private static final String KEY_TARGET = "jump_target";

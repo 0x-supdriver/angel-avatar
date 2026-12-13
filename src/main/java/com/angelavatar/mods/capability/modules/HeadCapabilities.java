@@ -29,7 +29,7 @@ public final class HeadCapabilities {
     public static final int LOOK_AT = CapabilityId.encode(CapabilityId.MODULE_HEAD, 0x00);
     public static final int LOOK_DIR = CapabilityId.encode(CapabilityId.MODULE_HEAD, 0x01);
 
-    private static final float MAX_YAW_STEP = 28.0F;
+    public static final float MAX_YAW_STEP = 28.0F;
     private static final float MAX_PITCH_STEP = 22.0F;
 
     private HeadCapabilities() {

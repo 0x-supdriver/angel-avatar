@@ -22,6 +22,7 @@ import com.angelavatar.mods.command.AngelAvatarCommands;
 import com.angelavatar.mods.command.AvatarCommand;
 import com.angelavatar.mods.command.CommandArgsParser;
 import com.angelavatar.mods.entity.AngelFakePlayer;
+import com.angelavatar.mods.vision.VisionTurn;
 
 /**
  * v0.2 能力框架、指令解析、任务调度与内置子模块的无 GUI 单元测试套件。
@@ -76,6 +77,7 @@ public final class CapabilityFrameworkTest {
         testCooldownAndExceptionIsolation();
         testGameInteractionMathHelpers();
         com.angelavatar.mods.vision.AvatarVisionTest.run();
+        testVisionTurn();
         testJsonSchemaExportForLlm();
         testRuntimeStateCompactJsonExport();
         testCompletedTaskQueueAndDrain();
@@ -96,7 +98,7 @@ public final class CapabilityFrameworkTest {
         testLocalAStarDirectConnectAndTopLayerBounds();
         testParamSchemaHardening();
         testLimitConfigDefaultsAndParse();
-        System.out.println("ALL 31 CAPABILITY FRAMEWORK TESTS PASSED.");
+        System.out.println("ALL 32 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -522,6 +524,61 @@ public final class CapabilityFrameworkTest {
         CapabilityEntry errEntry = set.entry(errCap).orElseThrow();
         assertEq(CapabilityEntry.State.ERROR, errEntry.state(), "异常后条目应为 ERROR");
         assertTrue(errEntry.lastError().contains("模拟故障"), "应记录 lastError");
+    }
+
+    private static void testVisionTurn() {
+        var registry = new CapabilityRegistry();
+        BuiltinCapabilities.registerAll(registry);
+        for (String name : List.of("look_at", "look_dir", "move", "attack", "craft", "idle_fidget", "use_furnace")) {
+            assertTrue(registry.findByName(name).orElseThrow().controlsLook(), name + " 应优先控制视角");
+        }
+        for (String name : List.of("say", "wait", "select_slot", "query_blocks")) {
+            assertTrue(!registry.findByName(name).orElseThrow().controlsLook(), name + " 不应阻止观察转向");
+        }
+        var set = new CapabilitySet("vision", registry);
+        var ctx = new FakeContext("vision", set, 10L);
+        var runtime = set.runtime();
+        var steps = new java.util.ArrayList<Float>();
+        var turn = new VisionTurn(yaw -> {
+            steps.add(yaw);
+            return yaw == 90.0F;
+        });
+        set.executeByAction("wait", Map.of("duration_ticks", 40), ctx);
+        set.tick(10L, ctx);
+        for (int i = 0; i < 32; i++) {
+            turn.request(0, 10L);
+            turn.tick(10L, runtime.lastLookTick());
+        }
+        assertEq(List.of(-180.0F), steps, "同 tick 批量观察只推进一次，北为 -180");
+        turn.tick(11L, runtime.lastLookTick());
+        turn.request(180, 12L);
+        turn.request(90, 12L);
+        turn.tick(12L, runtime.lastLookTick());
+        assertEq(List.of(-180.0F, -180.0F, -90.0F), steps, "一次请求可持续推进，新方向覆盖旧方向");
+        assertEq(1, runtime.currentTasks().size(), "观察不抢占等待任务");
+        assertTrue(runtime.completedTasks().isEmpty() && runtime.taskQueue().isEmpty(), "转向不产生任务和回执");
+
+        ctx.setGameTime(13L);
+        set.executeByAction("look_dir", Map.of("yaw", 0, "pitch", 0), ctx);
+        assertEq(13L, runtime.lastLookTick(), "瞬时转头也要保护");
+        turn.tick(13L, runtime.lastLookTick());
+        turn.tick(14L, runtime.lastLookTick());
+        assertEq(3, steps.size(), "遇显式转向立即丢弃，下一 tick 不回头");
+
+        ctx.setGameTime(15L);
+        set.executeByAction("look_at", Map.of("target", "Alex", "track", true), ctx);
+        ctx.setGameTime(16L);
+        turn.request(0, 16L);
+        set.tick(16L, ctx);
+        turn.tick(16L, runtime.lastLookTick());
+        assertEq(16L, runtime.lastLookTick(), "运行中的视角任务优先");
+        set.stopByAction("look_at", ctx);
+        turn.tick(17L, runtime.lastLookTick());
+        assertEq(3, steps.size(), "互斥期间的请求不排队");
+        turn.request(270, 18L);
+        turn.tick(18L, runtime.lastLookTick());
+        turn.tick(19L, runtime.lastLookTick());
+        assertEq(List.of(-180.0F, -180.0F, -90.0F, 90.0F), steps, "向西对准后停止");
     }
 
     private static void testGameInteractionMathHelpers() {

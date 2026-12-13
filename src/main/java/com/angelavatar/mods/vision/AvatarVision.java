@@ -13,8 +13,8 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
  * 假人的一次观察。服务端主线程上创建，在同一批判定中复用，移动、改变观察方位或切换世界后重新创建。
- * 中心方位独立于头部朝向，构造和判定都不会转动假人。
- * 仅判断空间可见性，不注册事件、不扫描周边、不改变原语的交互距离或寻路规则。
+ * 创建观察时登记一次低优先级水平转向。视锥立即按指定方位生效，判定多个目标不会重复推进转向。
+ * 仅需无副作用的几何判定时使用 {@link ViewFrustum}。
  * 遮挡采用方块的 VISUAL 形状，不考虑其他实体遮挡、流体表面、光照和雾。
  */
 public final class AvatarVision {
@@ -40,6 +40,7 @@ public final class AvatarVision {
         eye = observer.getEyePosition();
         frustum = new ViewFrustum(eye, bearing, horizontalFov, range);
         context = CollisionContext.of(observer);
+        observer.requestVisionTurn(frustum.bearing());
     }
 
     public ViewFrustum frustum() { return frustum; }

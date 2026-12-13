@@ -35,6 +35,10 @@ public record Capability(
         Objects.requireNonNull(handler, "handler 不能为空");
     }
 
+    public boolean controlsLook() {
+        return channel == CapabilityChannel.HEAD || handler instanceof CapabilityHandler.ControlsLook;
+    }
+
     public int moduleId() {
         return CapabilityId.moduleId(id);
     }

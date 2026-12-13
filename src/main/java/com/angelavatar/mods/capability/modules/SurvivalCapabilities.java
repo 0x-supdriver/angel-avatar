@@ -128,7 +128,7 @@ public final class SurvivalCapabilities {
     }
 
     /** 拟真挖三填一状态机：低头逐格挖掘 p1 → p2 → p3（含裂纹与挥手），自然落坑后抬头封顶 p1。 */
-    private static final class BuryShelterHandler implements CapabilityHandler {
+    private static final class BuryShelterHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_TARGETS = "bury_targets";
         private static final String KEY_STAGE = "bury_stage"; // 0,1,2=挖第1/2/3格, 3=等待落坑封顶
         private static final String KEY_PROGRESS = "bury_progress";
@@ -262,7 +262,7 @@ public final class SurvivalCapabilities {
     }
 
     /** 拟真堵洞状态机：逐格转头看向目标口并每隔 4 tick 放置 1 个实心方块。 */
-    private static final class SealEntranceHandler implements CapabilityHandler {
+    private static final class SealEntranceHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_CELLS = "seal_cells";
         private static final String KEY_INDEX = "seal_index";
         private static final String KEY_NEXT_TICK = "seal_next_tick";
@@ -320,7 +320,7 @@ public final class SurvivalCapabilities {
     }
 
     /** 拟真原地垫高状态机：低头看脚下，真实起跳（vy=0.42）并在跳起至最高点附近放置脚下方块。 */
-    private static final class PillarUpHandler implements CapabilityHandler {
+    private static final class PillarUpHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_TARGET_HEIGHT = "pillar_target_height";
         private static final String KEY_PLACED = "pillar_placed";
         private static final String KEY_PHASE = "pillar_phase"; // 0=准备起跳, 1=空中等待放置
@@ -626,7 +626,7 @@ public final class SurvivalCapabilities {
     }
 
     /** 苦力怕贴脸防爆举盾状态机：瞬间切盾并持续锁头面向最近苦力怕举盾格挡。 */
-    private static final class ShieldCreeperHandler implements CapabilityHandler {
+    private static final class ShieldCreeperHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_HAND = "sc_hand";
         private static final String KEY_END_TICK = "sc_end_tick";
         private static final String KEY_RADIUS = "sc_radius";
@@ -724,7 +724,7 @@ public final class SurvivalCapabilities {
     }
 
     /** 通用举盾格挡状态机：自动切盾并持续举盾；若指定 target 则平视持续锁头追踪。 */
-    private static final class ShieldBlockHandler implements CapabilityHandler {
+    private static final class ShieldBlockHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_HAND = "sb_hand";
         private static final String KEY_END_TICK = "sb_end_tick";
         private static final String KEY_START_TICK = "sb_start_tick";

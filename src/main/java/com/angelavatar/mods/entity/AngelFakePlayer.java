@@ -18,6 +18,9 @@ import net.minecraft.world.phys.Vec3;
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.CapabilityRegistry;
 import com.angelavatar.mods.capability.CapabilitySet;
+import com.angelavatar.mods.capability.modules.GameInteractionHelper;
+import com.angelavatar.mods.capability.modules.HeadCapabilities;
+import com.angelavatar.mods.vision.VisionTurn;
 
 /**
  * 天使化身假玩家。类名包含 {@code fakeplayer}，供 Fox Model Loader 自动识别渲染。
@@ -29,6 +32,14 @@ public class AngelFakePlayer extends ServerPlayer {
     private final String playerId;
     private final String displayName;
     private final CapabilitySet capabilitySet;
+    private final VisionTurn visionTurn = new VisionTurn(yaw -> GameInteractionHelper.smoothLookTowards(
+            this, yaw, getXRot(), HeadCapabilities.MAX_YAW_STEP, 0.0F));
+
+    /** 仅登记本次观察的绝对方位。转向不会改变视锥的即时判定。 */
+    public void requestVisionTurn(double bearing) {
+        visionTurn.request(bearing, level().getGameTime());
+    }
+
     // 预览时真实物品槽会反复交换，主动同步等到落位或取消后再检查。
     private long handPreviewUntil = Long.MIN_VALUE;
 
@@ -205,7 +216,13 @@ public class AngelFakePlayer extends ServerPlayer {
                 int span = Math.max(1, beh.idleFidgetIntervalMaxTicks() - minGap + 1);
                 this.nextIdleFidgetTick = gameTime + minGap + this.getRandom().nextInt(span);
             }
+            if (isAlive() && !isSleeping() && !isChangingDimension()) {
+                visionTurn.tick(gameTime, capabilitySet.runtime().lastLookTick());
+            } else {
+                visionTurn.cancel();
+            }
         } catch (RuntimeException e) {
+            visionTurn.cancel();
             LOGGER.warn("假人 {} 能力调度 tick 异常：{}", this.playerId, e.toString());
         }
         if (this.isChangingDimension()) {
@@ -311,6 +328,7 @@ public class AngelFakePlayer extends ServerPlayer {
 
     @Override
     public void die(DamageSource source) {
+        visionTurn.cancel();
         this.capabilitySet.runtime().stopAll(this.capabilitySet, createRuntimeContext(), "假人死亡");
         boolean keepInv = com.angelavatar.mods.config.AvatarConfig.effectiveKeepInventoryOnDeath(this.playerId);
         java.util.List<net.minecraft.world.item.ItemStack> savedSlots = null;

@@ -32,6 +32,10 @@ public final class RuntimeContext {
     }
 
     private long revision;
+    private long lastLookTick = Long.MIN_VALUE;
+
+    /** 保留当 tick 的视角占用，包含瞬时完成及刚刚结束的原语。 */
+    public long lastLookTick() { return lastLookTick; }
 
     public long revision() { return revision; }
     void changed() { revision++; }
@@ -152,6 +156,7 @@ public final class RuntimeContext {
             }
             CapabilityResult result;
             try {
+                if (cap.controlsLook()) lastLookTick = gameTime;
                 if (!cap.handler().tick(ctx, task)) continue;
                 result = task.terminalResult();
             } catch (RuntimeException e) {
@@ -284,6 +289,7 @@ public final class RuntimeContext {
             LOGGER.warn("假人 {} 能力 {} 启动异常", set.ownerPlayerId(), capability.name(), e);
             result = CapabilityResult.failed("执行异常: " + e.getMessage());
         }
+        if (capability.controlsLook() && result.isOk()) lastLookTick = now;
         if (result.status() == CapabilityResult.Status.ACCEPTED) {
             task.setState(Task.State.RUNNING);
             curTaskQ.add(task);

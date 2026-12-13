@@ -213,7 +213,7 @@ public final class CraftingEngine {
     }
 
     /** 拟真多 tick 合成处理器。 */
-    private static final class CraftHandler implements CapabilityHandler {
+    private static final class CraftHandler implements CapabilityHandler.ControlsLook {
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {

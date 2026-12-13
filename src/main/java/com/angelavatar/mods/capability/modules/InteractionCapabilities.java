@@ -16,6 +16,7 @@ import net.minecraft.world.phys.Vec3;
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.Capability;
 import com.angelavatar.mods.capability.CapabilityChannel;
+import com.angelavatar.mods.capability.CapabilityHandler;
 import com.angelavatar.mods.capability.CapabilityId;
 import com.angelavatar.mods.capability.CapabilityRegistry;
 import com.angelavatar.mods.capability.CapabilityResult;
@@ -160,7 +161,7 @@ public final class InteractionCapabilities {
     }
 
     /** 拟真交互方块处理器：先平滑转头对准目标方块中心，再挥手调用原版 useItemOn。 */
-    private static final class InteractBlockHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class InteractBlockHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_POS = "ib_pos";
         private static final String KEY_START = "ib_start";
 
@@ -257,7 +258,7 @@ public final class InteractionCapabilities {
         return CapabilityResult.success("已交互实体 " + chosen.getName().getString() + "。");
     }
 
-    private static final class AttackHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class AttackHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_TARGET_NAME = "atk_target_name";
         private static final String KEY_START_TICK = "atk_start_tick";
         private static final String KEY_JUMP_CRIT = "atk_jump_crit";
@@ -467,7 +468,7 @@ public final class InteractionCapabilities {
      * - {@code hold_ticks > 0}：持续按住右键蓄力指定 tick（拉弓/蓄弩/举盾/喝药水/三叉戟），
      *   若物品自动完成（如药水喝完）则提前结束，否则到期调用 {@code player.releaseUsingItem()} 释放。
      */
-    private static final class UseItemHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class UseItemHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_RELEASE_TICK = "use_release_tick";
         private static final String KEY_HAND = "use_hand";
         private static final String KEY_RETRY_HOLD = "use_retry_hold";
@@ -822,7 +823,7 @@ public final class InteractionCapabilities {
         }
     }
 
-    private static final class KiteHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class KiteHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_TARGET_NAME = "kite_target_name";
         private static final String KEY_END_TICK = "kite_end_tick";
         private static final String KEY_JUMP_CRIT = "kite_jump_crit";
@@ -976,7 +977,7 @@ public final class InteractionCapabilities {
      * 疯狗攻击处理器：使出时公屏大喊技能名，持续锁定范围内最近的可攻击生物，
      * 3D A* 绕障贴脸连斩并无缝切换下一个最近目标，直至范围内清空或超时。
      */
-    private static final class FrenzyAttackHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class FrenzyAttackHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_TARGET_NAME = "frenzy_target_name";
         private static final String KEY_RADIUS = "frenzy_radius";
         private static final String KEY_END_TICK = "frenzy_end_tick";
@@ -1135,7 +1136,7 @@ public final class InteractionCapabilities {
      * 16 格内有可攻击目标时自动追击贴近，攻击受可配置伤害倍率削减并禁用首刀满蓄力与跳劈暴击。
      * 单次点击仅命中 1 个目标，对多人服务端无额外负载——不强，但很好玩。
      */
-    private static final class KillAuraHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class KillAuraHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_START_TICK = "ka_start_tick";
         private static final String KEY_END_TICK = "ka_end_tick";
         private static final String KEY_SPIN_SPEED = "ka_spin_speed";

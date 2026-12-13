@@ -354,7 +354,7 @@ public final class SocialCapabilities {
      *   <li>{@code peek_container}：随机翻箱倒柜（箱子/木桶/熔炉等，挥手+开盖动画+关盖换下一个，不拿不放不上报）。</li>
      * </ul>
      */
-    private static final class IdleFidgetHandler implements CapabilityHandler {
+    private static final class IdleFidgetHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_STYLE = "idle_style";
         private static final String KEY_END_TICK = "idle_fidget_end";
         private static final String KEY_NEXT_STEP = "idle_fidget_next";

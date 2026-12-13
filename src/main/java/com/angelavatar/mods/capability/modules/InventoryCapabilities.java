@@ -11,6 +11,7 @@ import net.minecraft.world.item.ItemStack;
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.Capability;
 import com.angelavatar.mods.capability.CapabilityChannel;
+import com.angelavatar.mods.capability.CapabilityHandler;
 import com.angelavatar.mods.capability.CapabilityId;
 import com.angelavatar.mods.capability.CapabilityRegistry;
 import com.angelavatar.mods.capability.CapabilityResult;
@@ -130,7 +131,7 @@ public final class InventoryCapabilities {
     }
 
     /** 统一轮询切主手处理器：按格子序号逐格翻找并把目标物品落位到主手第 0 格。 */
-    private static final class SelectSlotHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class SelectSlotHandler implements CapabilityHandler {
         private static final String KEY_SWITCH = "select_switch";
 
         @Override
@@ -172,7 +173,7 @@ public final class InventoryCapabilities {
     }
 
     /** 拟真装备处理器：副手即时切换并挥手；护甲按每 4 tick 逐件穿戴并播放原版穿甲音效。 */
-    private static final class EquipHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class EquipHandler implements CapabilityHandler {
         private static final String KEY_NEXT_TICK = "equip_next_tick";
 
         @Override
@@ -261,7 +262,7 @@ public final class InventoryCapabilities {
     }
 
     /** 支持按 item 切出物品并面向指定 target 玩家递出的拟真丢物品处理器。 */
-    private static final class DropItemHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class DropItemHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_ALL = "drop_all";
         private static final String KEY_TARGET = "drop_target";
         private static final String KEY_SWITCH = "drop_switch";
@@ -380,7 +381,7 @@ public final class InventoryCapabilities {
     }
 
     /** 主动捡掉落物处理器：仅根据目标掉落物坐标寻路走过去，真正吸取完全交由 Minecraft 原版玩家拾取机制完成。 */
-    private static final class PickupItemHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class PickupItemHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_ITEM_QUERY = "pickup_item_query";
         private static final String KEY_RADIUS = "pickup_radius";
         private static final String KEY_DEADLINE = "pickup_deadline";
@@ -492,7 +493,7 @@ public final class InventoryCapabilities {
      * 2. 调用原版 {@code gameMode.useItem} 开始进食；
      * 3. 持续占用 HAND 通道直至 {@code player.isUsingItem()} 自然完成（完整约 32 tick 咀嚼粒子与音效），避免中途被打断。
      */
-    private static final class EatHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class EatHandler implements CapabilityHandler {
         private static final String KEY_SWITCH = "eat_switch";
         private static final String KEY_HAND = "eat_hand";
         private static final String KEY_EATING = "eat_started";

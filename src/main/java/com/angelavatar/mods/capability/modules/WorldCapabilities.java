@@ -16,6 +16,7 @@ import net.minecraft.world.phys.Vec3;
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.Capability;
 import com.angelavatar.mods.capability.CapabilityChannel;
+import com.angelavatar.mods.capability.CapabilityHandler;
 import com.angelavatar.mods.capability.CapabilityId;
 import com.angelavatar.mods.capability.CapabilityRegistry;
 import com.angelavatar.mods.capability.CapabilityResult;
@@ -129,7 +130,7 @@ public final class WorldCapabilities {
                         ParamSchema.optional("item", ParamSchema.ParamType.STRING, ""),
                         ParamSchema.optional("count", ParamSchema.ParamType.INT, 0, "0..64")
                 ),
-                WorldCapabilities::handleUseFurnace
+                (CapabilityHandler.ControlsLook) WorldCapabilities::handleUseFurnace
         ));
 
         registry.register(new Capability(
@@ -157,7 +158,7 @@ public final class WorldCapabilities {
     }
 
     /** 拟真逐帧挖掘处理器：轮询切出最佳工具、平滑转头看向方块、按原版硬度累计裂纹并挥手。 */
-    private static final class MineHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class MineHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_POS = "mine_pos";
         private static final String KEY_PROGRESS = "mine_progress";
         private static final String KEY_SWITCH = "mine_switch";
@@ -258,7 +259,7 @@ public final class WorldCapabilities {
      * 2. 平滑转头瞄准相邻实心支撑面的点击点；
      * 3. 挥手调用原版 {@code gameMode.useItemOn} 放置。
      */
-    private static final class PlaceHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class PlaceHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_POS = "place_pos";
         private static final String KEY_SWITCH = "place_switch";
         private static final String KEY_AIM_START = "place_aim_start";
@@ -363,7 +364,7 @@ public final class WorldCapabilities {
         }
     }
 
-    private static final class FishHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class FishHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_END_TICK = "fish_end_tick";
         private static final String KEY_CAST_TICK = "fish_cast_tick";
         private static final String KEY_HAND = "fish_hand";
@@ -470,7 +471,7 @@ public final class WorldCapabilities {
     }
 
     /** 仅存不取：向指定箱子/木桶存入指定物品或主手物品（带完整开箱动画 -> 停留 10t 存入 -> 关箱动画）。 */
-    private static final class StoreItemsHandler implements com.angelavatar.mods.capability.CapabilityHandler {
+    private static final class StoreItemsHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_POS = "store_pos";
         private static final String KEY_CLOSE_TICK = "store_close_tick";
 
