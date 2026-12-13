@@ -5,10 +5,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 import com.angelavatar.mods.entity.AngelFakePlayer;
 
@@ -28,10 +29,41 @@ final class EntityCollector {
         AABB box = fake.getBoundingBox().inflate(radius);
         List<Entity> picked = EntityReporter.scan(fake, box);
         List<Map<String, Object>> list = new ArrayList<>(picked.size());
+        Vec3 observerSpeed = fake.getKnownSpeed();
         for (Entity e : picked) {
-            list.add(describeSurroundingEntity(e, fake));
+            var info = describeSurroundingEntity(e, fake);
+            info.put("uuid", e.getStringUUID());
+            EntityChannel channel = EntityChannel.classify(e);
+            info.put("channel", channel.name());
+            Vec3 speed = e.getKnownSpeed();
+            relativeMotion(info, e.getX() - fake.getX(), e.getZ() - fake.getZ(),
+                    speed.x - observerSpeed.x, speed.y - observerSpeed.y, speed.z - observerSpeed.z,
+                    e instanceof LivingEntity ? e.getYHeadRot() : e.getYRot());
+            EntityDetails.append(channel, e, info);
+            list.add(info);
         }
         return Map.of("radius", radius, "entities", list);
+    }
+
+    /** 水平极坐标。+X 转向 +Z 为正，速度单位为格/tick。水平重合时没有径向基。 */
+    static void relativeMotion(Map<String, Object> info, double dx, double dz,
+                               double vx, double vy, double vz, double yaw) {
+        info.put("vertical_speed", roundSpeed(vy));
+        double radius = Math.sqrt(dx * dx + dz * dz);
+        if (radius < 1e-6) return;
+        double ux = dx / radius;
+        double uz = dz / radius;
+        info.put("radial_speed", roundSpeed(ux * vx + uz * vz));
+        info.put("tangential_speed", roundSpeed(ux * vz - uz * vx));
+        // Minecraft 的 yaw=0 指向 +Z，朝向假人的 yaw 由反向半径决定。
+        double offset = round1(yaw - Math.toDegrees(Math.atan2(dx, -dz))) % 360;
+        if (offset >= 180) offset -= 360;
+        if (offset < -180) offset += 360;
+        info.put("facing_deg", round1(offset));
+    }
+
+    private static double roundSpeed(double speed) {
+        return Math.round(speed * 1000) / 1000.0;
     }
 
     /** 单条周边实体的上报字段（管线与受击原路共用，名称统一走 {@link TelemetryIds}）。 */
@@ -47,12 +79,7 @@ final class EntityCollector {
             info.put("blocked", true);
         }
         if (e instanceof Player otherPlayer) {
-            if (!otherPlayer.getMainHandItem().isEmpty()) {
-                info.put("main_hand", TelemetryIds.of(BuiltInRegistries.ITEM.getKey(otherPlayer.getMainHandItem().getItem())));
-            }
-            if (!otherPlayer.getOffhandItem().isEmpty()) {
-                info.put("off_hand", TelemetryIds.of(BuiltInRegistries.ITEM.getKey(otherPlayer.getOffhandItem().getItem())));
-            }
+            EntityDetails.hands(otherPlayer, info);
             if (otherPlayer instanceof net.minecraft.server.level.ServerPlayer sp) {
                 var gm = sp.gameMode.getGameModeForPlayer();
                 if (gm != net.minecraft.world.level.GameType.SURVIVAL) {

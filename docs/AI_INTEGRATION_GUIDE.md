@@ -321,7 +321,7 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `hotbar` | `selected_slot` (0–8), `slots[]`（非空槽位 `{slot, item, count}`） |
 | `inventory` | `armor[]` (`{slot, item, count}`), `off_hand`, `items[]`（0–35 非空槽位 `{slot, item, count}`） |
 | `world_env` | `day_time` (0–23999), `is_day`, `raining`, `thundering`, `biome` |
-| `entities` | `radius`, `entities[]`（默认向各方向扩展 16 格，上限 24 个实体，含名称、类型、距离、坐标及可选遮挡和玩家信息） |
+| `entities` | `radius`, `entities[]`（默认向各方向扩展 16 格，上限 24 个实体，含 UUID、通道、相对运动及[实体详情](网络层接口契约.md)） |
 
 ### 6.3 主动按需查询（`s2c` `query` ↔ `c2s` `query_result`）
 
@@ -360,7 +360,12 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
     "data": {
       "radius": 12.0,
       "entities": [
-        { "name": "Steve", "type": "player", "dist": 4.2, "x": 10.5, "y": 64.0, "z": -3.1 }
+        {
+          "name": "Steve", "type": "player", "dist": 4.2, "x": 10.5, "y": 64.0, "z": -3.1,
+          "uuid": "ec4cd415-ec84-4e27-ae7e-983871c2b738", "channel": "PLAYER",
+          "hp": 20.0, "max_hp": 20.0, "sneaking": false, "facing_deg": 0.0,
+          "radial_speed": -0.2, "tangential_speed": 0.0, "vertical_speed": 0.0
+        }
       ]
     }
   }

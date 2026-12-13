@@ -16,6 +16,7 @@ public final class StateSyncTest {
             }
         }
         testScan();
+        testRelativeMotion();
         var off = new CollectorPolicy(false, false, true, 1, 0);
         if (entities.due(62, off) || !entities.due(63, policy)) {
             throw new AssertionError("热重载应按开关重新建立实体基线");
@@ -46,6 +47,25 @@ public final class StateSyncTest {
         check(vitals, slow, 402, 2, false, null);
         check(vitals, slow, 403, 3, false, null);
         check(vitals, slow, 404, 4, false, "change");
+    }
+
+    private static void testRelativeMotion() {
+        var info = new java.util.HashMap<String, Object>();
+        EntityCollector.relativeMotion(info, 3, 4, -0.7, 0.12345, -0.1, 143.13);
+        assertMotion(info, -0.5, 0.5, 0.123, 0);
+        EntityCollector.relativeMotion(info, 0, -5, -1, 0, -2, 540);
+        assertMotion(info, 2, -1, 0, -180);
+        EntityCollector.relativeMotion(info, -1, 0, 0, 0, 0, -460);
+        assertMotion(info, 0, 0, 0, -10);
+        info.clear();
+        EntityCollector.relativeMotion(info, 0, 0, 1, -0.2, 1, 0);
+        if (!info.equals(Map.of("vertical_speed", -0.2))) throw new AssertionError(info);
+    }
+
+    private static void assertMotion(Map<String, Object> info, double radial, double tangent,
+                                     double vertical, double facing) {
+        if (!info.equals(Map.of("radial_speed", radial, "tangential_speed", tangent,
+                "vertical_speed", vertical, "facing_deg", facing))) throw new AssertionError(info);
     }
 
     private static void testScan() {
