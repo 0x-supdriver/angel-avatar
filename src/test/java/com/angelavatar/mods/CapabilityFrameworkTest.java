@@ -72,7 +72,7 @@ public final class CapabilityFrameworkTest {
         testCommandDispatchLifecycle();
         testParallelChannelsAndPreemption();
         testNonInterruptibleQueueAndNextTaskLinks();
-        testStartTimeSkipAndEndTimeForceStop();
+        testPrimitiveResults();
         testCooldownAndExceptionIsolation();
         testGameInteractionMathHelpers();
         testJsonSchemaExportForLlm();
@@ -374,7 +374,7 @@ public final class CapabilityFrameworkTest {
         assertEq(2, set.runtime().currentTasks().size(), "不同通道任务应并行进入 cur_task_q");
 
         var finished = new java.util.ArrayList<Map<String, Object>>();
-        set.setTaskFinishListener((pid, cap, task, result, data) -> finished.add(data));
+        set.setTaskFinishListener((pid, result, data) -> finished.add(data));
         var target = java.util.UUID.randomUUID();
         var active = set.runtime().currentTasks();
         active.getFirst().bindTarget(target, set.runtime());
@@ -433,45 +433,64 @@ public final class CapabilityFrameworkTest {
         assertTrue(r1.taskUuid() != null, "r1 uuid 非空");
     }
 
-    private static void testStartTimeSkipAndEndTimeForceStop() {
+    private static void testPrimitiveResults() {
         CapabilityRegistry registry = new CapabilityRegistry();
-        AtomicInteger cancelCount = new AtomicInteger(0);
-        int capId = CapabilityId.encode(CapabilityId.MODULE_LOCOMOTION, 0x0);
-
-        registry.register(new Capability(capId, "hold", "", CapabilityChannel.LOCOMOTION, false, true, 0, List.of(),
+        var payload = Map.<String, Object>of("counts", List.of(Map.of("count", 42)), "status", "embedded");
+        registry.register(new Capability(1, "scan", "", CapabilityChannel.NONE, true, true, 10, List.of(),
+                (ctx, task, args) -> CapabilityResult.success("查询完成", payload)));
+        registry.register(new Capability(2, "multi", "", CapabilityChannel.HAND, false, true, 0, List.of(),
                 new CapabilityHandler() {
-                    @Override
                     public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
-                        return CapabilityResult.accepted(task.uuid(), "holding");
+                        return CapabilityResult.accepted(task.uuid(), "开始");
                     }
-
-                    @Override
                     public boolean tick(AvatarRuntimeContext ctx, Task task) {
-                        return false;
-                    }
-
-                    @Override
-                    public void onCancel(AvatarRuntimeContext ctx, Task task) {
-                        cancelCount.incrementAndGet();
+                        return task.finishWith(CapabilityResult.failed("材料不足", payload));
                     }
                 }));
-
+        registry.register(new Capability(3, "deny", "", CapabilityChannel.NONE, true, true, 0, List.of(),
+                (ctx, task, args) -> CapabilityResult.rejected("无法启动")));
         CapabilitySet set = new CapabilitySet("p1", registry);
         FakeContext ctx = new FakeContext("p1", set, 10L);
-
-        // 任务 1：end_time = 15
-        set.execute(capId, Map.of(), ctx, 0L, 15L);
-        // 任务 2：入队等待，但 start_time = 12（将在 tick=15 时过期被跳过）
-        set.execute(capId, Map.of(), ctx, 12L, 0L);
-        assertEq(1, set.runtime().currentTasks().size(), "任务 1 运行中");
-        assertEq(1, set.runtime().taskQueue().size(), "任务 2 排队中");
-
-        // tick=15：任务 1 到达 end_time 被强制终止；任务 2 因 15 > start_time(12) 被跳过
-        ctx.setGameTime(15L);
-        set.tick(15L, ctx);
-        assertEq(1, cancelCount.get(), "任务 1 应被超时强制终止");
-        assertEq(0, set.runtime().currentTasks().size(), "过期任务 2 应被跳过，不启动");
-        assertEq(0, set.runtime().taskQueue().size(), "队列应为空");
+        var events = new java.util.ArrayList<Map<String, Object>>();
+        set.setTaskFinishListener((pid, done, data) -> events.add(data));
+        var result = set.executeByAction("scan", Map.of(), ctx, new Task.Source("batch", 2));
+        var event = events.getFirst();
+        assertEq(result.taskUuid().toString(), event.get("task_id"), "即时结果 ID 一致");
+        assertEq("batch", event.get("request_id"), "原始批次");
+        assertEq(2, event.get("task_index"), "原始位置");
+        assertEq("completed", event.get("status"), "结果不覆盖主字段");
+        assertEq("查询完成", event.get("message"), "成功消息");
+        assertEq(payload, event.get("result"), "完整返回数据");
+        assertEq(false, event.get("notify"), "查询默认静默");
+        set.executeByAction("scan", Map.of(), ctx);
+        set.executeByAction("unknown", Map.of(), ctx);
+        set.executeByAction("multi", Map.of("bad", true), ctx);
+        set.executeByAction("deny", Map.of(), ctx);
+        set.setEnabledByAction("deny", false, ctx);
+        set.executeByAction("deny", Map.of(), ctx);
+        assertEq(6, events.size(), "五种拒绝各记录一次");
+        for (var rejected : events.subList(1, 6)) {
+            assertEq("rejected", rejected.get("status"), "拒绝有独立终态");
+            assertTrue(rejected.containsKey("reason"), "保留原因");
+            assertEq(false, rejected.get("notify"), "拒绝避免重复唤醒");
+        }
+        var first = set.executeByAction("multi", Map.of(), ctx);
+        var second = set.executeByAction("multi", Map.of(), ctx, new Task.Source("batch", 4));
+        assertEq(6, events.size(), "接受和排队不提前上报");
+        ctx.setGameTime(100000L);
+        set.tick(100000L, ctx);
+        assertEq(first.taskUuid().toString(), events.getLast().get("task_id"), "持续任务 ID");
+        assertEq("failed", events.getLast().get("status"), "多阶段失败不能误报成功");
+        assertEq("材料不足", events.getLast().get("reason"), "持续任务失败原因");
+        assertEq(payload, events.getLast().get("result"), "持续任务保留返回值");
+        assertEq(true, events.getLast().get("notify"), "失败唤醒");
+        set.tick(100001L, ctx);
+        assertEq(second.taskUuid().toString(), events.getLast().get("task_id"), "排队不超时");
+        assertEq(4, events.getLast().get("task_index"), "排队保留关联");
+        assertEq(payload, set.runtime().completedTasks().getLast().result(), "本地历史保留结果");
+        for (int i = 0; i < 40; i++) set.executeByAction("unknown", Map.of(), ctx);
+        assertEq(32, set.runtime().drainCompletedTasks().size(), "完成历史有界");
+        assertTrue(set.runtime().completedTasks().isEmpty(), "清空诊断记录");
     }
 
     private static void testCooldownAndExceptionIsolation() {
@@ -564,17 +583,17 @@ public final class CapabilityFrameworkTest {
         CapabilitySet set = new CapabilitySet("angel_state", registry);
         FakeContext ctx = new FakeContext("angel_state", set, 100L);
 
-        // 1 个运行中（end_time=200），1 个排队中（start_time=150），1 个进入冷却（剩余 15 tick）
-        set.execute(capA, Map.of(), ctx, 0L, 200L);
-        set.execute(capA, Map.of(), ctx, 150L, 0L);
-        set.execute(capB, Map.of(), ctx, 0L, 0L);
+        // 1 个运行中，1 个排队中，1 个进入冷却（剩余 15 tick）
+        set.execute(capA, Map.of(), ctx);
+        set.execute(capA, Map.of(), ctx);
+        set.execute(capB, Map.of(), ctx);
 
-        String runtimeJson = set.runtime().formatStateForModel(registry, 100L);
+        String runtimeJson = set.formatRuntimeStateForModel(100L);
         assertTrue(!runtimeJson.contains("\n"), "RuntimeContext 状态应为紧凑单行 JSON");
         assertTrue(runtimeJson.contains("\"tick\":100"), "应包含当前服务端 tick");
         assertTrue(runtimeJson.contains(set.runtime().currentTasks().getFirst().uuid().toString()), "运行任务 ID");
         assertTrue(runtimeJson.contains(set.runtime().taskQueue().getFirst().uuid().toString()), "等待任务 ID");
-        assertTrue(runtimeJson.contains("\"end_time\":200") && runtimeJson.contains("\"start_time\":150"), "任务时序");
+        assertTrue(!runtimeJson.contains("end_time") && !runtimeJson.contains("start_time"), "无任务时间窗");
         assertTrue(!runtimeJson.contains("parameters"), "不应重复上报能力定义");
 
         String fullStateJson = set.formatRuntimeStateForModel(100L);
@@ -610,16 +629,12 @@ public final class CapabilityFrameworkTest {
         FakeContext ctx = new FakeContext("p_done", set, 10L);
 
         var events = new java.util.ArrayList<Map<String, Object>>();
-        set.setTaskFinishListener((pid, cap, task, result, data) -> events.add(data));
-        // 1. hold(end=15) 超时 + 2. hold(start=12) 过期跳过 + 3. boom 失败
-        set.execute(capHold, Map.of(), ctx, 0L, 15L);
-        set.execute(capHold, Map.of(), ctx, 12L, 0L);
-        set.execute(capErr, Map.of(), ctx, 0L, 0L);
-
-        ctx.setGameTime(15L);
-        set.tick(15L, ctx);
-
-        assertEq(List.of("failed", "timeout", "skipped"), events.stream().map(e -> e.get("status")).toList(), "各终态只记录一次");
+        set.setTaskFinishListener((pid, result, data) -> events.add(data));
+        set.execute(capHold, Map.of(), ctx);
+        set.execute(capHold, Map.of(), ctx);
+        set.execute(capErr, Map.of(), ctx);
+        set.runtime().stopAll(set, ctx);
+        assertEq(List.of("failed", "cancelled", "cancelled"), events.stream().map(e -> e.get("status")).toList(), "各终态只记录一次");
         assertEq("目标不可达", events.getFirst().get("reason"), "保留失败原因");
         assertEq(true, events.getFirst().get("notify"), "失败请求唤醒");
         assertTrue(!set.formatRuntimeStateForModel(15L).contains("\"done\""), "查询不含终态");
@@ -689,17 +704,17 @@ public final class CapabilityFrameworkTest {
         CapabilitySet set = new CapabilitySet("idle_bot", registry);
         FakeContext ctx = new FakeContext("idle_bot", set, 10L);
 
-        CapabilityResult r1 = set.execute(idleId, Map.of(), ctx, 0L, 0L);
+        CapabilityResult r1 = set.execute(idleId, Map.of(), ctx);
         assertEq(CapabilityResult.Status.ACCEPTED, r1.status(), "空闲时 IDLE 任务应启动");
         assertEq(1, set.runtime().currentTasks().size(), "应有 1 个运行中的 IDLE 任务");
 
-        CapabilityResult r2 = set.execute(moveId, Map.of(), ctx, 0L, 0L);
+        CapabilityResult r2 = set.execute(moveId, Map.of(), ctx);
         assertEq(CapabilityResult.Status.ACCEPTED, r2.status(), "普通任务应正常启动");
         assertTrue(idleCancelled[0], "IDLE 任务应被高优先级任务打断");
         assertEq(1, set.runtime().currentTasks().size(), "仅剩普通任务运行");
         assertTrue(set.runtime().completedTasks().isEmpty(), "IDLE 被打断不应污染 done_task_q");
 
-        CapabilityResult r3 = set.execute(idleId, Map.of(), ctx, 0L, 0L);
+        CapabilityResult r3 = set.execute(idleId, Map.of(), ctx);
         assertEq(CapabilityResult.Status.REJECTED, r3.status(), "忙碌时 IDLE 任务应被拒绝");
     }
 
@@ -902,10 +917,10 @@ public final class CapabilityFrameworkTest {
         FakeContext ctx = new FakeContext("p_queue", set, 1L);
 
         // 1. 提交 A（立即运行）
-        set.execute(capSlash, Map.of("label", "A"), ctx, 0L, 0L);
+        set.execute(capSlash, Map.of("label", "A"), ctx);
         // 2. 提交 B（queue=true）与 C（preempt=false）：不应抢占 A，按 FIFO 入队
-        set.execute(capSlash, Map.of("label", "B", "queue", true), ctx, 0L, 0L);
-        set.execute(capSlash, Map.of("label", "C", "preempt", false), ctx, 0L, 0L);
+        set.execute(capSlash, Map.of("label", "B", "queue", true), ctx);
+        set.execute(capSlash, Map.of("label", "C", "preempt", false), ctx);
 
         assertEq(1, set.runtime().currentTasks().size(), "仅 A 正在运行");
         assertEq(2, set.runtime().taskQueue().size(), "B 和 C 应在等待队列中");
@@ -972,10 +987,10 @@ public final class CapabilityFrameworkTest {
         FakeContext ctx = new FakeContext("p_protect", set, 1L);
 
         // 1. 先执行不可打断的 fake_select
-        set.execute(capSelect, Map.of(), ctx, 0L, 0L);
+        set.execute(capSelect, Map.of(), ctx);
         // 2. 连发两个默认可抢占的 fake_shoot（即使没传 queue=true，也不得打断 fake_select，且出队时两发不会同 tick 互抢）
-        set.execute(capShoot, Map.of("id", "1"), ctx, 0L, 0L);
-        set.execute(capShoot, Map.of("id", "2"), ctx, 0L, 0L);
+        set.execute(capShoot, Map.of("id", "1"), ctx);
+        set.execute(capShoot, Map.of("id", "2"), ctx);
 
         for (long t = 2L; t <= 12L; t++) {
             ctx.setGameTime(t);
@@ -1036,7 +1051,7 @@ public final class CapabilityFrameworkTest {
         CapabilitySet set = new CapabilitySet("p_fail", registry);
         FakeContext ctx = new FakeContext("p_fail", set, 1L);
 
-        set.execute(capStuckMove, Map.of(), ctx, 0L, 0L);
+        set.execute(capStuckMove, Map.of(), ctx);
         ctx.setGameTime(2L);
         set.tick(2L, ctx);
         ctx.setGameTime(3L);
@@ -1051,7 +1066,7 @@ public final class CapabilityFrameworkTest {
         assertEq("移动卡死（测试）", set.entry(capStuckMove).orElseThrow().lastError(),
                 "CapabilityEntry.lastError 应记录失败原因");
 
-        set.execute(capRecoverMove, Map.of(), ctx, 0L, 0L);
+        set.execute(capRecoverMove, Map.of(), ctx);
         ctx.setGameTime(4L);
         set.tick(4L, ctx);
         var done2 = set.runtime().drainCompletedTasks();
@@ -1147,24 +1162,24 @@ public final class CapabilityFrameworkTest {
 
         CapabilitySet customSet = new CapabilitySet("p_notify", customReg);
         java.util.List<Map<String, Object>> customEvents = new java.util.ArrayList<>();
-        customSet.setTaskFinishListener((pid, cap, task, completed, data) -> customEvents.add(data));
+        customSet.setTaskFinishListener((pid, completed, data) -> customEvents.add(data));
         FakeContext customCtx = new FakeContext("p_notify", customSet, 10L);
 
-        customSet.execute(capSilent, Map.of(), customCtx, 0L, 0L);
+        customSet.execute(capSilent, Map.of(), customCtx);
         assertEq(false, customEvents.removeFirst().get("notify"), "普通完成只缓存");
 
-        customSet.execute(capNotify, Map.of(), customCtx, 0L, 0L);
+        customSet.execute(capNotify, Map.of(), customCtx);
         assertEq(1, customEvents.size(), "声明 shouldNotifyOnFinish=true 的能力应触发 1 次通知");
         assertEq("notify_task", customEvents.get(0).get("action"), "核心字段 action 不应被扩展数据覆盖");
         assertEq("completed", customEvents.get(0).get("status"), "状态字段应为小写 completed");
         assertEq("done_ok", customEvents.get(0).get("detail"), "应保留处理器附加的扩展字段");
 
-        // 2. 验证内置 follow：duration_ticks 到期 & 外部 timeout_ticks 到期均上报，手动取消静默
+        // 2. 验证内置 follow：duration_ticks 到期 到期上报，手动取消静默
         CapabilityRegistry builtinReg = new CapabilityRegistry();
         BuiltinCapabilities.registerAll(builtinReg);
         CapabilitySet followSet = new CapabilitySet("p_follow", builtinReg);
         java.util.List<Map<String, Object>> followEvents = new java.util.ArrayList<>();
-        followSet.setTaskFinishListener((pid, cap, task, completed, data) -> followEvents.add(data));
+        followSet.setTaskFinishListener((pid, completed, data) -> followEvents.add(data));
         FakeContext followCtx = new FakeContext("p_follow", followSet, 100L);
 
         // 2a. duration_ticks 自然到期 -> 触发上报
@@ -1183,23 +1198,10 @@ public final class CapabilityFrameworkTest {
         assertEq(20, ev1.get("duration_ticks"), "应附带 duration_ticks");
         assertTrue(String.valueOf(ev1.get("text")).contains("Steve"), "text 摘要应包含目标名");
 
-        // 2b. 外部 timeout_ticks 到期 -> 触发上报
-        followCtx.setGameTime(200L);
-        followSet.executeByAction("follow", Map.of("target", "Alex", "timeout_ticks", 15), followCtx);
-        followCtx.setGameTime(215L);
-        followSet.tick(215L, followCtx);
-        assertEq(2, followEvents.size(), "follow 外部 timeout_ticks 到期应触发结束通知");
-        Map<String, Object> ev2 = followEvents.get(1);
-        assertEq("follow", ev2.get("action"), "外部超时事件 action 应为 follow");
-        assertEq("timeout", ev2.get("status"), "外部超时状态应为 timeout");
-        assertEq("timeout", ev2.get("finish_cause"), "外部超时 finish_cause 应为 timeout");
-        assertEq("Alex", ev2.get("target"), "外部超时应附带跟随目标名 Alex");
-
-        // 2c. 手动取消 follow -> 静默，不触发通知
         followCtx.setGameTime(300L);
         followSet.executeByAction("follow", Map.of("target", "Herobrine"), followCtx);
         followSet.stopByAction("follow", followCtx);
-        assertEq(3, followEvents.size(), "手动取消也应记录");
+        assertEq(2, followEvents.size(), "手动取消也应记录");
         assertEq(false, followEvents.getLast().get("notify"), "手动取消静默");
         assertEq("cancelled", followEvents.getLast().get("status"), "中断状态");
         assertTrue(!followEvents.getLast().containsKey("finish_cause"), "取消不可冒充跟随超时");
@@ -1387,16 +1389,12 @@ public final class CapabilityFrameworkTest {
                 IllegalArgumentException.class, "未知参数应被拒绝");
         assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "hi", "queue", "maybe")),
                 IllegalArgumentException.class, "queue 非布尔应被拒绝");
-        assertThrows(() -> ParamSchema.validateAndNormalize(schemas,
-                        Map.of("x", "1", "text", "hi", "timeout_ticks", Long.toString(Long.MAX_VALUE))),
-                IllegalArgumentException.class, "timeout_ticks 溢出应被拒绝");
-        assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "hi", "start_time", "-5")),
-                IllegalArgumentException.class, "允许调度键 start_time 为负时应被拒绝");
-        Map<String, Object> norm = ParamSchema.validateAndNormalize(schemas,
-                Map.of("x", "1", "text", "hi", "queue", "true", "timeout_ticks", "40", "start_time", "123"));
+        for (String key : List.of("start_time", "end_time", "timeout_ticks")) {
+            assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "hi", key, 40)),
+                    IllegalArgumentException.class, "不再支持 " + key);
+        }
+        var norm = ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "hi", "queue", "true"));
         assertEq(Boolean.TRUE, norm.get("queue"), "queue 应规范化为 Boolean");
-        assertEq(40L, norm.get("timeout_ticks"), "timeout_ticks 应规范化为 Long");
-        assertEq(123L, norm.get("start_time"), "start_time 应规范化为 Long");
 
         // STRING 未声明 len: 时也有兜底上限
         assertThrows(() -> ParamSchema.validateAndNormalize(schemas, Map.of("x", "1", "text", "hi", "note", "n".repeat(1025))),

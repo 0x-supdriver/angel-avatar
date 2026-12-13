@@ -56,7 +56,7 @@ public class AngelFakePlayer extends ServerPlayer {
         this.playerId = playerId;
         this.displayName = (displayName == null || displayName.isBlank()) ? playerId : displayName;
         this.capabilitySet = new CapabilitySet(playerId, CapabilityRegistry.global());
-        this.capabilitySet.setTaskFinishListener((pid, capability, task, completed, eventData) ->
+        this.capabilitySet.setTaskFinishListener((pid, completed, eventData) ->
                 com.angelavatar.mods.bridge.BridgeManager.recordTaskResult(pid, eventData));
         this.seenCredits = true;
     }
@@ -196,9 +196,7 @@ public class AngelFakePlayer extends ServerPlayer {
                         this.capabilitySet.execute(
                                 com.angelavatar.mods.capability.modules.SocialCapabilities.IDLE_FIDGET,
                                 java.util.Map.of(),
-                                rtCtx,
-                                0L,
-                                0L
+                                rtCtx
                         );
                     }
                 }

@@ -23,20 +23,20 @@ public interface CapabilityHandler {
     /**
      * 持续性任务每 tick 推进一次。
      *
-     * @return {@code true} 表示任务已完成并应从 {@code cur_task_q} 移除；{@code false} 表示继续运行。
+     * @return {@code true} 表示任务已完成，可通过 {@link Task#finishWith} 返回完整结果并应从 {@code cur_task_q} 移除；{@code false} 表示继续运行。
      */
     default boolean tick(AvatarRuntimeContext ctx, Task task) {
         return true;
     }
 
-    /** 任务被外部 {@code stop}、同通道抢占或到达 {@code end_time} 强制终止时触发的清理钩子。 */
+    /** 任务因外部 {@code stop}、同通道抢占等原因被强制终止时触发的清理钩子。 */
     default void onCancel(AvatarRuntimeContext ctx, Task task) {
     }
 
     /**
      * 判断任务进入终态时是否需要通过统一任务结束事件接口（{@code task_finished}）主动通知外部代理。
      *
-     * <p>默认返回 {@code false}（普通结束只缓存，失败和超时由运行时请求唤醒）。
+     * <p>默认返回 {@code false}（普通结束只缓存，失败由运行时请求唤醒）。
      * 仅需要主动唤醒假人重新决策的原语才应重写此方法，并可按 {@link CompletedTask#outcome()} 精细过滤。
      */
     default boolean shouldNotifyOnFinish(Task task, CompletedTask completedTask) {

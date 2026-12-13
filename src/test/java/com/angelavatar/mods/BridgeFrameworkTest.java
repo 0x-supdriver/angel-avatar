@@ -126,6 +126,9 @@ public final class BridgeFrameworkTest {
     private static void testWsAuthSuccessAndCapabilitiesRuntimeAndTasks() throws Exception {
         CapabilityRegistry registry = new CapabilityRegistry();
         BuiltinCapabilities.registerAll(registry);
+        registry.register(new Capability(0xFE, "test_scan", "", com.angelavatar.mods.capability.CapabilityChannel.NONE,
+                true, true, 0, List.of(), (ctx, task, args) ->
+                        CapabilityResult.success("扫描完成", Map.of("samples", List.of(Map.of("block", "stone"))))));
         CapabilitySet capSet = new CapabilitySet("angel_ws", registry);
         AvatarRuntimeContext runtimeCtx = new AvatarRuntimeContext() {
             @Override public String playerId() { return "angel_ws"; }
@@ -193,17 +196,19 @@ public final class BridgeFrameworkTest {
                 assertTrue(!client.flushStateReports(102), "空 tick 不发帧");
 
                 // 4. 服务端下发任务队列 action -> 模组路由至 CapabilitySet -> done_task_q 记录终态
-                server.sendText(BridgeEnvelope.s2c(BridgeEnvelope.TYPE_ACTION, Map.of(
-                        "tasks", List.of(Map.of("action", "say", "args", Map.of("text", "hello")))
-                )).toJson());
+                var request = BridgeEnvelope.s2c(BridgeEnvelope.TYPE_ACTION, Map.of(
+                        "tasks", List.of(Map.of("action", "test_scan"))
+                ));
+                server.sendText(request.toJson());
 
                 List<IncomingTask> tasks = receivedTasks.poll(5, TimeUnit.SECONDS);
                 assertTrue(tasks != null && tasks.size() == 1, "应收到 1 条下行任务");
-                Capability cap = registry.findByName(tasks.get(0).action()).orElseThrow();
+                var incoming = tasks.getFirst();
+                assertTrue(incoming.error() == null, "下行任务有效");
                 var outbox = new com.angelavatar.mods.bridge.telemetry.TaskResultOutbox();
-                capSet.setTaskFinishListener((pid, c, task, completed, data) -> outbox.add(data));
-                CapabilityResult res = capSet.execute(cap.id(), tasks.get(0).args(), runtimeCtx, 0L, 0L);
-                assertTrue(res.isOk(), "say 任务应执行成功");
+                capSet.setTaskFinishListener((pid, completed, data) -> outbox.add(data));
+                CapabilityResult res = capSet.executeByAction(incoming.action(), incoming.args(), runtimeCtx, incoming.source());
+                assertTrue(res.isOk(), "扫描任务应执行成功");
 
                 outbox.flush(1, 1, data -> SendResult.BACKPRESSURE);
                 assertEq(1, outbox.size(), "背压保留结果");
@@ -211,9 +216,20 @@ public final class BridgeFrameworkTest {
                 var result = BridgeEnvelope.parse(server.takeText(5));
                 assertEq("task_finished", result.payload().get("event"), "结果走事件");
                 String id = (String) ((Map<?, ?>) result.payload().get("data")).get("task_id");
+                var dataMap = (Map<?, ?>) result.payload().get("data");
+                assertEq("扫描完成", dataMap.get("message"), "成功消息透传");
+                assertEq(res.data(), dataMap.get("result"), "嵌套结果通过网络回环");
+                assertEq(request.id(), dataMap.get("request_id"), "回传下行信封 ID");
+                assertEq(0, ((Number) dataMap.get("task_index")).intValue(), "批次位置");
+                assertEq(res.taskUuid().toString(), id, "任务返回值与 ACK 使用相同 ID");
+                var taskBatch = com.angelavatar.mods.bridge.dispatch.BridgeRouter.tasks(BridgeEnvelope.s2c("action",
+                        Map.of("tasks", List.of(Map.of("action", "say", "start_time", 0), "bad", Map.of("action", "say")))));
+                assertTrue(taskBatch.get(0).error() != null && taskBatch.get(1).error() != null, "旧时间字段与异常项均拒绝");
+                assertEq(2, taskBatch.get(2).source().index(), "拒绝不改变原始位置");
                 outbox.flush(61, 1, data -> { throw new AssertionError("不能提前重发"); });
                 var retries = new java.util.ArrayList<Object>();
                 outbox.flush(62, 1, data -> {
+                    assertEq(res.data(), data.get("result"), "重试保留原始数据");
                     retries.add(data.get("task_id"));
                     return SendResult.ACCEPTED;
                 });

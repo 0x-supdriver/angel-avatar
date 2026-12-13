@@ -153,7 +153,7 @@
     "reason": "change",
     "data": {
       "player_id": "Angel01",
-      "task_queue_format": "{\"tasks\":[{\"action\":\"<name>\",\"args\":{},\"start_time\":0,\"end_time\":0}]}",
+      "task_queue_format": "{\"tasks\":[{\"action\":\"<name>\",\"args\":{}}]}",
       "capabilities": [
         {
           "name": "move",
@@ -207,21 +207,15 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
     "tasks": [
       {
         "action": "look_at",
-        "args": { "target": "Steve" },
-        "start_time": 0,
-        "end_time": 0
+        "args": { "target": "Steve" }
       },
       {
         "action": "say",
-        "args": { "text": "我来了，等我一下！" },
-        "start_time": 0,
-        "end_time": 0
+        "args": { "text": "我来了，等我一下！" }
       },
       {
         "action": "follow",
-        "args": { "target": "Steve", "distance": 3.0 },
-        "start_time": 0,
-        "end_time": 0
+        "args": { "target": "Steve", "distance": 3.0 }
       }
     ]
   }
@@ -231,11 +225,9 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 ### 调度与并发语义说明
 
 - **`args`**：参数字典，字段名与类型严格对应 `capabilities` Schema 中的 `parameters`。无参数能力可传 `{}` 或省略。
-- **`start_time` / `end_time`**：可选的 MC 世界 `gameTime`（tick，20 tick = 1 秒）。
-  - `start_time <= 0`：立即尝试执行。
-  - `end_time > 0`：超过该 tick 仍未完成则自动超时结束（`timeout`）；若在排队期间已过期则直接跳过（`skipped`）。
+- 通用参数只保留 `args.queue` 和 `args.preempt`，前者为 true 时优先排队。定时投递由插件负责。旧时间字段会导致该任务被拒绝。原语自身声明的 duration_ticks 继续生效。
 - **通道并发（`channel`）**：
-  - 不同通道的能力可以**天然并发**，例如 `follow`（`MOVEMENT`）+ `look_at`（`HEAD`）+ `say`（`SOCIAL`）可同时运行；在船上时 `move`（`MOVEMENT`）与 `fish`（`HAND`）也可共存。
+  - 不同通道的能力可以**天然并发**，例如 `follow`（`LOCOMOTION`）+ `look_at`（`HEAD`）+ `say`（`SPEECH`）可同时运行；在船上时 `move`（`LOCOMOTION`）与 `fish`（`HAND`）也可共存。
   - 同一通道的冲突任务会根据能力的 `interruptible` 属性自动抢占或排队。
   - 如需立刻打断所有动作，下发 `{"action": "stop_all", "args": {}}`。
 
@@ -276,7 +268,7 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `kill_player` | 假人击杀玩家或另一假人 | `victim_name`, `victim_id`, `victim_is_avatar`, `message`, `damage_source`, 可选 `weapon` |
 | `game_mode_change` | 玩家切换游戏模式 | `player_name`, `old_mode`, `new_mode`, `text` |
 | `player_crouch_spam` | 同维度 16 格内的玩家在 40 ticks 内连续蹲起至少 3 次 | `player`, `count`, `distance`, `facing_you`, `text` |
-| `task_finished` | 非待机任务终态。先缓存并回传 `task_ack`（每个任务最多重发 3 次），仅首次收到且 `notify=true` 才判断是否唤醒 | `action`, `task_id`, `status`, `tick`, `notify`, 可选 `reason`、`target_uuid` 和原语扩展字段 |
+| `task_finished` | 非待机任务终态。先缓存并回传 `task_ack`（每个任务最多重发 3 次），仅首次收到且 `notify=true` 才判断是否唤醒 | `action`, `task_id`, `status`, `tick`, `notify`, 下行附 request_id、task_index。可选 message、reason、result、target_uuid 和原语扩展字段 |
 
 ### 6.2 状态上报（`c2s` `state_report`）
 
@@ -475,8 +467,8 @@ async def handle_avatar(ws):
                 # 演示：并发下发看向玩家 + 聊天回复
                 await ws.send(make_env("action", {
                     "tasks": [
-                        {"action": "look_at", "args": {"target": sender}, "start_time": 0, "end_time": 0},
-                        {"action": "say", "args": {"text": f"收到，{sender}！你刚才说：{text}"}, "start_time": 0, "end_time": 0},
+                        {"action": "look_at", "args": {"target": sender}},
+                        {"action": "say", "args": {"text": f"收到，{sender}！你刚才说：{text}"}},
                     ]
                 }))
 

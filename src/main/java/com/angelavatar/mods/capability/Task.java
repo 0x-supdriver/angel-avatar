@@ -5,12 +5,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/**
- * 运行时动作任务。
- *
- * <p>时间字段统一使用服务端 {@code gameTime}（tick）；{@code startTime == 0} 表示不校验过期，
- * {@code endTime == 0} 表示不限时。
- */
+/** 单次原语执行。持续时间由具体原语管理。 */
 public final class Task {
 
     public enum State {
@@ -23,8 +18,11 @@ public final class Task {
     private final int capabilityId;
     private final Map<String, Object> args;
     private State state;
-    private final long startTime;
-    private final long endTime;
+    /** 下行批次及原始位置，仅用于结果关联。 */
+    public record Source(String requestId, int index) {}
+
+    private final Source source;
+    private CapabilityResult terminalResult;
     private final boolean preempt;
     private UUID nextTaskUuid;
     private String failureReason;
@@ -43,25 +41,12 @@ public final class Task {
     /** 供持续性能力回调保存运行期步进状态（如路径缓存、计时等），不对外暴露。 */
     private final Map<String, Object> transientState = new HashMap<>();
 
-    public Task(int capabilityId, Map<String, Object> args, long startTime, long endTime) {
-        this(UUID.randomUUID(), capabilityId, args, startTime, endTime, true);
-    }
-
-    public Task(int capabilityId, Map<String, Object> args, long startTime, long endTime, boolean preempt) {
-        this(UUID.randomUUID(), capabilityId, args, startTime, endTime, preempt);
-    }
-
-    public Task(UUID uuid, int capabilityId, Map<String, Object> args, long startTime, long endTime) {
-        this(uuid, capabilityId, args, startTime, endTime, true);
-    }
-
-    public Task(UUID uuid, int capabilityId, Map<String, Object> args, long startTime, long endTime, boolean preempt) {
-        this.uuid = uuid;
+    Task(int capabilityId, Map<String, Object> args, boolean preempt, Source source) {
+        this.uuid = UUID.randomUUID();
+        this.source = source;
         this.capabilityId = capabilityId;
         this.args = args == null ? Map.of() : Collections.unmodifiableMap(new HashMap<>(args));
         this.state = State.IDLE;
-        this.startTime = startTime;
-        this.endTime = endTime;
         this.preempt = preempt;
     }
 
@@ -85,12 +70,20 @@ public final class Task {
         this.state = state;
     }
 
-    public long startTime() {
-        return startTime;
+    public Source source() { return source; }
+
+    /** 多阶段原语在最后一次 tick 交回完整结果。此前仍可用 markFailed 表示简单失败。 */
+    public boolean finishWith(CapabilityResult result) {
+        if (result.status() == CapabilityResult.Status.ACCEPTED) {
+            throw new IllegalArgumentException("运行中的任务没有终态结果");
+        }
+        terminalResult = result;
+        return true;
     }
 
-    public long endTime() {
-        return endTime;
+    CapabilityResult terminalResult() {
+        if (terminalResult != null) return terminalResult;
+        return isFailed() ? CapabilityResult.failed(failureReason) : CapabilityResult.success("");
     }
 
     /** 是否允许抢占同通道正在运行的任务；{@code false} 时进入等待队列顺序执行。 */

@@ -25,11 +25,14 @@ public final class CapabilitySet {
     private final CapabilityRegistry registry;
     private final Map<Integer, CapabilityEntry> entries = new LinkedHashMap<>();
     private final CommandSet commandSet;
-    private final RuntimeContext runtime = new RuntimeContext();
+    private final TaskCompletions completions;
+    private final RuntimeContext runtime;
 
     public CapabilitySet(String ownerPlayerId, CapabilityRegistry registry) {
         this.ownerPlayerId = ownerPlayerId;
         this.registry = registry;
+        this.completions = new TaskCompletions(ownerPlayerId);
+        this.runtime = new RuntimeContext(completions);
         this.commandSet = registry.createDefaultCommandSet();
         for (Capability cap : registry.all()) {
             entries.put(cap.id(), new CapabilityEntry(cap.id(), cap.defaultEnabled(), runtime::changed));
@@ -52,9 +55,9 @@ public final class CapabilitySet {
         return runtime;
     }
 
-    /** 注册任务结束事件统一监听器（透传至底层 {@link RuntimeContext}）。 */
+    /** 注册此假人的任务终态监听器。 */
     public void setTaskFinishListener(TaskFinishListener listener) {
-        this.runtime.setTaskFinishListener(listener);
+        completions.setListener(listener);
     }
 
     public Optional<CapabilityEntry> entry(int capabilityId) {
@@ -65,102 +68,67 @@ public final class CapabilitySet {
         return Collections.unmodifiableMap(entries);
     }
 
-    /** 按动作原语执行能力（使用默认 startTime=0, endTime=0）。 */
+    /** 按动作原语执行能力。 */
     public CapabilityResult executeByAction(String action, Map<String, Object> rawArgs, AvatarRuntimeContext ctx) {
-        OptionalInt resolved = commandSet.resolve(action);
-        if (resolved.isEmpty()) {
-            return CapabilityResult.rejected("假人 " + ownerPlayerId + " 未注册动作原语: " + action);
-        }
-        return execute(resolved.getAsInt(), rawArgs, ctx, 0L, 0L);
+        return executeByAction(action, rawArgs, ctx, null);
     }
 
-    /** 按能力 ID 执行能力。 */
-    public CapabilityResult execute(int capabilityId, Map<String, Object> rawArgs,
-                                    AvatarRuntimeContext ctx, long startTime, long endTime) {
+    public CapabilityResult executeByAction(String action, Map<String, Object> rawArgs,
+                                            AvatarRuntimeContext ctx, Task.Source source) {
+        OptionalInt resolved = commandSet.resolve(action);
+        if (resolved.isEmpty()) {
+            return completions.reject(null, action, source, ctx, "假人 " + ownerPlayerId + " 未注册动作原语: " + action);
+        }
+        return execute(resolved.getAsInt(), rawArgs, ctx, source);
+    }
+
+    public CapabilityResult rejectIncoming(String action, Task.Source source, AvatarRuntimeContext ctx, String reason) {
+        return completions.reject(null, action, source, ctx, reason);
+    }
+
+    public CapabilityResult execute(int capabilityId, Map<String, Object> rawArgs, AvatarRuntimeContext ctx) {
+        return execute(capabilityId, rawArgs, ctx, null);
+    }
+
+    private CapabilityResult execute(int capabilityId, Map<String, Object> rawArgs,
+                                     AvatarRuntimeContext ctx, Task.Source source) {
         Capability cap = registry.findById(capabilityId).orElse(null);
         CapabilityEntry entry = entries.get(capabilityId);
         if (cap == null || entry == null) {
-            return CapabilityResult.rejected("未找到能力: " + CapabilityId.formatHex(capabilityId));
+            return completions.reject(null, CapabilityId.formatHex(capabilityId), source, ctx, "未找到能力: " + CapabilityId.formatHex(capabilityId));
         }
 
         long now = ctx.gameTime();
         entry.refreshCooldown(now);
 
         if (!entry.enabled()) {
-            return CapabilityResult.rejected("能力 " + cap.name() + " 已禁用。");
+            return completions.reject(cap, cap.name(), source, ctx, "能力 " + cap.name() + " 已禁用。");
         }
 
         Map<String, Object> normalizedArgs;
         try {
             normalizedArgs = ParamSchema.validateAndNormalize(cap.paramsSchema(), rawArgs);
         } catch (IllegalArgumentException e) {
-            return CapabilityResult.rejected("参数校验失败: " + e.getMessage());
+            return completions.reject(cap, cap.name(), source, ctx, "参数校验失败: " + e.getMessage());
         }
 
-        // 支持通过通用参数 queue / preempt 控制同通道冲突时是抢占还是进入等待队列顺序执行
-        boolean preempt = cap.interruptible();
-        if (parseOptionalBool(normalizedArgs.get("queue")) == Boolean.TRUE) {
-            preempt = false;
-        } else {
-            Boolean explicitPreempt = parseOptionalBool(normalizedArgs.get("preempt"));
-            if (explicitPreempt != null) {
-                preempt = explicitPreempt;
-            }
-        }
-
-        // 支持通过通用参数 start_time / end_time / timeout_ticks 指定时间窗
-        long resolvedStart = startTime;
-        long resolvedEnd = endTime;
-        if (resolvedStart == 0L && normalizedArgs.get("start_time") instanceof Number n) {
-            resolvedStart = n.longValue();
-        }
-        if (resolvedEnd == 0L) {
-            if (normalizedArgs.get("end_time") instanceof Number n) {
-                resolvedEnd = n.longValue();
-            } else if (normalizedArgs.get("timeout_ticks") instanceof Number n && n.longValue() > 0) {
-                resolvedEnd = now + n.longValue();
-            }
-        }
-        // 时间窗钳制在今天 1 小时内，避免远未来/远古 tick 让任务永不生效或永不结束（N19）
-        long latestAllowed = now + ParamSchema.MAX_SCHEDULE_AHEAD_TICKS;
-        if (resolvedStart != 0L) {
-            resolvedStart = Math.max(now, Math.min(resolvedStart, latestAllowed));
-        }
-        if (resolvedEnd != 0L) {
-            resolvedEnd = Math.max(now, Math.min(resolvedEnd, latestAllowed));
-        }
-
+        boolean preempt = !Boolean.TRUE.equals(normalizedArgs.get("queue"))
+                && (normalizedArgs.get("preempt") instanceof Boolean value ? value : cap.interruptible());
+        Task task = new Task(capabilityId, normalizedArgs, preempt, source);
         if (entry.state() == CapabilityEntry.State.COOLDOWN) {
             if (!preempt) {
-                Task queued = new Task(capabilityId, normalizedArgs, resolvedStart, resolvedEnd, false);
-                if (!runtime.enqueue(queued)) {
-                    return CapabilityResult.rejected("任务队列已满（上限 64），能力 " + cap.name() + " 冷却中，请稍后重试。");
+                if (!runtime.enqueue(task)) {
+                    return completions.reject(cap, cap.name(), source, ctx, "任务队列已满（上限 64），能力 " + cap.name() + " 冷却中，请稍后重试。");
                 }
                 long remain = Math.max(1L, entry.cooldownUntilTick() - now);
-                return CapabilityResult.accepted(queued.uuid(),
+                return CapabilityResult.accepted(task.uuid(),
                         "能力 " + cap.name() + " 冷却中（剩余 " + remain + " tick），已按顺序入队等待冷却结束执行。");
             }
             long remain = Math.max(1L, entry.cooldownUntilTick() - now);
-            return CapabilityResult.rejected("能力 " + cap.name() + " 冷却中，剩余 " + remain + " tick。");
+            return completions.reject(cap, cap.name(), source, ctx, "能力 " + cap.name() + " 冷却中，剩余 " + remain + " tick。");
         }
 
-        Task task = new Task(capabilityId, normalizedArgs, resolvedStart, resolvedEnd, preempt);
         return runtime.submit(cap, task, this, ctx);
-    }
-
-    private static Boolean parseOptionalBool(Object raw) {
-        if (raw instanceof Boolean b) {
-            return b;
-        }
-        if (raw instanceof String s) {
-            if ("true".equalsIgnoreCase(s.trim())) {
-                return Boolean.TRUE;
-            }
-            if ("false".equalsIgnoreCase(s.trim())) {
-                return Boolean.FALSE;
-            }
-        }
-        return null;
     }
 
     /** 中止指定动作原语正在运行或排队中的任务。 */
@@ -269,7 +237,7 @@ public final class CapabilitySet {
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("player_id", ownerPlayerId);
-        payload.put("task_queue_format", "{\"tasks\":[{\"action\":\"<name>\",\"args\":{\"queue\":true},\"start_time\":0,\"end_time\":0}]}");
+        payload.put("task_queue_format", "{\"tasks\":[{\"action\":\"<name>\",\"args\":{\"queue\":true}}]}");
         payload.put("scheduling_hint",
                 "同通道默认按 interruptible 抢占执行，连续提交同通道动作（如连发多个 attack）会直接打断前一个任务。"
                         + "如需先后顺序执行，请在 args 中传 queue=true（或 preempt=false）加入等待队列；"
@@ -289,7 +257,7 @@ public final class CapabilitySet {
     public Map<String, Object> exportRuntimeStateForModel(long currentTick) {
         Map<String, Object> state = new LinkedHashMap<>();
         state.put("player_id", ownerPlayerId);
-        state.putAll(runtime.exportStateForModel(registry, currentTick));
+        state.putAll(RuntimeSnapshot.export(runtime, registry, currentTick));
 
         Map<String, Long> cooldowns = new LinkedHashMap<>();
         for (Capability cap : registry.all()) {

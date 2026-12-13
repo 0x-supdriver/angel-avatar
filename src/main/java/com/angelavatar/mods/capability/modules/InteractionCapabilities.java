@@ -724,7 +724,7 @@ public final class InteractionCapabilities {
                 }
                 CapabilityResult res = beginUseNow(ctx, task, player, curHand, curReqHold);
                 // 瞬时完成或失败则结束任务；若进入蓄力 ACCEPTED 则继续 tick 等待释放
-                return res.status() != CapabilityResult.Status.ACCEPTED;
+                return res.status() != CapabilityResult.Status.ACCEPTED && task.finishWith(res);
             }
             // 蓄力过程中持续锁定远程目标，防止目标移动导致偏靶
             if (rangedTarget != null) {

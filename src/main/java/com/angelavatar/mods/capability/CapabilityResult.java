@@ -23,7 +23,7 @@ public record CapabilityResult(
 
     public CapabilityResult {
         message = message == null ? "" : message;
-        data = data == null ? Map.of() : Collections.unmodifiableMap(data);
+        data = data == null ? Map.of() : Collections.unmodifiableMap(new java.util.LinkedHashMap<>(data));
     }
 
     public boolean isOk() {

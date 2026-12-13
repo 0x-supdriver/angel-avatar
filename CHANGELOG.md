@@ -22,6 +22,7 @@
 
 - Removed sight_player and its query. Existing events now use a shared registry and per-avatar limits in events.yml. Chat takes priority over gameplay notifications. Damage reuses recent entity snapshots.
 
+- Action scheduling now belongs to the plugin. Remove start_time, end_time and timeout_ticks. Primitive durations and cooldowns still apply. Match task_finished by request_id and task_index. Read message, reason and structured result when present. Acknowledge silent rejected outcomes too.
 - **Breaking change**. Runtime snapshots now refresh on task and cooldown changes. Resolve target UUIDs from entities. Cache each task_finished event by task ID and send task_ack with up to three retries per task. Each avatar retains up to ten unacknowledged results for five minutes, evicting the oldest first. Only notify=true can request an AI turn. Pending results survive reconnects in memory.
 
 - World snapshots follow the overworld clock. Daylight, weather and biome changes trigger an extra refresh.
@@ -54,6 +55,7 @@
 
 - 移除 sight_player 事件、查询和配置。现有事件统一注册，events.yml 支持热重载。聊天优先于游戏事件，普通事件按假人限频。受伤事件复用近期实体快照。
 
+- 移除任务通用时间调度，延迟投递由插件负责，原语持续时间与冷却保留。task_finished 新增 rejected，回传 request_id、task_index、成功消息 message、异常原因 reason 和非空结构化结果 result。拒绝默认静默，仍须 ACK。
 - **破坏性变更**。runtime 默认在任务和冷却变化时同步，目标通过 UUID 复用实体快照。移除 done 和 active_targets。插件需按任务 ID 缓存 task_finished 并回传 task_ack，首次确认后每个任务最多补发 3 次 ACK。每个假人最多保留 10 条待确认结果，满 5 分钟清理，超量淘汰最旧记录。只有 notify=true 的首次投递可请求唤醒。未确认记录在内存中保留并支持断线重发。
 
 - 世界时间改用主世界时钟。昼夜、雨、雷或群系变化时立即补发环境快照。

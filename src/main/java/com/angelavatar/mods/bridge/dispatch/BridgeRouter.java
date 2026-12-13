@@ -3,6 +3,7 @@ package com.angelavatar.mods.bridge.dispatch;
 import java.util.*;
 import com.angelavatar.mods.bridge.*;
 import com.angelavatar.mods.bridge.protocol.BridgeEnvelope;
+import com.angelavatar.mods.capability.Task;
 
 public final class BridgeRouter {
     private BridgeRouter() {}
@@ -14,14 +15,23 @@ public final class BridgeRouter {
     }
 
     @SuppressWarnings("unchecked")
-    public static List<IncomingTask> tasks(Map<String, Object> payload) {
-        if (!(payload.get("tasks") instanceof List<?> list) || list.size() > 16) return List.of();
-        var tasks = new ArrayList<IncomingTask>();
-        for (var item : list) {
-            if (item instanceof Map<?, ?> map) {
-                var task = parseSingleTask((Map<String, Object>) map);
-                if (task != null) tasks.add(task);
+    public static List<IncomingTask> tasks(BridgeEnvelope frame) {
+        if (!(frame.payload().get("tasks") instanceof List<?> list) || list.size() > 16) return List.of();
+        var tasks = new ArrayList<IncomingTask>(list.size());
+        for (int i = 0; i < list.size(); i++) {
+            var source = new Task.Source(frame.id(), i);
+            Map<?, ?> item = list.get(i) instanceof Map<?, ?> map ? map : Map.of();
+            String action = item.get("action") instanceof String name ? name.trim() : "";
+            String error = null;
+            if (action.isEmpty()) {
+                error = "缺少有效动作名";
+            } else if (item.containsKey("start_time") || item.containsKey("end_time") || item.containsKey("timeout_ticks")) {
+                error = "已移除任务时间调度，请在插件侧定时投递";
+            } else if (item.containsKey("args") && !(item.get("args") instanceof Map<?, ?>)) {
+                error = "args 必须为对象";
             }
+            var args = item.get("args") instanceof Map<?, ?> raw ? (Map<String, Object>) raw : Map.<String, Object>of();
+            tasks.add(new IncomingTask(action, args, source, error));
         }
         return tasks;
     }
@@ -41,30 +51,6 @@ public final class BridgeRouter {
         result.put("target", target);
         result.put("request_id", Objects.toString(payload.get("request_id"), frame.id()));
         return BridgeEnvelope.c2s(BridgeEnvelope.TYPE_QUERY_RESULT, result);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static IncomingTask parseSingleTask(Map<String, Object> map) {
-        Object actionObj = map.get("action");
-        if (actionObj == null) {
-            return null;
-        }
-        String action = actionObj.toString().trim();
-        if (action.isEmpty()) {
-            return null;
-        }
-        Map<String, Object> args = Map.of();
-        Object argsObj = map.get("args");
-        if (argsObj instanceof Map<?, ?> rawArgs) {
-            args = new LinkedHashMap<>((Map<String, Object>) rawArgs);
-        }
-        long startTime = toLong(map.get("start_time"));
-        long endTime = toLong(map.get("end_time"));
-        return new IncomingTask(action, args, startTime, endTime);
-    }
-
-    private static long toLong(Object val) {
-        return val instanceof Number n ? n.longValue() : 0L;
     }
 
     private static boolean exceedsMaxDepth(String raw, int maxDepth) {

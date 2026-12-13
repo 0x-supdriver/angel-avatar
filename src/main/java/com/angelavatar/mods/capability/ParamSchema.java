@@ -32,17 +32,11 @@ public record ParamSchema(
      * 统一在此做类型/范围校验（N19）。
      */
     public static final Set<String> SCHEDULER_KEYS = Set.of(
-            "queue", "preempt", "start_time", "end_time", "timeout_ticks"
+            "queue", "preempt"
     );
 
     /** 未声明 {@code len:} 的 STRING 参数兜底上限（按 Unicode code point 计）。 */
     public static final int DEFAULT_STRING_MAX_LEN = 1024;
-
-    /** 调度时间窗最大前瞻：1 小时 = 72000 tick。 */
-    public static final long MAX_SCHEDULE_AHEAD_TICKS = 72000L;
-
-    /** 单任务超时上限：1 小时 = 72000 tick。 */
-    public static final long MAX_TIMEOUT_TICKS = 72000L;
 
     public static ParamSchema required(String name, ParamType type) {
         return new ParamSchema(name, type, true, null, "");
@@ -152,11 +146,6 @@ public record ParamSchema(
         return normalized;
     }
 
-    /**
-     * 校验并规范化通用调度参数：{@code queue}/{@code preempt} 强类型布尔，
-     * {@code start_time}/{@code end_time} 非负 tick，{@code timeout_ticks} 限制在
-     * {@code 1..MAX_TIMEOUT_TICKS}（防 Long 溢出让任务永不结束）。
-     */
     private static void normalizeSchedulerArgs(Map<String, Object> input, Map<String, Object> normalized,
                                                Set<String> declared) {
         for (String key : SCHEDULER_KEYS) {
@@ -167,25 +156,7 @@ public record ParamSchema(
             if (raw == null) {
                 continue;
             }
-            switch (key) {
-                case "queue", "preempt" -> normalized.put(key, parseStrictBool(key, raw));
-                case "start_time", "end_time" -> {
-                    long value = parseLong(key, raw);
-                    if (value < 0L) {
-                        throw new IllegalArgumentException("参数 " + key + " 不能为负数，收到: " + raw);
-                    }
-                    normalized.put(key, value);
-                }
-                case "timeout_ticks" -> {
-                    long value = parseLong(key, raw);
-                    if (value <= 0L || value > MAX_TIMEOUT_TICKS) {
-                        throw new IllegalArgumentException(
-                                "参数 timeout_ticks 需在 1.." + MAX_TIMEOUT_TICKS + " 之间，收到: " + raw);
-                    }
-                    normalized.put(key, value);
-                }
-                default -> throw new IllegalArgumentException("未知参数: " + key);
-            }
+            normalized.put(key, parseStrictBool(key, raw));
         }
     }
 
@@ -203,18 +174,6 @@ public record ParamSchema(
             }
         }
         throw new IllegalArgumentException("参数 " + name + " 需要布尔值(true/false)，收到: " + raw);
-    }
-
-    private static long parseLong(String name, Object raw) {
-        if (raw instanceof Number n) {
-            checkFinite(name, n);
-            return n.longValue();
-        }
-        try {
-            return Long.parseLong(raw.toString().trim());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("参数 " + name + " 需要整数，收到: " + raw);
-        }
     }
 
     private static void checkFinite(String name, Number n) {

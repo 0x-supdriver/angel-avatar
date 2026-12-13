@@ -207,7 +207,7 @@ public final class BridgeSession {
                 main.execute(() -> { if (current(source)) listener.onTaskAck(view(), taskId); });
             }
         } else if ("action".equals(frame.type())) {
-            var tasks = BridgeRouter.tasks(frame.payload());
+            var tasks = BridgeRouter.tasks(frame);
             if (!tasks.isEmpty()) main.execute(() -> { if (current(source)) actions.handle(id, tasks); });
         } else if ("query".equals(frame.type())) {
             long expires = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);

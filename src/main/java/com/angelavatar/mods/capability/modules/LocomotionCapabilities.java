@@ -866,11 +866,8 @@ public final class LocomotionCapabilities {
 
         @Override
         public boolean shouldNotifyOnFinish(Task task, CompletedTask completedTask) {
-            // 仅在自然超时结束（duration_ticks 到期或外部 timeout_ticks/end_time 到期）时通知假人重新决策；
-            // 被抢占、手动 stop、死亡等取消路径保持静默。
-            return completedTask.outcome() == CompletedTask.Outcome.TIMEOUT
-                    || (completedTask.outcome() == CompletedTask.Outcome.COMPLETED
-                        && Boolean.TRUE.equals(task.getState(KEY_DURATION_EXPIRED, Boolean.class)));
+            return completedTask.outcome() == CompletedTask.Outcome.COMPLETED
+                    && Boolean.TRUE.equals(task.getState(KEY_DURATION_EXPIRED, Boolean.class));
         }
 
         @Override

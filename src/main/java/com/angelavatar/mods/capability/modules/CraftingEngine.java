@@ -224,17 +224,17 @@ public final class CraftingEngine {
         public boolean tick(AvatarRuntimeContext ctx, Task task) {
             CraftSession session = task.getState(STATE_SESSION, CraftSession.class);
             if (session == null) {
-                return true;
+                return task.finishWith(CapabilityResult.failed("合成会话丢失"));
             }
             AngelFakePlayer player = ctx.fakePlayer();
             if (player == null || !player.isAlive() || !(player.level() instanceof ServerLevel level)) {
-                return true;
+                return task.finishWith(CapabilityResult.failed("假人离线或不可用"));
             }
 
             // 持续校验工作站仍在交互范围内
             if (session.primaryStationPos != null && !GameInteractionHelper.isWithinBlockReach(player, session.primaryStationPos)) {
                 restoreVisualMainHand(player, level, session);
-                return true;
+                return task.finishWith(CapabilityResult.failed("工作站已离开交互范围"));
             }
 
             // 保持看向工作站（或手搓时略微低头看手）
@@ -278,7 +278,7 @@ public final class CraftingEngine {
                 // 若等待期间背包材料被外力拿走导致失败，确保恢复真实主手视觉
                 broadcastVisualMainHand(player, level, player.getMainHandItem().copy());
             }
-            return true;
+            return task.finishWith(res);
         }
 
         @Override

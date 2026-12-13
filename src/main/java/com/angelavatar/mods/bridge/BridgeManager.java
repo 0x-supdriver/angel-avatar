@@ -22,6 +22,7 @@ import net.minecraft.server.MinecraftServer;
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.CapabilityResult;
 import com.angelavatar.mods.capability.CapabilitySet;
+import com.angelavatar.mods.capability.CompletedTask;
 import com.angelavatar.mods.config.AvatarConfig;
 import com.angelavatar.mods.config.ModelEntry;
 import com.angelavatar.mods.entity.AngelFakePlayer;
@@ -195,21 +196,24 @@ public final class BridgeManager {
     public static void executeIncomingTasks(String playerId, List<IncomingTask> tasks) {
         AngelFakePlayer player = AvatarManager.findByPlayerId(playerId).orElse(null);
         if (player == null) {
-            LOGGER.warn("收到下发任务但假人 {} 当前不在线。", playerId);
+            // 下行抵达主线程前假人可能已经下线。仍按原 ACK 窗口等待重新上线。
+            if (server == null) return;
+            for (var incoming : tasks) {
+                var result = CompletedTask.rejected(incoming.action(), incoming.source(),
+                        server.overworld().getGameTime(), "假人当前不在线");
+                var data = result.toCompactMap();
+                data.put("notify", false);
+                recordTaskResult(playerId, data);
+            }
             return;
         }
         CapabilitySet set = player.getCapabilitySet();
         AvatarRuntimeContext ctx = player.createRuntimeContext();
 
         for (IncomingTask incoming : tasks) {
-            // P22：一律走实例私有指令集（CommandSet）解析，不允许按 registry 名字绕过白名单
-            var resolved = set.commandSet().resolve(incoming.action());
-            if (resolved.isEmpty()) {
-                LOGGER.warn("假人 {} 收到未知动作原语（不在指令集中）: {}", playerId, incoming.action());
-                continue;
-            }
-            CapabilityResult res = set.execute(resolved.getAsInt(), incoming.args(), ctx,
-                    incoming.startTime(), incoming.endTime());
+            CapabilityResult res = incoming.error() == null
+                    ? set.executeByAction(incoming.action(), incoming.args(), ctx, incoming.source())
+                    : set.rejectIncoming(incoming.action(), incoming.source(), ctx, incoming.error());
             if (!res.isOk()) {
                 LOGGER.debug("假人 {} 下行动作 {} 被拒绝/失败: {}", playerId, incoming.action(), res.message());
             }

@@ -168,7 +168,7 @@ public final class SurvivalReflex {
                 capSet.runtime().stopByCapability(running.capabilityId(), capSet, ctx, "生存反射中断");
             }
         }
-        CapabilityResult res = capSet.execute(SurvivalCapabilities.SHIELD_CREEPER, Map.of(), ctx, 0L, 0L);
+        CapabilityResult res = capSet.execute(SurvivalCapabilities.SHIELD_CREEPER, Map.of(), ctx);
         if (res.status() == CapabilityResult.Status.ACCEPTED) {
             // P17：只在真正开始/入队防御时记一条，且按 40 tick 节流，避免冷却期刷屏
             long now = fake.level().getGameTime();
