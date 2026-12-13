@@ -28,7 +28,10 @@ public class AngelAvatarMod {
     public static final String MODID = "angelavatar";
     public static final Logger LOGGER = LogUtils.getLogger();
 
+    private final String modVersion;
+
     public AngelAvatarMod(IEventBus modEventBus, ModContainer modContainer) {
+        modVersion = modContainer.getModInfo().getVersion().toString();
         // 双端注册自定义 MenuType 与配置同步网络包，保证客户端/服务端注册表完全一致
         com.angelavatar.mods.menu.AvatarMenus.MENUS.register(modEventBus);
         modEventBus.addListener(com.angelavatar.mods.network.AngelNetwork::register);
@@ -50,7 +53,7 @@ public class AngelAvatarMod {
         BuiltinCapabilities.registerDefaults();
         AvatarConfig.load(FMLPaths.CONFIGDIR.get());
         FakeAvatarSpawner.spawn(event.getServer(), AvatarConfig.models, AvatarConfig.settings.healthLimit());
-        BridgeManager.startAll(event.getServer(), AvatarConfig.models, "1.0.0");
+        BridgeManager.startAll(event.getServer(), modVersion);
         LOGGER.info("天使化身：已加载 {} 个假人配置，注册 {} 项内置能力。",
                 AvatarConfig.models.size(), com.angelavatar.mods.capability.CapabilityRegistry.global().size());
     }

@@ -14,7 +14,8 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import com.angelavatar.mods.config.AvatarConfig;
-import com.angelavatar.mods.config.TelemetryConfig;
+import com.angelavatar.mods.bridge.telemetry.TelemetryCollectors;
+import com.angelavatar.mods.bridge.telemetry.TelemetryIds;
 import com.angelavatar.mods.entity.AngelFakePlayer;
 import com.angelavatar.mods.entity.AvatarManager;
 
@@ -419,15 +420,7 @@ public final class GameEventForwarder {
             }
         }
         detectPlayerCrouchSpam(event.getServer());
-        TelemetryConfig config = AvatarConfig.telemetry;
-        for (AngelFakePlayer fake : AvatarManager.all()) {
-            String playerId = fake.getPlayerId();
-            AvatarBridgeClient client = BridgeManager.findClient(playerId).orElse(null);
-            if (client == null || client.state() != AvatarBridgeClient.State.CONNECTED) {
-                continue;
-            }
-            client.tickTelemetry(fake, tickCounter, config);
-        }
+        for (AngelFakePlayer fake : AvatarManager.all()) BridgeManager.tick(fake, tickCounter);
     }
 
     /**

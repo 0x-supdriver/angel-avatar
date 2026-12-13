@@ -22,7 +22,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
-import com.angelavatar.mods.bridge.AvatarBridgeClient;
+
 import com.angelavatar.mods.bridge.BridgeManager;
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.Capability;
@@ -326,13 +326,13 @@ public final class AngelAvatarCommands {
 
     private static int bridgeStatus(CommandContext<CommandSourceStack> context) {
         String playerId = StringArgumentType.getString(context, "player_id");
-        AvatarBridgeClient client = BridgeManager.findClient(playerId).orElse(null);
+        var client = BridgeManager.session(playerId).orElse(null);
         if (client == null) {
             context.getSource().sendFailure(Component.literal("假人 " + playerId + " 未配置 AstrBot WS 桥接。"));
             return 0;
         }
         String msg = String.format("假人 %s WS 状态: %s (%s)%s",
-                playerId, client.state(), client.wsUri(),
+                playerId, client.state(), client.mode(),
                 client.lastError().isEmpty() ? "" : " | lastError=" + client.lastError());
         context.getSource().sendSuccess(() -> Component.literal(msg), false);
         return Command.SINGLE_SUCCESS;
@@ -340,12 +340,12 @@ public final class AngelAvatarCommands {
 
     private static int bridgeReconnect(CommandContext<CommandSourceStack> context) {
         String playerId = StringArgumentType.getString(context, "player_id");
-        AvatarBridgeClient client = BridgeManager.findClient(playerId).orElse(null);
+        var client = BridgeManager.session(playerId).orElse(null);
         if (client == null) {
             context.getSource().sendFailure(Component.literal("假人 " + playerId + " 未配置 AstrBot WS 桥接。"));
             return 0;
         }
-        client.reconnectNow();
+        BridgeManager.reconnect(playerId);
         context.getSource().sendSuccess(() -> Component.literal("已触发假人 " + playerId + " 重新连接 AstrBot WS。"), false);
         return Command.SINGLE_SUCCESS;
     }
@@ -353,6 +353,7 @@ public final class AngelAvatarCommands {
     private static int bringOnline(CommandContext<CommandSourceStack> context) {
         String playerId = StringArgumentType.getString(context, "player_id");
         AvatarConfig.load(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get());
+        BridgeManager.reload();
         ModelEntry model = AvatarConfig.findByPlayerId(playerId);
         if (model == null) {
             context.getSource().sendFailure(Component.literal("未找到 player_id=" + playerId + " 的假人配置。"));
@@ -392,6 +393,7 @@ public final class AngelAvatarCommands {
 
     private static int configReload(CommandContext<CommandSourceStack> context) {
         AvatarConfig.load(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get());
+        BridgeManager.reload();
         syncSettingsToOnlineAvatars();
         context.getSource().sendSuccess(() -> Component.literal("已重新加载 angelavatar 配置文件并同步至在线假人。"), true);
         return Command.SINGLE_SUCCESS;

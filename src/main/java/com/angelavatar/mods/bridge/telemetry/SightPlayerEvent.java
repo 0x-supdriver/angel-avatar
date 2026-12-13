@@ -1,4 +1,6 @@
-package com.angelavatar.mods.bridge;
+package com.angelavatar.mods.bridge.telemetry;
+
+import com.angelavatar.mods.bridge.BridgeManager;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -17,12 +19,12 @@ final class SightPlayerEvent {
     private static final double SIGHT_PLAYER_RADIUS = 16.0D;
     private final TelemetryScheduler scheduler = new TelemetryScheduler();
 
-    void tick(AngelFakePlayer fake, long tick, TelemetryConfig config, AvatarBridgeClient client) {
+    void tick(AngelFakePlayer fake, long tick, TelemetryConfig config) {
         var policy = config.policy("sight_player");
         if (!policy.periodic() && !policy.onChange()) return;
         var data = collect(fake);
         if (scheduler.evaluate(fake.getPlayerId(), "sight_player", tick, policy, config, data) != null) {
-            client.sendGameEvent("sight_player", data);
+            BridgeManager.sendGameEvent(fake.getPlayerId(), "sight_player", data);
         }
     }
 

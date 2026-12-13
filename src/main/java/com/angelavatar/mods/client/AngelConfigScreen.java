@@ -22,6 +22,8 @@ import com.angelavatar.mods.config.AvatarBehaviorOverride;
 import com.angelavatar.mods.config.BehaviorConfig;
 import com.angelavatar.mods.config.CollectorPolicy;
 import com.angelavatar.mods.config.ModSettings;
+import com.angelavatar.mods.config.NetworkConfig;
+import com.angelavatar.mods.config.AvatarConfig;
 import com.angelavatar.mods.config.ModelEntry;
 import com.angelavatar.mods.config.TelemetryConfig;
 import com.angelavatar.mods.network.AngelNetwork;
@@ -70,11 +72,11 @@ public final class AngelConfigScreen extends Screen {
 
     private ModelEntry.Mode mode = ModelEntry.Mode.MOD_TO_BOT_WS;
     private final Button[] modeButtons = new Button[ModelEntry.Mode.values().length];
-    private Button localHostButton, allHostsButton;
-    private String listenHost = ModelEntry.LOCAL;
-    private String botToken = "", serverToken = "";
-
-    // models.yml 表单输入框
+    private NetworkConfig network = NetworkConfig.disabled();
+    private String listenerStatus = "";
+    private List<String> connectedIds = List.of();
+    private String originalId = "";
+    private boolean editingModel;
     private int selectedModelIdx = -1;
     private EditBox boxDisplayName;
     private EditBox boxPlayerId;
@@ -108,9 +110,13 @@ public final class AngelConfigScreen extends Screen {
         if (models == null) models = new ArrayList<>();
 
         boolean isPerAvatar = payload.focusTab() == 4 && payload.focusPlayerId() != null && !payload.focusPlayerId().isEmpty();
-        int gTab = isPerAvatar ? 0 : Math.max(0, Math.min(3, payload.focusTab()));
-        return new AngelConfigScreen(parent, false, isPerAvatar, gTab, payload.focusPlayerId(),
+        int gTab = isPerAvatar ? 0 : Math.max(0, Math.min(4, payload.focusTab()));
+        var screen = new AngelConfigScreen(parent, false, isPerAvatar, gTab, payload.focusPlayerId(),
                 common, global, tel, ov, models);
+        screen.network = AngelNetwork.GSON.fromJson(payload.networkJson(), NetworkConfig.class);
+        screen.listenerStatus = payload.listenerStatus();
+        screen.connectedIds = List.of(payload.connectedIds().split(","));
+        return screen;
     }
 
     private AngelConfigScreen(Screen parent, boolean offlinePreview, boolean perAvatarMode, int globalTab,
@@ -143,13 +149,16 @@ public final class AngelConfigScreen extends Screen {
         List<ModelEntry> models = AngelNetwork.GSON.fromJson(payload.modelsJson(), MODEL_LIST_TYPE);
         if (models != null) this.modelsList = new ArrayList<>(models);
 
+        network = AngelNetwork.GSON.fromJson(payload.networkJson(), NetworkConfig.class);
+        listenerStatus = payload.listenerStatus();
+        connectedIds = List.of(payload.connectedIds().split(","));
         boolean nextPerAvatar = payload.focusTab() == 4 && payload.focusPlayerId() != null && !payload.focusPlayerId().isEmpty();
         if (nextPerAvatar != this.perAvatarMode) {
             this.scrollY = 0;
         }
         this.perAvatarMode = nextPerAvatar;
         if (!nextPerAvatar) {
-            this.globalTab = Math.max(0, Math.min(3, payload.focusTab()));
+            this.globalTab = Math.max(0, Math.min(4, payload.focusTab()));
         }
         if (payload.focusPlayerId() != null && !payload.focusPlayerId().isEmpty()) {
             this.focusPlayerId = payload.focusPlayerId();
@@ -218,17 +227,11 @@ public final class AngelConfigScreen extends Screen {
                 statusBanner = "§e已恢复继承全局默认...";
             }).bounds(panelLeft + 132, this.height - 26, 126, 20).build());
         } else {
-            // 纯全局配置模式：仅显示 4 个全局配置文件 Tab
             listTop = 46;
-            String[] tabNames = {
-                    "通用 (common)",
-                    "行为 (behavior)",
-                    "采集 (telemetry)",
-                    "假人列表 (" + modelsList.size() + ")"
-            };
+            String[] tabNames = {"通用", "行为", "采集", "假人列表", "网络"};
             int gap = 4;
-            int tabW = (panelWidth - gap * 3) / 4;
-            for (int i = 0; i < 4; i++) {
+            int tabW = (panelWidth - gap * 4) / 5;
+            for (int i = 0; i < tabNames.length; i++) {
                 final int idx = i;
                 String label = (globalTab == i ? "§e[" + tabNames[i] + "]" : tabNames[i]);
                 this.addRenderableWidget(Button.builder(Component.literal(label), b -> {
@@ -244,6 +247,7 @@ public final class AngelConfigScreen extends Screen {
                 case 0 -> buildGlobalCommonScrollList(panelLeft, panelWidth - 10);
                 case 1 -> buildGlobalBehaviorScrollList(panelLeft, panelWidth - 10);
                 case 2 -> buildGlobalTelemetryScrollList(panelLeft, panelWidth - 10);
+                case 4 -> initNetworkTab(panelLeft, panelWidth - 10);
                 case 3 -> initModelsTab(panelLeft, listTop + 2, panelWidth);
             }
         }
@@ -743,6 +747,74 @@ public final class AngelConfigScreen extends Screen {
 
     // ==================== 全局 Tab 3：models.yml（假人管理） ====================
 
+    private EditBox networkField(int left, int y, int w, String label, String value) {
+        scrollTexts.add(new ScrollText(left, y + 4, label, 0xFFE8E8E8, false));
+        EditBox box = new EditBox(this.font, left + 118, listTop + y, w - 118, 16, Component.literal(label));
+        box.setMaxLength(256);
+        box.setValue(value);
+        addScrollWidget(box, y);
+        return box;
+    }
+
+    private void initNetworkTab(int left, int w) {
+        int y = addSectionHeader(left, 0, w, "Bot → Mod · " + listenerStatus);
+        boolean[] enabled = {network.enabled()};
+        boolean[] local = {network.host().equals(ModelEntry.LOCAL)};
+        var toggle = Button.builder(Component.empty(), button -> {
+            enabled[0] = !enabled[0];
+            button.setMessage(Component.literal(enabled[0] ? "监听服务 §a开" : "监听服务 §c关"));
+        }).bounds(left, listTop + y, w, 18).build();
+        toggle.setMessage(Component.literal(enabled[0] ? "监听服务 §a开" : "监听服务 §c关"));
+        addScrollWidget(toggle, y);
+        y += 21;
+        Button[] hosts = new Button[2];
+        Runnable update = () -> {
+            hosts[0].setMessage(Component.literal((local[0] ? "§a● " : "○ ") + "本地 (127.0.0.1)"));
+            hosts[1].setMessage(Component.literal((local[0] ? "○ " : "§a● ") + "无限制 (0.0.0.0)"));
+        };
+        for (int i = 0; i < 2; i++) {
+            boolean loopback = i == 0;
+            hosts[i] = Button.builder(Component.empty(), btn -> {
+                local[0] = loopback;
+                update.run();
+            }).tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(loopback
+                    ? "仅本机或同机反代可访问" : "供局域网或其他主机反代使用，勿直接把明文端口映射到公网")))
+                    .bounds(left + i * (w / 2), listTop + y, w / 2 - 1, 18).build();
+            addScrollWidget(hosts[i], y);
+        }
+        update.run();
+        var port = networkField(left, y += 22, w, "监听端口", "" + network.port());
+        String[] token = {network.serverToken()};
+        scrollTexts.add(new ScrollText(left, y += 24, "Server Token", 0xFFE8E8E8, false));
+        addScrollWidget(Button.builder(Component.literal("复制"), btn -> {
+            this.minecraft.keyboardHandler.setClipboard(token[0]);
+            statusBanner = "§a已复制 Server Token";
+        }).bounds(left + 118, listTop + y, 62, 18).build(), y);
+        addScrollWidget(Button.builder(Component.literal("重新生成"), btn -> {
+            token[0] = NetworkConfig.generateToken();
+            statusBanner = "§e保存后旧 Token 将失效，请复制新值并更新插件";
+        }).bounds(left + 184, listTop + y, 86, 18).build(), y);
+        var beat = networkField(left, y += 24, w, "心跳间隔（秒）", "" + network.heartbeat());
+        var timeout = networkField(left, y += 21, w, "超时（秒）", "" + network.timeout());
+        var retry = networkField(left, y += 21, w, "重连间隔（秒）", "" + network.retry());
+        var max = networkField(left, y += 21, w, "最大退避（秒）", "" + network.maxRetry());
+        contentHeight = y + 24;
+        addRenderableWidget(Button.builder(Component.literal("保存网络配置"), btn -> {
+            try {
+                var next = new NetworkConfig(enabled[0], local[0] ? ModelEntry.LOCAL : ModelEntry.ALL_INTERFACES,
+                        Integer.parseInt(port.getValue()), token[0], Integer.parseInt(beat.getValue()),
+                        Integer.parseInt(timeout.getValue()), Integer.parseInt(retry.getValue()), Integer.parseInt(max.getValue()));
+                ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
+                        AngelNetwork.SaveConfigPayload.KIND_NETWORK, "", AngelNetwork.GSON.toJson(next)));
+            } catch (IllegalArgumentException invalid) {
+                statusBanner = "§c请检查端口和间隔，超时应大于心跳，最大退避应不小于重连间隔";
+            }
+        }).bounds(left, this.height - 26, 108, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("刷新状态"), btn ->
+                ClientPacketDistributor.sendToServer(new AngelNetwork.RequestConfigPayload(4, "")))
+                .bounds(left + 112, this.height - 26, 80, 20).build());
+    }
+
     private void initModelsTab(int left, int y, int w) {
         contentHeight = 0;
         int listW = 114;
@@ -781,22 +853,13 @@ public final class AngelConfigScreen extends Screen {
         boxAstrbotId = addLabeledBox(boxX, y + 90, boxW, "BotID");
         boxAstrbotToken = addLabeledBox(boxX, y + 108, boxW, "Token");
 
-        // 监听范围与出站地址共用一行，切换时保留隐藏的地址草稿。
-        int half = formW / 2;
-        localHostButton = this.addRenderableWidget(Button.builder(Component.empty(),
-                button -> selectHost(ModelEntry.LOCAL))
-                .tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
-                        "仅限本机连接，适合同机反向代理。")))
-                .bounds(formX, y + 72, half - 1, 16).build());
-        allHostsButton = this.addRenderableWidget(Button.builder(Component.empty(),
-                button -> selectHost(ModelEntry.ALL_INTERFACES))
-                .tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
-                        "监听全部 IPv4 接口，适合局域网直连或软路由、NAS 反代。请勿把明文 WS 端口直接映射到公网。")))
-                .bounds(formX + half, y + 72, formW - half, 16).build());
-
+        boxPlayerId.setResponder(value -> validateDraft());
+        boxAstrbotId.setResponder(value -> validateDraft());
         boxAstrbotUrl.setMaxLength(2048);
+        boxAstrbotToken.setMaxLength(256);
         boxAstrbotUrl.setResponder(value -> {
             if (mode.inbound()) return;
+            validateDraft();
             String url = ModelEntry.Mode.normalizePaste(value);
             if (!url.equals(value.trim())) {
                 boxAstrbotUrl.setValue(url);
@@ -810,10 +873,9 @@ public final class AngelConfigScreen extends Screen {
             String hint = switch (choice) {
                 case MOD_TO_BOT_WS -> "Mod → Bot WS · 适合局域网或内网直连。";
                 case MOD_TO_BOT_WSS -> "Mod → Bot WSS · Bot 部署在公网时，模组通过 TLS 直连。";
-                case BOT_TO_MOD -> "Bot → Mod · 仅提供本地或内网明文 WS，公网 WSS 需由外部反代终止 TLS。当前仅保存配置。";
+                case BOT_TO_MOD -> "Bot → Mod · 仅提供本地或内网明文 WS，公网 WSS 需由外部反代终止 TLS。接入路径按 Player ID 选择假人。";
             };
             modeButtons[choice.ordinal()] = this.addRenderableWidget(Button.builder(Component.empty(), button -> {
-                rememberToken();
                 showMode(choice);
             }).tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(hint)))
                     .bounds(formX + buttonW * choice.ordinal(), y + 127, buttonW - 1, 17).build());
@@ -831,15 +893,15 @@ public final class AngelConfigScreen extends Screen {
                 statusBanner = "§cPlayerID 不能为空！";
                 return;
             }
-            rememberToken();
             ModelEntry entry = new ModelEntry(
                     boxDisplayName.getValue().trim().isEmpty() ? pid : boxDisplayName.getValue().trim(),
                     pid, boxYsmModel.getValue().trim(), boxSkin2d.getValue().trim(),
-                    boxAstrbotUrl.getValue().trim(), boxAstrbotId.getValue().trim(), botToken, mode, serverToken, listenHost
+                    boxAstrbotUrl.getValue().trim(), boxAstrbotId.getValue().trim(), boxAstrbotToken.getValue().trim(), mode
             );
+            if (!validateDraft()) return;
             focusPlayerId = pid;
             ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
-                    AngelNetwork.SaveConfigPayload.KIND_MODEL_SAVE, pid, AngelNetwork.GSON.toJson(entry)));
+                    AngelNetwork.SaveConfigPayload.KIND_MODEL_SAVE, originalId, AngelNetwork.GSON.toJson(entry)));
             statusBanner = "§e正在保存 " + entry.displayName() + " 的配置...";
         }).bounds(left, this.height - 26, 52, 20).build());
 
@@ -870,15 +932,15 @@ public final class AngelConfigScreen extends Screen {
                 statusBanner = "§cPlayerID 不能为空！";
                 return;
             }
-            rememberToken();
             ModelEntry entry = new ModelEntry(
                     boxDisplayName.getValue().trim().isEmpty() ? pid : boxDisplayName.getValue().trim(),
                     pid, boxYsmModel.getValue().trim(), boxSkin2d.getValue().trim(),
-                    boxAstrbotUrl.getValue().trim(), boxAstrbotId.getValue().trim(), botToken, mode, serverToken, listenHost
+                    boxAstrbotUrl.getValue().trim(), boxAstrbotId.getValue().trim(), boxAstrbotToken.getValue().trim(), mode
             );
+            if (!validateDraft()) return;
             focusPlayerId = pid;
             ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
-                    AngelNetwork.SaveConfigPayload.KIND_MODEL_REFRESH_SKIN, pid, AngelNetwork.GSON.toJson(entry)));
+                    AngelNetwork.SaveConfigPayload.KIND_MODEL_REFRESH_SKIN, originalId, AngelNetwork.GSON.toJson(entry)));
             statusBanner = "§d正在刷新假人 " + pid + " 的皮肤...";
         }).bounds(left + 165, this.height - 26, 52, 20).build());
 
@@ -1006,29 +1068,27 @@ public final class AngelConfigScreen extends Screen {
 
     private void fillModelBoxes(ModelEntry m) {
         if (boxDisplayName == null) return;
+        editingModel = false;
+        originalId = selectedModelIdx < 0 ? "" : m.playerId();
         boxDisplayName.setValue(m.displayName());
         boxPlayerId.setValue(m.playerId());
         boxYsmModel.setValue(m.ysmModelName());
         boxSkin2d.setValue(m.skinId());
-        selectHost(m.listenHost());
         mode = m.connectionMode();
         boxAstrbotUrl.setValue(m.astrbotUrl());
         boxAstrbotId.setValue(m.astrbotId());
-        botToken = m.astrbotToken();
-        serverToken = m.serverToken();
+        boxAstrbotToken.setValue(m.astrbotToken());
         showMode(m.connectionMode());
+        editingModel = true;
     }
 
-    private void rememberToken() {
-        if (mode.inbound()) serverToken = boxAstrbotToken.getValue().trim();
-        else botToken = boxAstrbotToken.getValue().trim();
-    }
-
-    private void selectHost(String host) {
-        listenHost = host;
-        boolean local = ModelEntry.LOCAL.equals(host);
-        localHostButton.setMessage(Component.literal((local ? "§a● " : "○ ") + "本地 (127.0.0.1)"));
-        allHostsButton.setMessage(Component.literal((local ? "○ " : "§a● ") + "无限制 (0.0.0.0)"));
+    private boolean validateDraft() {
+        if (!editingModel) return true;
+        var entry = new ModelEntry("", boxPlayerId.getValue().trim(), "", "",
+                boxAstrbotUrl.getValue(), boxAstrbotId.getValue(), "", mode);
+        String error = AvatarConfig.validateBinding(modelsList, originalId, entry);
+        statusBanner = error == null ? "" : "§c" + error;
+        return error == null;
     }
 
     private void selectProtocol(ModelEntry.Mode choice) {
@@ -1045,11 +1105,11 @@ public final class AngelConfigScreen extends Screen {
 
     private void showMode(ModelEntry.Mode choice) {
         selectProtocol(choice);
-        boxAstrbotToken.setValue(mode.inbound() ? serverToken : botToken);
+        boxAstrbotToken.visible = !mode.inbound();
+        if (mode.inbound()) setFocused(boxAstrbotId);
         boxAstrbotUrl.visible = !mode.inbound();
-        localHostButton.visible = allHostsButton.visible = mode.inbound();
         if (!mode.inbound()) boxAstrbotUrl.setValue(mode.editorAddress(boxAstrbotUrl.getValue()));
-        statusBanner = mode.inbound() ? "§eBot → Mod 仅保存配置，暂未开放监听" : "";
+        validateDraft();
     }
 
     private static String accessLabel(String access) {
@@ -1216,7 +1276,11 @@ public final class AngelConfigScreen extends Screen {
             }
         } else if (!perAvatarMode && globalTab == 3) {
             int formX = panelLeft + 124;
-            String[] labels = {"显示名", "PlayerID", "3D模型名", "2D皮肤名", mode.inbound() ? "" : "Bot 地址", "BotID", mode.inbound() ? "Server Token" : "Bot Token"};
+            String[] labels = {"显示名", "PlayerID", "3D模型名", "2D皮肤名", mode.inbound() ? "" : "Bot 地址", "BotID", mode.inbound() ? "" : "Bot Token"};
+            if (mode.inbound()) {
+                graphics.text(this.font, listenerStatus + (connectedIds.contains(boxPlayerId.getValue().trim()) ? " · 已连接" : " · 未连接"), formX, listTop + 78, 0xFF92D6FA, false);
+                graphics.text(this.font, "/avatar/" + boxPlayerId.getValue().trim(), formX, listTop + 114, 0xFF92D6FA, false);
+            }
             for (int i = 0; i < labels.length; i++) {
                 graphics.text(this.font, labels[i], formX, listTop + 6 + i * 18, 0xFFE0E0E0, false);
             }

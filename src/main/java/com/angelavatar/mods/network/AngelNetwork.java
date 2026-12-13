@@ -82,7 +82,7 @@ public final class AngelNetwork {
             String globalBehaviorJson,
             String telemetryJson,
             String overrideJson,
-            String modelsJson
+            String modelsJson, String networkJson, String listenerStatus, String connectedIds
     ) implements CustomPacketPayload {
 
         public static final Type<ConfigSnapshotPayload> TYPE =
@@ -99,6 +99,9 @@ public final class AngelNetwork {
                             buf.writeUtf(p.telemetryJson(), 65536);
                             buf.writeUtf(p.overrideJson(), 65536);
                             buf.writeUtf(p.modelsJson(), 65536);
+                            buf.writeUtf(p.networkJson(), 65536);
+                            buf.writeUtf(p.listenerStatus(), 512);
+                            buf.writeUtf(p.connectedIds(), 65536);
                         },
                         buf -> new ConfigSnapshotPayload(
                                 buf.readBoolean(),
@@ -108,7 +111,7 @@ public final class AngelNetwork {
                                 buf.readUtf(65536),
                                 buf.readUtf(65536),
                                 buf.readUtf(65536),
-                                buf.readUtf(65536)
+                                buf.readUtf(65536), buf.readUtf(65536), buf.readUtf(512), buf.readUtf(65536)
                         )
                 );
 
@@ -142,6 +145,7 @@ public final class AngelNetwork {
 
     public record SaveConfigPayload(String kind, String targetPlayerId, String jsonPayload) implements CustomPacketPayload {
 
+        public static final String KIND_NETWORK = "network";
         public static final String KIND_COMMON = "common";
         public static final String KIND_GLOBAL = "global";
         public static final String KIND_TELEMETRY = "telemetry";
@@ -293,7 +297,7 @@ public final class AngelNetwork {
     // ==================== 注册与路由 ====================
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("1");
+        PayloadRegistrar registrar = event.registrar("2");
         registrar.playToClient(
                 ConfigSnapshotPayload.TYPE,
                 ConfigSnapshotPayload.STREAM_CODEC,
@@ -366,7 +370,9 @@ public final class AngelNetwork {
                 GSON.toJson(AvatarConfig.behavior),
                 GSON.toJson(AvatarConfig.telemetry.toSnapshotDto()),
                 GSON.toJson(ov),
-                GSON.toJson(AvatarConfig.models)
+                GSON.toJson(AvatarConfig.models), GSON.toJson(AvatarConfig.network), BridgeManager.listenerStatus(),
+                AvatarConfig.models.stream().filter(m -> BridgeManager.isConnected(m.playerId()))
+                        .map(ModelEntry::playerId).collect(java.util.stream.Collectors.joining(","))
         );
         PacketDistributor.sendToPlayer(player, payload);
     }
@@ -455,6 +461,25 @@ public final class AngelNetwork {
         });
     }
 
+    private static boolean saveModel(ServerPlayer sp, String original, ModelEntry entry) {
+        var list = new ArrayList<>(AvatarConfig.models);
+        String error = AvatarConfig.validateBinding(list, original, entry);
+        var old = original.isEmpty() ? null : AvatarConfig.findByPlayerId(original);
+        if (!original.isEmpty() && old == null) error = "原假人已不存在，请刷新";
+        if (old != null && !original.equals(entry.playerId())
+                && com.angelavatar.mods.entity.AvatarManager.findByPlayerId(original).isPresent())
+            error = "请先下线假人再修改 Player ID";
+        if (error != null) {
+            sp.sendSystemMessage(Component.literal("§c" + error));
+            return false;
+        }
+        if (old == null) list.add(entry);
+        else list.set(list.indexOf(old), entry);
+        AvatarConfig.saveModels(list);
+        BridgeManager.reload();
+        return true;
+    }
+
     private static void handleSaveConfigServer(SaveConfigPayload payload, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof ServerPlayer sp)) {
@@ -467,6 +492,17 @@ public final class AngelNetwork {
             MinecraftServer server = sp.level().getServer();
             try {
                 switch (payload.kind()) {
+                    case SaveConfigPayload.KIND_NETWORK -> {
+                        var next = GSON.fromJson(payload.jsonPayload(), com.angelavatar.mods.config.NetworkConfig.class);
+                        if (next == null) return;
+                        try {
+                            AvatarConfig.saveNetwork(next);
+                            BridgeManager.reload();
+                            sendSnapshotTo(sp, 4, "");
+                        } catch (java.io.IOException error) {
+                            sp.sendSystemMessage(Component.literal("§c无法写入 network.yml"));
+                        }
+                    }
                     case SaveConfigPayload.KIND_COMMON -> {
                         com.angelavatar.mods.config.ModSettings next =
                                 GSON.fromJson(payload.jsonPayload(), com.angelavatar.mods.config.ModSettings.class);
@@ -512,24 +548,10 @@ public final class AngelNetwork {
                             sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 保存失败：player_id 不能为空。"));
                             return;
                         }
-                        List<ModelEntry> list = new ArrayList<>(AvatarConfig.models);
-                        int existingIdx = -1;
-                        for (int i = 0; i < list.size(); i++) {
-                            if (list.get(i).playerId().equals(entry.playerId())) {
-                                existingIdx = i;
-                                break;
-                            }
-                        }
-                        if (existingIdx >= 0) {
-                            list.set(existingIdx, entry);
-                        } else {
-                            list.add(entry);
-                        }
-                        AvatarConfig.saveModels(list);
+                        if (!saveModel(sp, payload.targetPlayerId(), entry)) return;
                         boolean bringOnline = SaveConfigPayload.KIND_MODEL_UPSERT.equals(payload.kind());
                         if (bringOnline && server != null) {
                             FakeAvatarSpawner.spawn(server, List.of(entry), AvatarConfig.settings.healthLimit());
-                            BridgeManager.restartOne(server, entry, "1.1.0");
                         }
                         sp.sendSystemMessage(Component.literal(bringOnline
                                 ? "§a[AngelAvatar] 假人 " + entry.displayName() + " (" + entry.playerId() + ") 已保存并即时生效。"
@@ -547,7 +569,6 @@ public final class AngelNetwork {
                         }
                         if (server != null) {
                             FakeAvatarSpawner.spawn(server, List.of(entry), AvatarConfig.settings.healthLimit());
-                            BridgeManager.restartOne(server, entry, "1.1.0");
                         }
                         sp.sendSystemMessage(Component.literal("§b[AngelAvatar] 假人 " + entry.displayName() + " (" + pid + ") 正在上线。"));
                         sendSnapshotTo(sp, 3, pid);
@@ -558,20 +579,7 @@ public final class AngelNetwork {
                                 ? GSON.fromJson(payload.jsonPayload(), ModelEntry.class) : null;
                         if (parsed != null && parsed.playerId() != null && !parsed.playerId().isBlank()) {
                             pid = parsed.playerId();
-                            List<ModelEntry> list = new ArrayList<>(AvatarConfig.models);
-                            int existingIdx = -1;
-                            for (int i = 0; i < list.size(); i++) {
-                                if (list.get(i).playerId().equals(pid)) {
-                                    existingIdx = i;
-                                    break;
-                                }
-                            }
-                            if (existingIdx >= 0) {
-                                list.set(existingIdx, parsed);
-                            } else {
-                                list.add(parsed);
-                            }
-                            AvatarConfig.saveModels(list);
+                            if (!saveModel(sp, payload.targetPlayerId(), parsed)) return;
                         }
                         final String targetPid = pid;
                         ModelEntry entry = AvatarConfig.models.stream()

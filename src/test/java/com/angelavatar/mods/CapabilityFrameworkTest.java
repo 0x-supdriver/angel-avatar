@@ -621,7 +621,6 @@ public final class CapabilityFrameworkTest {
                 "二号", "a2", "default", "", "wss://example.org/path", "bot_2", "");
         assertEq("", legacy.astrbotToken(), "未配置时不回退全局 Token");
         assertEq("MOD_TO_BOT_WSS", legacy.connectionMode().name(), "旧地址保留 WSS");
-        assertEq("127.0.0.1", legacy.listenHost(), "旧配置仅监听回环");
         var ws = com.angelavatar.mods.config.ModelEntry.Mode.MOD_TO_BOT_WS;
         var wss = legacy.connectionMode();
         assertEq("ws://", ws.editorAddress(""), "空白预填 WS");
@@ -739,6 +738,10 @@ public final class CapabilityFrameworkTest {
                 com.angelavatar.mods.config.AvatarConfig.load(tmp);
                 assertEq(0, com.angelavatar.mods.config.AvatarConfig.models.size(), "首次加载默认 models 应为空列表");
 
+                var network = com.angelavatar.mods.config.AvatarConfig.network;
+                assertTrue(network.enabled() && network.port() == 6200 && network.host().equals("127.0.0.1")
+                        && !network.serverToken().isEmpty(), "首次自动生成全局回环监听配置");
+
                 // 2. 保存并重载 common.yml
                 var common = new com.angelavatar.mods.config.ModSettings(40, false, true, 15, true, true);
                 com.angelavatar.mods.config.AvatarConfig.saveCommon(common);
@@ -762,7 +765,14 @@ public final class CapabilityFrameworkTest {
                 com.angelavatar.mods.config.AvatarConfig.saveTelemetry(tel);
 
                 // 5. 保存并重载 models.yml
-                var m1 = new com.angelavatar.mods.config.ModelEntry("测试机", "bot_001", "default", "Notch", "ws://127.0.0.1:6199", "b1", "t1", com.angelavatar.mods.config.ModelEntry.Mode.BOT_TO_MOD, "t2", "0.0.0.0");
+                var m1 = new com.angelavatar.mods.config.ModelEntry("测试机", "bot_001", "default", "Notch", "ws://127.0.0.1:6199", "b1", "t1", com.angelavatar.mods.config.ModelEntry.Mode.BOT_TO_MOD);
+                var m2 = new com.angelavatar.mods.config.ModelEntry("另一个", "bot_002", "default", "", "", "b1",
+                        "", com.angelavatar.mods.config.ModelEntry.Mode.BOT_TO_MOD);
+                assertEq(null, com.angelavatar.mods.config.AvatarConfig.validateBinding(List.of(m1), "", m2), "B2M 可重复 Bot ID");
+                assertTrue(com.angelavatar.mods.config.AvatarConfig.validateBinding(List.of(m1), "", m1) != null,
+                        "新增同名记录不可覆盖");
+                assertEq(null, com.angelavatar.mods.config.AvatarConfig.validateBinding(List.of(m1), "bot_001", m1),
+                        "编辑自身允许保留 Player ID");
                 com.angelavatar.mods.config.AvatarConfig.saveModels(List.of(m1));
 
                 // 6. 保存单实例稀疏覆盖（覆写权限、翻箱开关、A* 扩展数与待机最小间隔）
@@ -782,7 +792,8 @@ public final class CapabilityFrameworkTest {
                 com.angelavatar.mods.config.AvatarConfig.load(tmp);
                 assertEq(40, com.angelavatar.mods.config.AvatarConfig.settings.healthLimit(), "common healthLimit 往返");
                 assertEq(false, com.angelavatar.mods.config.AvatarConfig.settings.enablePvp(), "common enablePvp 往返");
-                assertEq(m1, com.angelavatar.mods.config.AvatarConfig.models.get(0), "模式和两个独立 Token 往返");
+                assertEq(network, com.angelavatar.mods.config.AvatarConfig.network, "重载不能轮换 Server Token");
+                assertEq(m1, com.angelavatar.mods.config.AvatarConfig.models.get(0), "模式和实例 Token 往返");
 
                 assertEq(com.angelavatar.mods.config.BehaviorConfig.INV_READ_ONLY,
                         com.angelavatar.mods.config.AvatarConfig.behavior.playerInventoryAccess(), "behavior 背包权限往返");
@@ -813,6 +824,14 @@ public final class CapabilityFrameworkTest {
                 assertEq(120.0D, eff.killAuraSpinSpeed(), "单实例覆写杀戮光环转速应生效");
                 assertEq(1, eff.killAuraClickIntervalTicks(), "单实例覆写杀戮光环间隔应生效");
                 assertEq(0.3D, eff.killAuraDamageScale(), "单实例覆写杀戮光环伤害倍率应生效");
+
+                var modelsPath = tmp.resolve("angelavatar/models.yml");
+                var savedYaml = java.nio.file.Files.readString(modelsPath);
+                var duplicate = savedYaml.substring(savedYaml.indexOf("  - display_name:"));
+                java.nio.file.Files.writeString(modelsPath, savedYaml.replace("bot_001", "conflict") +
+                        duplicate.replace("bot_001", "conflict"));
+                com.angelavatar.mods.config.AvatarConfig.load(tmp);
+                assertEq(List.of(m1), com.angelavatar.mods.config.AvatarConfig.models, "冲突重载不能覆盖原配置");
 
                 // 清空覆盖后自动移除条目并完全恢复继承全局
                 com.angelavatar.mods.config.AvatarConfig.saveOverride("bot_001", new com.angelavatar.mods.config.AvatarBehaviorOverride());

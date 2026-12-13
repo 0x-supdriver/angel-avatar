@@ -1,4 +1,4 @@
-package com.angelavatar.mods.bridge;
+package com.angelavatar.mods.bridge.telemetry;
 
 import java.util.function.Predicate;
 

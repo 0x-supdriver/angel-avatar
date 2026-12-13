@@ -3,6 +3,12 @@ package com.angelavatar.mods.bridge;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.net.http.HttpClient;
+import java.util.concurrent.*;
+import com.angelavatar.mods.bridge.session.BridgeSession;
+import com.angelavatar.mods.bridge.transport.BridgeListener;
+import com.angelavatar.mods.bridge.telemetry.*;
+import com.angelavatar.mods.config.NetworkConfig;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.slf4j.Logger;
@@ -12,121 +18,154 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.server.MinecraftServer;
 
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
-import com.angelavatar.mods.capability.Capability;
 import com.angelavatar.mods.capability.CapabilityResult;
 import com.angelavatar.mods.capability.CapabilitySet;
-import com.angelavatar.mods.capability.CompletedTask;
 import com.angelavatar.mods.config.AvatarConfig;
 import com.angelavatar.mods.config.ModelEntry;
 import com.angelavatar.mods.entity.AngelFakePlayer;
 import com.angelavatar.mods.entity.AvatarManager;
 
-/**
- * 服务端 AstrBot WS 桥接管理器（按 {@code player_id} 管理 {@link AvatarBridgeClient} 生命周期）。
- */
+/** 业务层唯一门面。会话表由服务端主线程维护，Netty 只按 player_id 查找。 */
 public final class BridgeManager {
-
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final Map<String, AvatarBridgeClient> CLIENTS = new ConcurrentHashMap<>();
+    private static final Map<String, BridgeSession> sessions = new ConcurrentHashMap<>();
+    private static final Map<String, TelemetryAdapter> adapters = new java.util.HashMap<>();
+    private static final List<SessionListener> listeners = new CopyOnWriteArrayList<>();
+    private static ActionHandler actionHandler = BridgeManager::executeIncomingTasks;
+    private static QueryHandler queryHandler = TelemetryCollectors::handleQuery;
+    private static ScheduledThreadPoolExecutor workers;
+    private static HttpClient http;
+    private static BridgeListener listener;
+    private static NetworkConfig applied;
+    private static MinecraftServer server;
+    private static String version;
 
-    private BridgeManager() {
+    private BridgeManager() {}
+
+    public static void registerActionHandler(ActionHandler handler) { actionHandler = java.util.Objects.requireNonNull(handler); }
+    public static void registerQueryHandler(QueryHandler handler) { queryHandler = java.util.Objects.requireNonNull(handler); }
+    public static void registerSessionListener(SessionListener handler) { listeners.add(handler); }
+
+    public static void startAll(MinecraftServer mc, String modVersion) {
+        if (workers != null) stopAll();
+        server = mc;
+        version = modVersion;
+        workers = new ScheduledThreadPoolExecutor(4, Thread.ofPlatform().daemon().name("avatar-network-", 0).factory());
+        workers.setRemoveOnCancelPolicy(true);
+        http = HttpClient.newBuilder().executor(workers).build();
+        listener = new BridgeListener(sessions::get);
+        reload();
     }
 
-    /** 为所有配置了 {@code astrbot_url} 与 {@code astrbot_id} 的假人启动 WS 客户端。 */
-    public static void startAll(MinecraftServer server, List<ModelEntry> models, String modVersion) {
-        stopAll();
-        for (ModelEntry model : models) {
-            startOne(server, model, modVersion);
-        }
-    }
+    public static String listenerStatus() { return listener == null ? "未启动" : listener.status(); }
 
-    /**
-     * 重启单个假人的 WS 客户端，不影响其它假人。
-     *
-     * <p>「保存并上线 / 上线」只针对一个条目，必须走这里；{@link #startAll} 会先停掉全部连接，
-     * 用它会导致其它假人的桥接被连坐断开。
-     */
-    public static void restartOne(MinecraftServer server, ModelEntry model, String modVersion) {
-        if (model == null) {
-            return;
-        }
-        AvatarBridgeClient old = CLIENTS.remove(model.playerId());
-        if (old != null) {
-            old.stop();
-        }
-        startOne(server, model, modVersion);
-    }
-
-    /** 为单个假人建立并启动 WS 客户端（不触碰其它假人的连接）。 */
-    private static void startOne(MinecraftServer server, ModelEntry model, String modVersion) {
-        if (model.connectionMode().inbound()) {
-            LOGGER.warn("假人 {} 已配置 Bot → Mod，当前版本暂未开放监听", model.playerId());
-            return;
-        }
-        if (model.astrbotUrl().isEmpty() || model.astrbotId().isEmpty()) {
-            return;
-        }
-        String mcVersion = server.getServerVersion();
-        String token = model.astrbotToken();
-        String playerId = model.playerId();
-
-        AvatarBridgeClient client = new AvatarBridgeClient(
-                playerId,
-                model.astrbotId(),
-                model.astrbotUrl(),
-                token,
-                mcVersion,
-                modVersion,
-                () -> supplyOnServerThread(server, () -> AvatarManager.findByPlayerId(playerId)
-                        .map(p -> p.getCapabilitySet().exportEnabledJsonSchema())
-                        .orElse(null)),
-                () -> supplyOnServerThread(server, () -> AvatarManager.findByPlayerId(playerId)
-                        .map(p -> p.getCapabilitySet().exportRuntimeStateForModel(p.level().getGameTime(), true))
-                        .orElse(null)),
-                tasks -> server.execute(() -> executeIncomingTasks(playerId, tasks))
-        );
-        client.setQueryHandler((pid, target, params) -> {
-            Map<String, Object> res = supplyOnServerThread(server,
-                    () -> TelemetryCollectors.handleQuery(pid, target, params));
-            if (res == null) {
-                Map<String, Object> err = new java.util.LinkedHashMap<>();
-                err.put("ok", false);
-                err.put("error", "server_thread_timeout");
-                return err;
+    public static void reload() {
+        if (listener == null) return;
+        var next = AvatarConfig.network;
+        boolean rebind = applied == null || applied.enabled() != next.enabled() || applied.port() != next.port()
+                || !applied.host().equals(next.host()) || !applied.serverToken().equals(next.serverToken())
+                || listener.status().startsWith("绑定失败");
+        applied = next;
+        if (rebind) listener.configure(next);
+        for (var s : List.copyOf(sessions.values())) {
+            if (!s.model.equals(AvatarConfig.findByPlayerId(s.model.playerId()))) {
+                stopOne(s.model.playerId());
+                continue;
             }
-            return res;
-        });
-        client.setPluginPolicyConsumer(policy -> server.execute(() -> checkPluginPolicyConflicts(server, playerId, policy)));
-        // P07：断线即清空该假人的等待队列，避免重连后执行一堆过期指令
-        client.setDisconnectListener(() -> server.execute(() -> AvatarManager.findByPlayerId(playerId).ifPresent(p -> {
-            int cleared = p.getCapabilitySet().runtime().clearQueuedTasks();
-            if (cleared > 0) {
-                LOGGER.info("假人 {} 断线，已清空 {} 个排队任务。", playerId, cleared);
+            s.configure(next);
+            if (rebind && s.model.connectionMode().inbound()) s.reconnectNow();
+        }
+        for (var fake : AvatarManager.all()) ensureSession(fake.getPlayerId());
+    }
+
+    private static void ensureSession(String id) {
+        if (sessions.containsKey(id) || workers == null) return;
+        var model = AvatarConfig.findByPlayerId(id);
+        if (model == null || (!model.connectionMode().inbound() && model.astrbotUrl().isBlank())) return;
+        var events = new SessionListener() {
+            @Override public void onOnline(SessionView view) {
+                if (session(id).filter(view::equals).isEmpty()) return;
+                adapters.put(id, new TelemetryAdapter(view.generation()));
+                listeners.forEach(l -> l.onOnline(view));
             }
-        })));
-        CLIENTS.put(playerId, client);
-        client.start();
+            @Override public void onOffline(SessionView view) {
+                var adapter = adapters.get(id);
+                if (adapter == null || adapter.generation != view.generation()) return;
+                adapters.remove(id);
+                AvatarManager.findByPlayerId(id).ifPresent(p -> p.getCapabilitySet().runtime().clearQueuedTasks());
+                listeners.forEach(l -> l.onOffline(view));
+            }
+        };
+        var session = new BridgeSession(model, server.getServerVersion(), version, applied, server, workers, http,
+                actionHandler, queryHandler, events, policy -> checkPluginPolicyConflicts(server, id, policy));
+        sessions.put(id, session);
+        session.start();
+    }
+
+    public static void tick(AngelFakePlayer fake, long tick) {
+        String id = fake.getPlayerId();
+        ensureSession(id);
+        var s = sessions.get(id);
+        var adapter = adapters.get(id);
+        if (s != null && adapter != null && s.state() == SessionState.ONLINE && adapter.generation == s.view().generation()) {
+            adapter.tick(fake, tick);
+            s.flushStateReports(tick);
+        }
+    }
+
+    public static void markTeleported(String id) {
+        var adapter = adapters.get(id);
+        if (adapter != null) adapter.markTeleported();
+    }
+
+    public static void stopOne(String id) {
+        var old = sessions.remove(id);
+        if (old != null) old.stop();
     }
 
     public static void stopAll() {
-        for (AvatarBridgeClient client : CLIENTS.values()) {
-            client.stop();
-        }
-        CLIENTS.clear();
+        if (listener != null) listener.close();
+        listener = null;
+        for (String id : List.copyOf(sessions.keySet())) stopOne(id);
+        adapters.clear();
+        if (http != null) http.shutdownNow();
+        if (workers != null) workers.shutdownNow();
+        workers = null;
+        server = null;
+        applied = null;
+        listeners.clear();
+        actionHandler = BridgeManager::executeIncomingTasks;
+        queryHandler = TelemetryCollectors::handleQuery;
     }
 
-    public static Optional<AvatarBridgeClient> findClient(String playerId) {
-        return playerId == null ? Optional.empty() : Optional.ofNullable(CLIENTS.get(playerId));
+    public static Optional<SessionView> session(String id) {
+        return Optional.ofNullable(sessions.get(id)).map(BridgeSession::view);
     }
 
-    /** 能力启用/禁用状态变化时，主动向插件重新上报一次能力集。 */
-    public static void notifyCapabilitiesChanged(String playerId) {
-        findClient(playerId).ifPresent(client -> AvatarManager.findByPlayerId(playerId).ifPresent(player ->
-                client.sendStateReport("capabilities", "delta", player.getCapabilitySet().exportEnabledJsonSchema())));
+    public static boolean isConnected(String id) {
+        var s = sessions.get(id);
+        return s != null && s.state() == SessionState.ONLINE;
+    }
+
+    public static boolean reconnect(String id) {
+        var s = sessions.get(id);
+        if (s == null) return false;
+        s.reconnectNow();
+        return true;
+    }
+
+    public static boolean hasPendingState(String id, String kind) {
+        var s = sessions.get(id);
+        return s != null && s.hasPendingState(kind);
+    }
+
+    public static void notifyCapabilitiesChanged(String id) {
+        AvatarManager.findByPlayerId(id).ifPresent(player ->
+                sendStateReport(id, "capabilities", "delta", player.getCapabilitySet().exportEnabledJsonSchema()));
     }
 
     /** 在 MC 服务端主线程将插件下发的 {@code tasks} 依次路由至目标假人 {@link CapabilitySet}。 */
-    public static void executeIncomingTasks(String playerId, List<AvatarBridgeClient.IncomingTask> tasks) {
+    public static void executeIncomingTasks(String playerId, List<IncomingTask> tasks) {
         AngelFakePlayer player = AvatarManager.findByPlayerId(playerId).orElse(null);
         if (player == null) {
             LOGGER.warn("收到下发任务但假人 {} 当前不在线。", playerId);
@@ -135,7 +174,7 @@ public final class BridgeManager {
         CapabilitySet set = player.getCapabilitySet();
         AvatarRuntimeContext ctx = player.createRuntimeContext();
 
-        for (AvatarBridgeClient.IncomingTask incoming : tasks) {
+        for (IncomingTask incoming : tasks) {
             // P22：一律走实例私有指令集（CommandSet）解析，不允许按 registry 名字绕过白名单
             var resolved = set.commandSet().resolve(incoming.action());
             if (resolved.isEmpty()) {
@@ -150,21 +189,22 @@ public final class BridgeManager {
         }
     }
 
-    /** 供 {@link GameEventForwarder} 向所有已连接的假人客户端广播游戏事件（如聊天、玩家进出）。 */
-    public static void broadcastGameEvent(String eventName, Map<String, Object> data) {
-        for (AvatarBridgeClient client : CLIENTS.values()) {
-            client.sendGameEvent(eventName, data);
-        }
+    public static Map<String,SendResult> broadcastGameEvent(String name, Map<String,Object> data) {
+        Map<String,SendResult> results = new java.util.LinkedHashMap<>();
+        sessions.forEach((id,s) -> {
+            if (s.state() == SessionState.ONLINE) results.put(id, s.sendGameEvent(name, data));
+        });
+        return results;
     }
 
-    /** 向指定假人的桥接客户端发送事件（如受击、死亡）。 */
-    public static void sendGameEvent(String playerId, String eventName, Map<String, Object> data) {
-        findClient(playerId).ifPresent(client -> client.sendGameEvent(eventName, data));
+    public static SendResult sendGameEvent(String id, String name, Map<String,Object> data) {
+        var s = sessions.get(id);
+        return s == null ? SendResult.OFFLINE : s.sendGameEvent(name, data);
     }
 
-    /** 向指定假人的桥接客户端上报运行态/位置/生命。 */
-    public static void sendStateReport(String playerId, String kind, String reason, Map<String, Object> data) {
-        findClient(playerId).ifPresent(client -> client.sendStateReport(kind, reason, data));
+    public static SendResult sendStateReport(String id, String kind, String reason, Map<String,Object> data) {
+        var s = sessions.get(id);
+        return s == null ? SendResult.OFFLINE : s.sendStateReport(kind, reason, data);
     }
 
     /** 握手协商：对比插件侧 {@code plugin_policy} 与本地 {@code telemetry.yml}，存在覆盖/节流冲突时在游戏内播报警告。 */
@@ -188,26 +228,6 @@ public final class BridgeManager {
             if (!(p instanceof com.angelavatar.mods.entity.AngelFakePlayer)) {
                 p.sendSystemMessage(component);
             }
-        }
-    }
-
-    /** 将对 MC 服务端世界/实体/能力集的读取统一切换回主线程执行，避免跨线程并发风险。 */
-    private static <T> T supplyOnServerThread(MinecraftServer server, java.util.function.Supplier<T> supplier) {
-        if (server == null) {
-            return null;
-        }
-        if (server.isSameThread()) {
-            return supplier.get();
-        }
-        try {
-            return server.submit(supplier::get).get(2, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            LOGGER.warn("主线程状态采样被中断：{}", e.toString());
-            return null;
-        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
-            LOGGER.warn("主线程状态采样超时或失败：{}", e.toString());
-            return null;
         }
     }
 }

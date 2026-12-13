@@ -95,6 +95,7 @@ public final class FakeAvatarSpawner {
         AngelFakePlayer player = opt.get();
         AvatarStateStore.savePose(server, player);
         player.getCapabilitySet().runtime().stopAll(player.getCapabilitySet(), player.createRuntimeContext());
+        com.angelavatar.mods.bridge.BridgeManager.stopOne(playerId);
         AvatarManager.unregister(playerId);
         server.getPlayerList().remove(player);
         server.getPlayerList().broadcastSystemMessage(
@@ -195,6 +196,7 @@ public final class FakeAvatarSpawner {
         }
         // P08：熔断——同一假人 10 秒内重建超过 3 次说明"复活即死"死循环，停止重建并转人工
         if (respawnCircuitOpen(playerId)) {
+            com.angelavatar.mods.bridge.BridgeManager.stopOne(playerId);
             AvatarManager.unregister(playerId);
             server.getPlayerList().remove(deadPlayer);
             RESPAWN_TIMESTAMPS.remove(playerId);

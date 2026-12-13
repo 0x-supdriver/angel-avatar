@@ -1,4 +1,4 @@
-package com.angelavatar.mods.bridge;
+package com.angelavatar.mods.bridge.protocol;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

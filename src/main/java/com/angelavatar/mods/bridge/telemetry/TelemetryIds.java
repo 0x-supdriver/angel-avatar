@@ -1,4 +1,4 @@
-package com.angelavatar.mods.bridge;
+package com.angelavatar.mods.bridge.telemetry;
 
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;

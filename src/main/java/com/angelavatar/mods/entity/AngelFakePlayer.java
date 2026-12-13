@@ -402,8 +402,7 @@ public class AngelFakePlayer extends ServerPlayer {
     public ServerPlayer teleport(net.minecraft.world.level.portal.TeleportTransition transition) {
         ServerPlayer result = super.teleport(transition);
         if (result instanceof AngelFakePlayer moved) {
-            com.angelavatar.mods.bridge.BridgeManager.findClient(moved.getPlayerId())
-                    .ifPresent(com.angelavatar.mods.bridge.AvatarBridgeClient::markTeleported);
+            com.angelavatar.mods.bridge.BridgeManager.markTeleported(moved.getPlayerId());
         }
         if (result instanceof AngelFakePlayer fp && fp.isChangingDimension()) {
             fp.hasChangedDimension();

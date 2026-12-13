@@ -123,8 +123,6 @@ public final class AvatarConfig {
                 sb.append("    astrbot_url: ").append(yamlQuote(m.astrbotUrl())).append('\n');
                 sb.append("    astrbot_id: ").append(yamlQuote(m.astrbotId())).append('\n');
                 sb.append("    connection_mode: ").append(m.connectionMode().name()).append('\n');
-                sb.append("    listen_host: ").append(yamlQuote(m.listenHost())).append('\n');
-                sb.append("    server_token: ").append(yamlQuote(m.serverToken())).append('\n');
                 sb.append("    astrbot_token: ").append(yamlQuote(m.astrbotToken())).append('\n');
             }
         }
@@ -137,6 +135,13 @@ public final class AvatarConfig {
         }
     }
 
+    public static NetworkConfig network = NetworkConfig.disabled();
+
+    public static void saveNetwork(NetworkConfig next) throws java.io.IOException {
+        next.save(lastConfigDir.resolve("angelavatar/network.yml"));
+        network = next;
+    }
+
     private static String yamlQuote(String v) {
         if (v == null || v.isEmpty()) {
             return "\"\"";
@@ -147,9 +152,10 @@ public final class AvatarConfig {
 
     @SuppressWarnings("unchecked")
     public static void load(Path configDir) {
+        if (!configDir.equals(lastConfigDir)) models.clear();
         lastConfigDir = configDir;
-        models.clear();
         Path dir = configDir.resolve("angelavatar");
+        network = NetworkConfig.load(dir.resolve("network.yml"));
         SettingsRead settingsRead = readCommon(dir.resolve("common.yml"));
         settings = settingsRead.settings;
         telemetry = TelemetryConfig.loadOrCreate(dir.resolve("telemetry.yml"));
@@ -160,6 +166,7 @@ public final class AvatarConfig {
 
         Path modelsFile = dir.resolve("models.yml");
         if (!Files.isRegularFile(modelsFile)) {
+            models.clear();
             try {
                 Files.createDirectories(dir);
                 Files.writeString(modelsFile,
@@ -190,7 +197,8 @@ public final class AvatarConfig {
             return;
         }
 
-        Map<String, Boolean> seenBots = new LinkedHashMap<>();
+
+        var parsedModels = new ArrayList<ModelEntry>();
         for (Object item : list) {
             if (!(item instanceof Map<?, ?> rawEntry)) {
                 LOGGER.warn("跳过非映射的模型条目。");
@@ -201,14 +209,29 @@ public final class AvatarConfig {
             if (model == null) {
                 continue;
             }
-            if (!seenBots.containsKey(model.botKey())) {
-                seenBots.put(model.botKey(), Boolean.TRUE);
-                models.add(model);
-            } else {
-                LOGGER.warn("AstrBot（{}）已存在，跳过重复条目：{}", model.botKey(), model.displayName());
+            String error = validateBinding(parsedModels, "", model);
+            if (error != null) {
+                LOGGER.warn("假人 {} 配置冲突，{}，保留原有列表", model.playerId(), error);
+                return;
             }
+            parsedModels.add(model);
         }
+        models.clear();
+        models.addAll(parsedModels);
         LOGGER.info("已加载 {} 个假人模型配置。", models.size());
+    }
+
+    /** original 为空表示新增，编辑时只豁免原记录。 */
+    public static String validateBinding(List<ModelEntry> entries, String original, ModelEntry candidate) {
+        if (candidate.playerId() == null || !isValidPlayerId(candidate.playerId())) return "Player ID 需为 1–16 位英文、数字或下划线";
+        if (candidate.astrbotId().isBlank()) return "Bot ID 不能为空";
+        for (var other : entries) {
+            if (other.playerId().equals(original)) continue;
+            if (other.playerId().equalsIgnoreCase(candidate.playerId())) return "Player ID 已存在";
+            if (!candidate.connectionMode().inbound() && !other.connectionMode().inbound()
+                    && other.botKey().equals(candidate.botKey())) return "该 Bot 地址与 ID 已绑定";
+        }
+        return null;
     }
 
     public static ModelEntry findByPlayerId(String playerId) {
@@ -268,8 +291,7 @@ public final class AvatarConfig {
         String mode = str(entry.get("connection_mode"));
         try {
             return new ModelEntry(displayName, playerId, ysmModelName, skinId, astrbotUrl, astrbotId, astrbotToken,
-                    mode.isBlank() ? null : ModelEntry.Mode.parse(mode),
-                    str(entry.get("server_token")), str(entry.get("listen_host")));
+                    mode.isBlank() ? null : ModelEntry.Mode.parse(mode));
         } catch (IllegalArgumentException invalid) {
             LOGGER.warn("假人 {} 的 connection_mode 无效，跳过此项", playerId);
             return null;
@@ -277,7 +299,7 @@ public final class AvatarConfig {
     }
 
     /** player_id 用于派生 UUID 并作为名字，规则与离线用户名一致。 */
-    static boolean isValidPlayerId(String id) {
+    public static boolean isValidPlayerId(String id) {
         return !id.isEmpty() && id.length() <= 16
                 && id.chars().allMatch(c -> (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_');
     }

@@ -754,7 +754,7 @@ public final class WorldCapabilities {
         if (stack.isEmpty()) {
             return "empty";
         }
-        String id = com.angelavatar.mods.bridge.TelemetryIds.of(
+        String id = com.angelavatar.mods.bridge.telemetry.TelemetryIds.of(
                 net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()));
         return id + "x" + stack.getCount();
     }

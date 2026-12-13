@@ -1,4 +1,6 @@
-package com.angelavatar.mods.bridge;
+package com.angelavatar.mods.bridge.telemetry;
+
+import com.angelavatar.mods.bridge.BridgeManager;
 
 import java.util.HashMap;
 import java.util.List;
@@ -29,34 +31,34 @@ final class StateSync {
         teleported = true;
     }
 
-    void tick(AngelFakePlayer fake, long tick, TelemetryConfig config, AvatarBridgeClient client) {
+    void tick(AngelFakePlayer fake, long tick, TelemetryConfig config) {
         boolean forcePose = teleported || vehicle != fake.getVehicle() || dimension != fake.level().dimension();
         vehicle = fake.getVehicle();
         dimension = fake.level().dimension();
         teleported = false;
         if (forcePose || tick >= nextPose) {
-            check(fake, tick, config, client, "pose", forcePose);
+            check(fake, tick, config, "pose", forcePose);
             nextPose = tick + 2;
         }
-        check(fake, tick, config, client, "vitals", false);
-        check(fake, tick, config, client, "world_env", false);
+        check(fake, tick, config, "vitals", false);
+        check(fake, tick, config, "world_env", false);
 
-        checkEquipment(fake, tick, config, client);
+        checkEquipment(fake, tick, config);
 
         for (String kind : CUSTOM) {
             var policy = config.policy(kind);
-            if (!enabled(policy) || client.hasPendingState(kind)) continue;
+            if (!enabled(policy) || BridgeManager.hasPendingState(fake.getPlayerId(), kind)) continue;
             var data = TelemetryCollectors.collect(fake, kind, Map.of(), false);
             String reason = custom.evaluate(fake.getPlayerId(), kind, tick, policy, config, data);
             if (reason != null) {
                 if ("runtime".equals(kind)) data = TelemetryCollectors.collectRuntime(fake, true);
-                client.sendStateReport(kind, reason, data);
+                BridgeManager.sendStateReport(fake.getPlayerId(), kind, reason, data);
             }
         }
     }
 
     // 同步槽位按原版 ItemStack 比较，原地修改数量、耐久等也能在当 tick 检出。
-    private void checkEquipment(AngelFakePlayer fake, long tick, TelemetryConfig config, AvatarBridgeClient client) {
+    private void checkEquipment(AngelFakePlayer fake, long tick, TelemetryConfig config) {
         var inv = fake.getInventory();
         boolean hands = selected != inv.getSelectedSlot();
         selected = inv.getSelectedSlot();
@@ -77,16 +79,16 @@ final class StateSync {
             hotbar |= count != returning;
             returning = count;
         }
-        checkEquipmentKind(fake, tick, config, client, "hands", hands);
-        checkEquipmentKind(fake, tick, config, client, "hotbar", hotbar);
-        checkEquipmentKind(fake, tick, config, client, "inventory", inventory);
+        checkEquipmentKind(fake, tick, config, "hands", hands);
+        checkEquipmentKind(fake, tick, config, "hotbar", hotbar);
+        checkEquipmentKind(fake, tick, config, "inventory", inventory);
     }
 
     private void checkEquipmentKind(AngelFakePlayer fake, long tick, TelemetryConfig config,
-                                    AvatarBridgeClient client, String kind, boolean dirty) {
+                                    String kind, boolean dirty) {
         var channel = channels.get(kind);
         if (dirty || channel == null || channel.needsCheck(tick, config.policy(kind))) {
-            check(fake, tick, config, client, kind, false);
+            check(fake, tick, config, kind, false);
         }
     }
 
@@ -96,7 +98,7 @@ final class StateSync {
         return policy.periodic() || policy.onChange();
     }
 
-    private void check(AngelFakePlayer fake, long tick, TelemetryConfig config, AvatarBridgeClient client,
+    private void check(AngelFakePlayer fake, long tick, TelemetryConfig config,
                        String kind, boolean force) {
         var policy = config.policy(kind);
         var channel = channels.computeIfAbsent(kind, ignored -> new Channel());
@@ -108,7 +110,7 @@ final class StateSync {
         };
         String reason = channel.evaluate(tick, data, force);
         if (reason != null) {
-            client.sendStateReport(kind, reason, data);
+            BridgeManager.sendStateReport(fake.getPlayerId(), kind, reason, data);
         }
     }
 

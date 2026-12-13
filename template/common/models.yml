@@ -5,8 +5,5 @@ models:
     2d_skin_id: Notch
     astrbot_url: ws://127.0.0.1:6199
     astrbot_id: bot_001
-    # 正向填写 astrbot_token，反向预留 server_token，不再使用全局默认值
     connection_mode: MOD_TO_BOT_WS
-    listen_host: "127.0.0.1"
-    server_token: ""
     astrbot_token:

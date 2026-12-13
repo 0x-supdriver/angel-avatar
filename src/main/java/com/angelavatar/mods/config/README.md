@@ -1,6 +1,6 @@
 # `com.angelavatar.mods.config` 配置模块说明
 
-本包负责加载、校验与持有 `config/angelavatar/` 下的四份 YAML 配置文件，并为游戏内 `/angela config` 指令提供运行时配置入口。
+本包负责加载、校验与持有 `config/angelavatar/` 下的YAML 配置文件，并为游戏内 `/angela config` 指令提供运行时配置入口。
 
 ---
 
@@ -8,9 +8,10 @@
 
 | 类名 | 对应配置文件 | 职责说明 |
 | :--- | :--- | :--- |
-| `AvatarConfig` | 全部 4 份 YAML | 统一加载入口（`load(Path configDir)`），维护全局静态只读/可热重载引用 `settings`、`models`、`telemetry`、`behavior`，负责 `player_id`（1–16 位 `[A-Za-z0-9_]`）与 实例连接配置 |
+| `AvatarConfig` | 各 YAML | 统一加载入口（`load(Path configDir)`），维护全局静态只读/可热重载引用 `settings`、`models`、`telemetry`、`behavior`，负责 `player_id`（1–16 位 `[A-Za-z0-9_]`）与 实例连接配置 |
 | `ModSettings` | `common.yml` | 全局基础配置模型（`healthLimit`、`enablePvp`、`invulnerable`、`idleDuraMinu`、`keepInventoryOnDeath`） |
-| `ModelEntry` | `models.yml` | 单个假人实例配置条目（`displayName`、`playerId`、`ysmModelName`、`skinId`、`astrbotUrl`、`astrbotId`、`astrbotToken`、`connectionMode`、`serverToken`、`listenHost`） |
+| `NetworkConfig` | `network.yml` | 全局监听地址、端口、Server Token、心跳与重连策略 |
+| `ModelEntry` | `models.yml` | 单个假人实例配置条目（`displayName`、`playerId`、`ysmModelName`、`skinId`、`astrbotUrl`、`astrbotId`、`astrbotToken`、`connectionMode`） |
 | `TelemetryConfig` | `telemetry.yml` | 数据采集全局策略（`debug`、全局最小上报间隔、无变化退避降级参数）及各采集项映射；缺失时自动生成默认 YAML |
 | `CollectorPolicy` | `telemetry.yml`（子项） | 单个采集项策略（`periodic`、`onChange`、`queryable` 自由组合，自动将小数秒对齐换算为服务端 tick） |
 | `BehaviorConfig` | `behavior.yml` | 本地自主 AI 策略配置（`survival_reflex`、`pathfinding`、`combat`），保留均衡默认值并在生成模板中附策略参考注释 |

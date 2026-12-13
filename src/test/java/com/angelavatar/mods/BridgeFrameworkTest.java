@@ -15,10 +15,15 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
-import com.angelavatar.mods.bridge.AvatarBridgeClient;
-import com.angelavatar.mods.bridge.BridgeEnvelope;
+import com.angelavatar.mods.bridge.*;
+import com.angelavatar.mods.bridge.session.BridgeSession;
+import com.angelavatar.mods.config.ModelEntry;
+import com.angelavatar.mods.config.NetworkConfig;
+import java.net.http.HttpClient;
+import java.util.concurrent.Executors;
+import com.angelavatar.mods.bridge.protocol.BridgeEnvelope;
 import com.angelavatar.mods.bridge.GameEventForwarder;
-import com.angelavatar.mods.bridge.TelemetryIds;
+import com.angelavatar.mods.bridge.telemetry.TelemetryIds;
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.Capability;
 import com.angelavatar.mods.capability.CapabilityRegistry;
@@ -32,17 +37,23 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
  */
 public final class BridgeFrameworkTest {
 
+    static final SessionListener NOOP = new SessionListener() {
+        public void onOnline(SessionView view) {}
+        public void onOffline(SessionView view) {}
+    };
+
     public static void main(String[] args) throws Exception {
         testEnvelopeCodecAndValidation();
         testNormalizeWsUri();
         testWsAuthSuccessAndCapabilitiesRuntimeAndTasks();
         testWsAuthRejected();
-        com.angelavatar.mods.bridge.StateSyncTest.run();
+        ReverseBridgeTest.run();
+        com.angelavatar.mods.bridge.telemetry.StateSyncTest.run();
         testTelemetrySchedulerBackoffIgnoresVolatileClock();
         testDamageSourceEnvironmentMapping();
         testPluginAutoMessagePrefixFilter();
         testTelemetryIdNamespaceStripping();
-        System.out.println("ALL 9 v0.3 BRIDGE FRAMEWORK TESTS PASSED.");
+        System.out.println("ALL 10 BRIDGE FRAMEWORK TESTS PASSED.");
     }
 
     /** 插件自动播报前缀过滤：只认配置的前缀，真人正常发言不受影响。 */
@@ -105,11 +116,11 @@ public final class BridgeFrameworkTest {
     }
 
     private static void testNormalizeWsUri() {
-        assertEq("ws://127.0.0.1:6199/", AvatarBridgeClient.normalizeWsUri("ws://127.0.0.1:6199").toString(),
+        assertEq("ws://127.0.0.1:6199/", BridgeSession.normalizeWsUri("ws://127.0.0.1:6199").toString(),
                 "无路径时应自动补 /");
-        assertEq("ws://127.0.0.1:6199/", AvatarBridgeClient.normalizeWsUri("ws://127.0.0.1:6199/").toString(),
+        assertEq("ws://127.0.0.1:6199/", BridgeSession.normalizeWsUri("ws://127.0.0.1:6199/").toString(),
                 "已有 / 时保持不变");
-        assertThrows(() -> AvatarBridgeClient.normalizeWsUri("  "), IllegalArgumentException.class, "空 URL 应报错");
+        assertThrows(() -> BridgeSession.normalizeWsUri("  "), IllegalArgumentException.class, "空 URL 应报错");
     }
 
     private static void testWsAuthSuccessAndCapabilitiesRuntimeAndTasks() throws Exception {
@@ -125,20 +136,14 @@ public final class BridgeFrameworkTest {
 
         try (MiniWsServer server = new MiniWsServer()) {
             server.start();
-            BlockingQueue<List<AvatarBridgeClient.IncomingTask>> receivedTasks = new LinkedBlockingQueue<>();
+            BlockingQueue<List<IncomingTask>> receivedTasks = new LinkedBlockingQueue<>();
 
-            AvatarBridgeClient client = new AvatarBridgeClient(
-                    "angel_ws",
-                    "bot_ws_01",
-                    "ws://127.0.0.1:" + server.port(),
-                    "secret-123",
-                    "26.1.2",
-                    "1.0.0",
-                    capSet::exportEnabledJsonSchema,
-                    () -> capSet.exportRuntimeStateForModel(100L, true),
-                    receivedTasks::offer
-            );
-
+            var pool = Executors.newScheduledThreadPool(2);
+            var http = HttpClient.newHttpClient();
+            BridgeSession client = new BridgeSession(new ModelEntry("a","angel_ws","default","",
+                    "ws://127.0.0.1:" + server.port(),"bot_ws_01","secret-123"),"26.1.2","1.2.0-beta",
+                    NetworkConfig.disabled(), Runnable::run, pool, http, (id,tasks) -> receivedTasks.offer(tasks),
+                    (id,key,params) -> Map.of(), NOOP, policy -> {});
             try {
                 client.start();
 
@@ -148,16 +153,21 @@ public final class BridgeFrameworkTest {
                 assertEq("bot_ws_01", auth.payload().get("astrbot_id"), "auth astrbot_id");
                 assertEq("secret-123", auth.payload().get("token"), "auth token");
 
+                // 插件忙时保持原连接优先，客户端退避后重新鉴权。
+                server.sendText(BridgeEnvelope.s2c("auth_result", Map.of("ok", false, "error", "already_connected")).toJson());
+                assertEq("auth", BridgeEnvelope.parse(server.takeText(6)).type(), "占用后应自动重试");
+
                 // 2. 服务端返回 auth_result(ok=true)
                 server.sendText(BridgeEnvelope.s2c(BridgeEnvelope.TYPE_AUTH_RESULT,
                         Map.of("ok", true, "astrbot_id", "bot_ws_01", "protocol", 1)).toJson());
 
                 // 3. 鉴权后的下一 tick 合并初始状态，事件独立发送。
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                while (client.state() != AvatarBridgeClient.State.CONNECTED && System.nanoTime() < deadline) {
+                while (client.state() != SessionState.ONLINE && System.nanoTime() < deadline) {
                     Thread.sleep(5);
                 }
-                client.beginStateTick();
+                client.sendStateReport("capabilities","delta",capSet.exportEnabledJsonSchema());
+                client.sendStateReport("runtime","delta",capSet.exportRuntimeStateForModel(100L,true));
                 assertTrue(client.flushStateReports(100), "初始状态应入队");
                 BridgeEnvelope batch = BridgeEnvelope.parse(server.takeText(5));
                 assertEq("batch", batch.type(), "多项状态应合帧");
@@ -181,7 +191,7 @@ public final class BridgeFrameworkTest {
                         "tasks", List.of(Map.of("action", "say", "args", Map.of("text", "hello")))
                 )).toJson());
 
-                List<AvatarBridgeClient.IncomingTask> tasks = receivedTasks.poll(5, TimeUnit.SECONDS);
+                List<IncomingTask> tasks = receivedTasks.poll(5, TimeUnit.SECONDS);
                 assertTrue(tasks != null && tasks.size() == 1, "应收到 1 条下行任务");
                 Capability cap = registry.findByName(tasks.get(0).action()).orElseThrow();
                 CapabilityResult res = capSet.execute(cap.id(), tasks.get(0).args(), runtimeCtx, 0L, 0L);
@@ -195,12 +205,14 @@ public final class BridgeFrameworkTest {
                 assertTrue(rtJson.contains("\"action\":\"say\",\"status\":\"completed\""), "done 队列应包含已完成的 say");
             } finally {
                 client.stop();
+                pool.shutdownNow();
+                http.shutdownNow();
             }
         }
     }
 
     private static void testTelemetrySchedulerBackoffIgnoresVolatileClock() {
-        var scheduler = new com.angelavatar.mods.bridge.TelemetryScheduler();
+        var scheduler = new com.angelavatar.mods.bridge.telemetry.TelemetryScheduler();
         var policy = new com.angelavatar.mods.config.CollectorPolicy(true, false, true, 1.0D, 0.0D);
         var config = new com.angelavatar.mods.config.TelemetryConfig(
                 false, 0.0D, true, 2.0D, 30.0D, Map.of("runtime", policy));
@@ -226,11 +238,12 @@ public final class BridgeFrameworkTest {
     private static void testWsAuthRejected() throws Exception {
         try (MiniWsServer server = new MiniWsServer()) {
             server.start();
-            AvatarBridgeClient client = new AvatarBridgeClient(
-                    "angel_bad", "bot_bad", "ws://127.0.0.1:" + server.port(),
-                    "wrong-token", "26.1.2", "1.0.0",
-                    Map::of, Map::of, tasks -> {}
-            );
+            var pool = Executors.newScheduledThreadPool(2);
+            var http = HttpClient.newHttpClient();
+            BridgeSession client = new BridgeSession(new ModelEntry("a","angel_bad","default","",
+                    "ws://127.0.0.1:" + server.port(),"bot_bad","wrong-token"),"26.1.2","1.2.0-beta",
+                    NetworkConfig.disabled(), Runnable::run, pool, http, (id,tasks) -> {},
+                    (id,key,params) -> Map.of(), NOOP, policy -> {});
             try {
                 client.start();
                 server.takeText(5); // auth
@@ -238,13 +251,15 @@ public final class BridgeFrameworkTest {
                         Map.of("ok", false, "error", "token 无效")).toJson());
 
                 long deadline = System.currentTimeMillis() + 3000L;
-                while (client.state() != AvatarBridgeClient.State.AUTH_REJECTED && System.currentTimeMillis() < deadline) {
+                while (client.state() != SessionState.AUTH_FAILED && System.currentTimeMillis() < deadline) {
                     Thread.sleep(20L);
                 }
-                assertEq(AvatarBridgeClient.State.AUTH_REJECTED, client.state(), "鉴权失败应进入 AUTH_REJECTED");
+                assertEq(SessionState.AUTH_FAILED, client.state(), "鉴权失败应进入 AUTH_REJECTED");
                 assertTrue(client.lastError().contains("token 无效"), "应记录失败原因");
             } finally {
                 client.stop();
+                pool.shutdownNow();
+                http.shutdownNow();
             }
         }
     }
@@ -260,7 +275,9 @@ public final class BridgeFrameworkTest {
 
         void start() throws IOException {
             serverSocket = new ServerSocket(0);
-            acceptThread = new Thread(this::runLoop, "mini-ws-server");
+            acceptThread = new Thread(() -> {
+                while (!serverSocket.isClosed()) runLoop();
+            }, "mini-ws-server");
             acceptThread.setDaemon(true);
             acceptThread.start();
         }

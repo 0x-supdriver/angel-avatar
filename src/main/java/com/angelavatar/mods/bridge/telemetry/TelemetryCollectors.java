@@ -1,4 +1,4 @@
-package com.angelavatar.mods.bridge;
+package com.angelavatar.mods.bridge.telemetry;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -31,7 +31,7 @@ public final class TelemetryCollectors {
     private TelemetryCollectors() {
     }
 
-    /** 统一主动查询入口（供 {@link AvatarBridgeClient} 路由 {@code type="query"}）。 */
+    /** 统一主动查询入口（供 BridgeRouter 路由 {@code type="query"}）。 */
     public static Map<String, Object> handleQuery(String playerId, String target, Map<String, Object> params) {
         Map<String, Object> resp = new LinkedHashMap<>();
         if (target == null || target.isBlank()) {

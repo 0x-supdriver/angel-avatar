@@ -13,7 +13,7 @@ package com.angelavatar.mods.config;
  */
 public record ModelEntry(String displayName, String playerId, String ysmModelName,
                          String skinId, String astrbotUrl, String astrbotId, String astrbotToken,
-                         Mode connectionMode, String serverToken, String listenHost) {
+                         Mode connectionMode) {
 
     public static final String LOCAL = "127.0.0.1";
     public static final String ALL_INTERFACES = "0.0.0.0";
@@ -50,7 +50,7 @@ public record ModelEntry(String displayName, String playerId, String ysmModelNam
 
     public ModelEntry(String displayName, String playerId, String ysmModelName, String skinId,
                       String astrbotUrl, String astrbotId, String astrbotToken) {
-        this(displayName, playerId, ysmModelName, skinId, astrbotUrl, astrbotId, astrbotToken, null, "", LOCAL);
+        this(displayName, playerId, ysmModelName, skinId, astrbotUrl, astrbotId, astrbotToken, null);
     }
 
     public ModelEntry(String displayName, String playerId, String ysmModelName,
@@ -59,16 +59,15 @@ public record ModelEntry(String displayName, String playerId, String ysmModelNam
     }
 
     public ModelEntry {
+        astrbotId = astrbotId == null ? "" : astrbotId.trim();
         astrbotUrl = astrbotUrl == null ? "" : astrbotUrl.trim();
         astrbotUrl = Mode.normalizePaste(astrbotUrl);
-        listenHost = ALL_INTERFACES.equals(listenHost) ? ALL_INTERFACES : LOCAL;
         if (connectionMode == null) {
             connectionMode = astrbotUrl.regionMatches(true, 0, "wss://", 0, 6)
                     ? Mode.MOD_TO_BOT_WSS : Mode.MOD_TO_BOT_WS;
         }
         if (!connectionMode.inbound()) astrbotUrl = connectionMode.address(astrbotUrl);
         else if (astrbotUrl.matches("(?i)wss?://")) astrbotUrl = "";
-        serverToken = serverToken == null ? "" : serverToken.trim();
         astrbotToken = astrbotToken == null ? "" : astrbotToken.trim();
     }
 
