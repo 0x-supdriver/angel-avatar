@@ -1,6 +1,6 @@
 package com.angelavatar.mods.bridge.telemetry;
 
-import java.util.function.Predicate;
+import java.util.Optional;
 
 import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.AreaEffectCloud;
@@ -36,40 +36,40 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
 public enum EntityChannel {
 
     /** 假人（本模组 {@link AngelFakePlayer} 继承 ServerPlayer，不是 NeoForge FakePlayer，两者都要认）。 */
-    FAKE_PLAYER(3, 0, e -> e instanceof AngelFakePlayer || e instanceof FakePlayer),
+    FAKE_PLAYER(3, 0, AngelFakePlayer.class, FakePlayer.class),
 
     /** 真实玩家。 */
-    PLAYER(-1, 10, e -> e instanceof Player),
+    PLAYER(-1, 10, Player.class),
 
     /** 末影龙（必须先于 Enemy 判定）。 */
-    ENDER_DRAGON(1, 0, e -> e instanceof EnderDragon),
+    ENDER_DRAGON(1, 0, EnderDragon.class),
 
     /** 盔甲架。 */
-    ARMOR_STAND(1, 0, e -> e instanceof ArmorStand),
+    ARMOR_STAND(1, 0, ArmorStand.class),
 
     /** 载具类（矿车、船等）。 */
-    VEHICLE(1, 0, e -> e instanceof VehicleEntity),
+    VEHICLE(1, 0, VehicleEntity.class),
 
     /** 傀儡类（铁傀儡、雪傀儡等）。 */
-    GOLEM(1, 0, e -> e instanceof AbstractGolem),
+    GOLEM(1, 0, AbstractGolem.class),
 
     /** 点燃的 TNT。 */
-    PRIMED_TNT(1, 0, e -> e instanceof PrimedTnt),
+    PRIMED_TNT(1, 0, PrimedTnt.class),
 
     /** 滞留效果类（滞留药水云、龙息等）。 */
-    AREA_EFFECT_CLOUD(1, 0, e -> e instanceof AreaEffectCloud),
+    AREA_EFFECT_CLOUD(1, 0, AreaEffectCloud.class),
 
     /** 掉落物。 */
-    ITEM(-1, 5, e -> e instanceof ItemEntity),
+    ITEM(-1, 5, ItemEntity.class),
 
     /** 中立生物（必须先于 HOSTILE / PASSIVE，末影人与狼同时命中多个接口）。 */
-    NEUTRAL(-1, 3, e -> e instanceof NeutralMob),
+    NEUTRAL(-1, 3, NeutralMob.class),
 
     /** 敌对生物（Enemy 已涵盖 Monster、Slime、FlyingMob 等）。 */
-    HOSTILE(-1, 8, e -> e instanceof Enemy),
+    HOSTILE(-1, 8, Enemy.class),
 
     /** 被动生物。 */
-    PASSIVE(-1, 2, e -> e instanceof AgeableMob || e instanceof WaterAnimal || e instanceof AmbientCreature);
+    PASSIVE(-1, 2, AgeableMob.class, WaterAnimal.class, AmbientCreature.class);
 
     /** 动态通道权重总和，阶段 2 的配额分母。 */
     public static final int WEIGHT_SUM = 28;
@@ -84,12 +84,12 @@ public enum EntityChannel {
 
     private final int hardCap;
     private final int weight;
-    private final Predicate<Entity> matcher;
+    private final Class<?>[] types;
 
-    EntityChannel(int hardCap, int weight, Predicate<Entity> matcher) {
+    EntityChannel(int hardCap, int weight, Class<?>... types) {
         this.hardCap = hardCap;
         this.weight = weight;
-        this.matcher = matcher;
+        this.types = types;
     }
 
     /** 阶段 1 的硬编码上限；动态通道返回 {@code -1}。 */
@@ -102,14 +102,26 @@ public enum EntityChannel {
         return weight;
     }
 
-    /** 按声明顺序分类，未命中任何通道返回 {@code null}（调用方直接丢弃）。 */
-    public static EntityChannel classify(Entity entity) {
-        for (EntityChannel channel : PRIORITY) {
-            if (channel.matcher.test(entity)) {
-                return channel;
+    // 白名单只依赖 Java 类型。正负结果按实际类缓存，避免将同为 PLAYER 类型的假人和真人混淆。
+    private static final ClassValue<Optional<EntityChannel>> CACHE = new ClassValue<>() {
+        @Override
+        protected Optional<EntityChannel> computeValue(Class<?> type) {
+            if (net.neoforged.neoforge.entity.PartEntity.class.isAssignableFrom(type)) return Optional.empty();
+            for (EntityChannel channel : PRIORITY) {
+                for (Class<?> base : channel.types) {
+                    if (base.isAssignableFrom(type)) return Optional.of(channel);
+                }
             }
+            return Optional.empty();
         }
-        return null;
+    };
+
+    public static EntityChannel classify(Entity entity) {
+        return entity == null ? null : classifyType(entity.getClass());
+    }
+
+    static EntityChannel classifyType(Class<? extends Entity> type) {
+        return CACHE.get(type).orElse(null);
     }
 
     /** 通道总数（数组下标用）。 */

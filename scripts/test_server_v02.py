@@ -415,7 +415,7 @@ async def run_group_e(rcon: RconClient):
     done_history.clear()
     rcon.command(f"execute at {RCON_TARGET} run summon minecraft:zombie ~2 ~ ~2")
     await asyncio.sleep(1.0)
-    surr = (await query_state("surroundings", {"radius": 8})).get("data", {})
+    surr = (await query_state("entities", {"radius": 8})).get("data", {})
     await send_ws_action("select_slot", {"slot": 0})
     await send_ws_action("attack", {"target": "Zombie", "jump_crit": True})
     await asyncio.sleep(2.0)

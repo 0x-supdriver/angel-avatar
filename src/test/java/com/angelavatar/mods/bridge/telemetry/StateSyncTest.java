@@ -7,6 +7,30 @@ import com.angelavatar.mods.config.TelemetryConfig;
 
 public final class StateSyncTest {
     public static void run() {
+        testWorldEnvironment();
+        var entities = new EntitySync();
+        var policy = TelemetryConfig.DEFAULTS.policy("entities");
+        for (int tick = 0; tick <= 60; tick++) {
+            if (entities.due(tick, policy) != (tick % 3 == 0)) {
+                throw new AssertionError("实体扫描频率错误 tick=" + tick);
+            }
+        }
+        testScan();
+        var off = new CollectorPolicy(false, false, true, 1, 0);
+        if (entities.due(62, off) || !entities.due(63, policy)) {
+            throw new AssertionError("热重载应按开关重新建立实体基线");
+        }
+        var periodic = new StateSync.Channel();
+        check(periodic, policy, 0, 1, false, "periodic");
+        check(periodic, policy, 3, 1, false, "periodic");
+        check(periodic, policy, 6, 0, false, "periodic");
+        policy = new CollectorPolicy(false, true, true, 0.15, 0);
+        var changed = new StateSync.Channel();
+        check(changed, policy, 0, 1, false, "change");
+        check(changed, policy, 3, 1, false, null);
+        check(changed, policy, 6, 0, false, "change");
+        changed.submitted(com.angelavatar.mods.bridge.SendResult.BACKPRESSURE);
+        check(changed, policy, 9, 0, false, "change");
         var pose = new StateSync.Channel();
         var vitals = new StateSync.Channel();
         for (int t = 0; t <= 400; t++) {
@@ -22,6 +46,44 @@ public final class StateSyncTest {
         check(vitals, slow, 402, 2, false, null);
         check(vitals, slow, 403, 3, false, null);
         check(vitals, slow, 404, 4, false, "change");
+    }
+
+    private static void testScan() {
+        if (EntityChannel.classifyType(com.angelavatar.mods.entity.AngelFakePlayer.class) != EntityChannel.FAKE_PLAYER
+                || EntityChannel.classifyType(net.minecraft.server.level.ServerPlayer.class) != EntityChannel.PLAYER
+                || EntityChannel.classifyType(net.minecraft.world.entity.ExperienceOrb.class) != null) {
+            throw new AssertionError("实体白名单或继承优先级错误");
+        }
+        for (int limit : new int[]{1, 3, 24}) {
+            var bucket = new java.util.ArrayList<EntityReporter.Scored>();
+            var distances = new java.util.Random(42).ints(1000, 0, 500).toArray();
+            for (int d : distances) {
+                EntityReporter.offer(bucket, null, d, limit);
+                if (bucket.size() > limit) throw new AssertionError("候选桶超额");
+            }
+            java.util.Arrays.sort(distances);
+            for (int i = 0; i < limit; i++) {
+                if (bucket.get(i).distSq() != distances[i]) throw new AssertionError("漏选近处实体");
+            }
+        }
+    }
+
+    private static void testWorldEnvironment() {
+        var channel = new StateSync.Channel();
+        var policy = TelemetryConfig.DEFAULTS.policy("world_env");
+        for (int t = 0; t <= 40; t++) {
+            var sample = new TelemetryCollectors.Environment(t < 3, t >= 7, t >= 9,
+                    t < 15 ? "plains" : "forest");
+            String expected = switch (t) {
+                case 0, 20, 40 -> "periodic";
+                case 3, 7, 9, 15 -> "change";
+                default -> null;
+            };
+            String actual = channel.ready(t, policy, false) ? channel.evaluate(t, sample, false) : null;
+            if (!java.util.Objects.equals(actual, expected)) {
+                throw new AssertionError("world_env tick=" + t + " expected=" + expected + " actual=" + actual);
+            }
+        }
     }
 
     private static void check(StateSync.Channel channel, CollectorPolicy policy, int tick, int value,

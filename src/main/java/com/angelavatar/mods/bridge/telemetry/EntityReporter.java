@@ -1,7 +1,9 @@
 package com.angelavatar.mods.bridge.telemetry;
 
 import java.util.ArrayList;
-import java.util.Comparator;
+import net.minecraft.world.entity.EntitySelector;
+import net.minecraft.world.phys.AABB;
+import com.angelavatar.mods.entity.AngelFakePlayer;
 import java.util.List;
 
 import net.minecraft.world.entity.Entity;
@@ -10,13 +12,13 @@ import net.minecraft.world.phys.Vec3;
 /**
  * 实体探测与分通道配额上报算法：严格白名单 + 单次采集分类 + 两阶段配额分配。
  *
- * <p><b>输入与边界：</b>输入为已扫描的实体列表和探测中心 {@link Vec3}，总上限为
+ * <p><b>输入与边界：</b>可直接遍历世界空间索引，也可输入已扫描的实体列表和探测中心 {@link Vec3}，总上限为
  * {@code maxTotalReport}。当前入口 {@link #select(List, Vec3)} 从可热更新的配置值读取上限，
  * 而非使用第三个方法参数；{@link #setMaxTotalReport(int)} 在下一次选择时生效。
  * 上限小于等于 0 时返回空列表。扫描范围由调用方决定，本类只分类和裁剪，不再次扫描世界。
  *
  * <p><b>预处理与白名单：</b>多部件实体 PartEntity 应直接跳过，或归并主体后按 UUID 去重；
- * 当前实现不归并主体，未命中白名单的部件直接丢弃。每个输入实体只进行一次分类，按
+ * 当前实现直接跳过部件。每个输入实体只进行一次分类，按
  * {@link EntityChannel} 的以下优先级首个命中即停止：
  * <ol>
  *   <li>FAKE_PLAYER：FakePlayer 或本模组 AngelFakePlayer，必须在 Player 之前。</li>
@@ -88,36 +90,59 @@ public final class EntityReporter {
         if (cap <= 0 || scanned == null || scanned.isEmpty() || center == null) {
             return List.of();
         }
-        return fillPipes(classifyAndSort(scanned, center), cap);
+        Scan scan = new Scan(center, cap);
+        scanned.forEach(scan::accept);
+        return fillPipes(scan.buckets, cap);
     }
 
-    /** 单次采集分类，命中通道的实体按距离升序放入各自通道的桶。 */
-    @SuppressWarnings("unchecked")
-    private static List<Scored>[] classifyAndSort(List<Entity> scanned, Vec3 center) {
-        int channelCount = EntityChannel.channelCount();
-        List<Scored>[] buckets = (List<Scored>[]) new List<?>[channelCount];
-        for (Entity entity : scanned) {
-            if (entity == null) {
-                continue;
-            }
+    /** 直接遍历相交区段，不构造原始实体列表。保留原查询的自身及旁观者排除规则。 */
+    static List<Entity> scan(AngelFakePlayer fake, AABB box) {
+        int cap = maxTotalReport;
+        if (cap <= 0) return List.of();
+        Scan scan = new Scan(fake.position(), cap);
+        fake.level().getEntities().get(box, entity -> {
+            if (entity != fake && EntitySelector.NO_SPECTATORS.test(entity)) scan.accept(entity);
+        });
+        return fillPipes(scan.buckets, cap);
+    }
+
+    private static final class Scan {
+        private final Vec3 center;
+        private final int cap;
+        @SuppressWarnings("unchecked")
+        private final List<Scored>[] buckets = (List<Scored>[]) new List<?>[EntityChannel.channelCount()];
+
+        Scan(Vec3 center, int cap) {
+            this.center = center;
+            this.cap = cap;
+        }
+
+        void accept(Entity entity) {
             EntityChannel channel = EntityChannel.classify(entity);
-            if (channel == null) {
-                continue;
-            }
+            if (channel == null) return;
             int idx = channel.ordinal();
-            List<Scored> bucket = buckets[idx];
-            if (bucket == null) {
-                bucket = new ArrayList<>();
-                buckets[idx] = bucket;
-            }
-            bucket.add(new Scored(entity, center.distanceToSqr(entity.position())));
+            var bucket = buckets[idx];
+            if (bucket == null) buckets[idx] = bucket = new ArrayList<>();
+            // 动态通道可独占补位名额，不能按首轮权重预截断。
+            int limit = channel.hardCap() < 0 ? cap : Math.min(cap, channel.hardCap());
+            offer(bucket, entity, center.distanceToSqr(entity.position()), limit);
         }
-        for (List<Scored> bucket : buckets) {
-            if (bucket != null && bucket.size() > 1) {
-                bucket.sort(Comparator.comparingDouble(Scored::distSq));
-            }
+    }
+
+    /** 区段遍历不保证距离有序。只保留最近的 limit 个，等距保留较早遇到的实体。 */
+    static void offer(List<Scored> bucket, Entity entity, double distance, int limit) {
+        int end = bucket.size();
+        if (end == limit) {
+            if (distance >= bucket.get(end - 1).distSq()) return;
+            bucket.remove(--end);
         }
-        return buckets;
+        int start = 0;
+        while (start < end) {
+            int mid = (start + end) >>> 1;
+            if (bucket.get(mid).distSq() <= distance) start = mid + 1;
+            else end = mid;
+        }
+        bucket.add(start, new Scored(entity, distance));
     }
 
     /**
@@ -194,6 +219,6 @@ public final class EntityReporter {
         return out;
     }
 
-    private record Scored(Entity entity, double distSq) {
+    record Scored(Entity entity, double distSq) {
     }
 }

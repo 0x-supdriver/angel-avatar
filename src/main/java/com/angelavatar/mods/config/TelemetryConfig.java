@@ -105,7 +105,7 @@ public final class TelemetryConfig {
         public TelemetryConfig toConfig() {
             Map<String, CollectorPolicy> merged = new LinkedHashMap<>(DEFAULTS.collectors);
             if (collectors != null) {
-                merged.putAll(collectors);
+                collectors.forEach((key, policy) -> merged.replace(key, policy));
             }
             return new TelemetryConfig(
                     debug, minReportIntervalSeconds,
@@ -207,10 +207,8 @@ public final class TelemetryConfig {
                     continue;
                 }
                 String key = entry.getKey().toString();
-                CollectorPolicy base = merged.getOrDefault(
-                        key,
-                        new CollectorPolicy(false, false, true, 5.0D, 0.5D)
-                );
+                CollectorPolicy base = merged.get(key);
+                if (base == null) continue;
                 Map<String, Object> pm = (Map<String, Object>) rawPolicy;
                 merged.put(key, new CollectorPolicy(
                         asBoolean(pm.get("periodic"), base.periodic()),
@@ -232,8 +230,8 @@ public final class TelemetryConfig {
         map.put("hands", new CollectorPolicy(false, true, true, 2.0D, 0.0D));
         map.put("hotbar", new CollectorPolicy(false, true, true, 5.0D, 0.0D));
         map.put("inventory", new CollectorPolicy(false, true, true, 10.0D, 0.0D));
-        map.put("world_env", new CollectorPolicy(true, false, true, 1.0D, 0.0D));
-        map.put("surroundings", new CollectorPolicy(false, false, true, 5.0D, 0.5D));
+        map.put("world_env", new CollectorPolicy(true, true, true, 1.0D, 0.0D));
+        map.put("entities", new CollectorPolicy(true, false, true, 0.15D, 0.0D));
         map.put("sight_player", new CollectorPolicy(false, true, false, 1.0D, 0.5D));
         return new TelemetryConfig(false, 0.2D, true, 2.0D, 30.0D, map);
     }

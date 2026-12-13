@@ -26,6 +26,17 @@ public class AngelFakePlayer extends ServerPlayer {
     private final String playerId;
     private final String displayName;
     private final CapabilitySet capabilitySet;
+    // 预览时真实物品槽会反复交换，主动同步等到落位或取消后再检查。
+    private long handPreviewUntil = Long.MIN_VALUE;
+
+    public void setHandPreviewUntil(long tick) {
+        handPreviewUntil = tick;
+    }
+
+    public boolean isPreviewingHand() {
+        return level().getGameTime() < handPreviewUntil;
+    }
+
     private Vec3 home = Vec3.ZERO;
     private Vec3 pendingExternalMotion;
     private long nextIdleFidgetTick = 0L;

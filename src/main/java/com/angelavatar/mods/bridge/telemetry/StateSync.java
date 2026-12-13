@@ -3,7 +3,7 @@ package com.angelavatar.mods.bridge.telemetry;
 import com.angelavatar.mods.bridge.BridgeManager;
 
 import java.util.HashMap;
-import java.util.List;
+import com.angelavatar.mods.bridge.SendResult;
 import java.util.Map;
 
 import net.minecraft.world.entity.EquipmentSlot;
@@ -15,6 +15,7 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
 
 /** 单个连接的状态采集。原版状态按类别检查，模组专有数据沿用原有策略。 */
 final class StateSync {
+    private final EntitySync entities = new EntitySync();
     private final TelemetryScheduler custom = new TelemetryScheduler();
     private final Map<String, Channel> channels = new HashMap<>();
     private Object vehicle;
@@ -24,6 +25,7 @@ final class StateSync {
             EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.OFFHAND};
     private final ItemStack[] slots = new ItemStack[36 + WORN.length];
     private int selected;
+    private TelemetryCollectors.Vitals vitals;
     private int returning;
     private boolean teleported;
 
@@ -45,20 +47,28 @@ final class StateSync {
 
         checkEquipment(fake, tick, config);
 
-        for (String kind : CUSTOM) {
-            var policy = config.policy(kind);
-            if (!enabled(policy) || BridgeManager.hasPendingState(fake.getPlayerId(), kind)) continue;
-            var data = TelemetryCollectors.collect(fake, kind, Map.of(), false);
-            String reason = custom.evaluate(fake.getPlayerId(), kind, tick, policy, config, data);
-            if (reason != null) {
-                if ("runtime".equals(kind)) data = TelemetryCollectors.collectRuntime(fake, true);
-                BridgeManager.sendStateReport(fake.getPlayerId(), kind, reason, data);
-            }
+        entities.tick(fake, tick, config.policy("entities"));
+
+        String kind = "runtime";
+        var policy = config.policy(kind);
+        if (!enabled(policy) || BridgeManager.hasPendingState(fake.getPlayerId(), kind)) return;
+        var data = TelemetryCollectors.collectRuntime(fake, false);
+        String reason = custom.evaluate(fake.getPlayerId(), kind, tick, policy, config, data);
+        if (reason != null) {
+            BridgeManager.sendStateReport(fake.getPlayerId(), kind, reason, TelemetryCollectors.collectRuntime(fake, true));
         }
     }
 
     // 同步槽位按原版 ItemStack 比较，原地修改数量、耐久等也能在当 tick 检出。
     private void checkEquipment(AngelFakePlayer fake, long tick, TelemetryConfig config) {
+        if (!enabled(config.policy("hands")) && !enabled(config.policy("hotbar"))
+                && !enabled(config.policy("inventory"))) {
+            channels.remove("hands");
+            channels.remove("hotbar");
+            channels.remove("inventory");
+            return;
+        }
+        if (fake.isPreviewingHand()) return;
         var inv = fake.getInventory();
         boolean hands = selected != inv.getSelectedSlot();
         selected = inv.getSelectedSlot();
@@ -92,7 +102,6 @@ final class StateSync {
         }
     }
 
-    private static final List<String> CUSTOM = List.of("runtime", "surroundings");
 
     private static boolean enabled(CollectorPolicy policy) {
         return policy.periodic() || policy.onChange();
@@ -103,6 +112,22 @@ final class StateSync {
         var policy = config.policy(kind);
         var channel = channels.computeIfAbsent(kind, ignored -> new Channel());
         if (!channel.ready(tick, policy, force)) return;
+        if ("vitals".equals(kind)) {
+            vitals = TelemetryCollectors.Vitals.read(fake, vitals);
+            String reason = channel.evaluate(tick, vitals, force);
+            if (reason != null) {
+                channel.submitted(BridgeManager.sendStateReport(fake.getPlayerId(), kind, reason, vitals.snapshot()));
+            }
+            return;
+        }
+        if ("world_env".equals(kind)) {
+            var environment = TelemetryCollectors.environment(fake);
+            String reason = channel.evaluate(tick, environment, force);
+            if (reason != null) {
+                channel.submitted(BridgeManager.sendStateReport(fake.getPlayerId(), kind, reason, environment.snapshot(fake.level())));
+            }
+            return;
+        }
         var data = switch (kind) {
             case "hands" -> TelemetryCollectors.collectHands(fake, returning);
             case "hotbar" -> TelemetryCollectors.collectHotbar(fake, returning);
@@ -110,16 +135,21 @@ final class StateSync {
         };
         String reason = channel.evaluate(tick, data, force);
         if (reason != null) {
-            BridgeManager.sendStateReport(fake.getPlayerId(), kind, reason, data);
+            channel.submitted(BridgeManager.sendStateReport(fake.getPlayerId(), kind, reason, data));
         }
     }
 
     /** 周期校准独立计时。变化窗口从首次变脏起算，持续变化不会无限推迟刷新。 */
     static final class Channel {
         private CollectorPolicy policy;
-        private Map<String, Object> previous;
+        private Object previous;
         private long periodicAt;
         private long dirtySince = -1;
+
+        void submitted(SendResult result) {
+            // 未被网络层接管，下次检查必须重新建立基线。
+            if (result != SendResult.ACCEPTED) policy = null;
+        }
 
         boolean needsCheck(long tick, CollectorPolicy next) {
             return !next.equals(policy) || dirtySince >= 0 || (next.periodic() && tick >= periodicAt);
@@ -135,7 +165,7 @@ final class StateSync {
             return enabled(next) && (force || next.onChange() || tick >= periodicAt);
         }
 
-        String evaluate(long tick, Map<String, Object> data, boolean force) {
+        String evaluate(long tick, Object data, boolean force) {
             boolean periodic = policy.periodic() && tick >= periodicAt;
             if (!force && !periodic) {
                 if (!policy.onChange() || data.equals(previous)) {

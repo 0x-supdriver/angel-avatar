@@ -19,6 +19,10 @@
 
 #### Telemetry
 
+- World snapshots follow the overworld clock. Daylight, weather and biome changes trigger an extra refresh.
+- **Breaking change**. Replace `surroundings` with `entities` in state kinds, queries and telemetry settings. Avatars send full lists every three ticks by default, including unchanged and empty lists. Use the targeted furnace action for status.
+- Slot reports skip temporary hand previews and resume on completion or cancellation. Disabled inventory reporting skips slot checks. Unchanged vitals reuse their previous sample.
+
 - Each avatar submits at most one state frame per server tick. Multiple snapshots share a batch. Sight events run independently.
 - New configurations check movement every two ticks, check vitals and inventory slots each tick, and refresh the world environment every second. Existing `telemetry.yml` settings are preserved.
 
@@ -40,6 +44,10 @@
 - 修改监听设置或轮换 Server Token 不会中断正向连接。轮换后需在所有反向连接的插件端更新凭据。
 
 #### 状态与事件
+
+- 世界时间改用主世界时钟。昼夜、雨、雷或群系变化时立即补发环境快照。
+- **破坏性变更**。状态类型、查询目标和采集配置键从 `surroundings` 改为 `entities`。默认每 3 ticks 同步完整列表，静止和空列表也发送。周边查询移除熔炉扫描，保留定点操作。
+- 切物品时跳过临时预览槽位，落位或取消后恢复检查。全部装备采集关闭时跳过槽位检测。生命值未变时复用上次采样。
 
 - 每个假人每个服务端 tick 最多提交一帧状态，多项快照合并为 batch。视野事件独立调度。
 - 新配置每 2 ticks 检查位姿，每 tick 检查生命值和物品槽变化，每秒刷新世界环境。已有 `telemetry.yml` 保留原策略。

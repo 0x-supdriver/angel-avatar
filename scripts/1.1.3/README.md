@@ -51,7 +51,7 @@
 | V09 | N9 mine/place 门禁 | `allow_world_modify=false` 后 mine/place 被拒，方块不变 | RCON |
 | V10 | N10 远程定位 | look_at/follow 拒绝 100 格外目标；`active_targets` 无 >64 格绝对坐标 | +桩 |
 | V11 | N11 token | 日志与非 auth 帧里都没有 token（GUI 快照按 owner 决定不脱敏） | +桩 |
-| V12 | N12 surroundings | 玩家条目不带 `main_hand` / `off_hand` / `game_mode` | +桩 |
+| V12 | N12 entities | 玩家条目不带 `main_hand` / `off_hand` / `game_mode` | +桩 |
 | V13 | N13 `len:` | say 5000 字、coop goal 2000 字被拒（或截断并在回显写明） | RCON |
 | V14 | N14 失败语义 | 即时失败与中途失败都上报 `task_finished{status=failed, reason≠空}` | +桩 |
 | V15 | N15 say § 伪造 | 聊天栏不出现伪造的红色系统口吻（**人工目视**） | RCON+人 |

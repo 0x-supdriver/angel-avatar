@@ -40,7 +40,7 @@ public final class AngelConfigScreen extends Screen {
 
     private static final Type MODEL_LIST_TYPE = new TypeToken<List<ModelEntry>>() {}.getType();
     private static final String[] COLLECTOR_NAMES = {
-            "pose", "vitals", "runtime", "hands", "hotbar", "inventory", "world_env", "surroundings", "sight_player"
+            "pose", "vitals", "runtime", "hands", "hotbar", "inventory", "world_env", "entities", "sight_player"
     };
 
     private final Screen parent;
@@ -718,7 +718,7 @@ public final class AngelConfigScreen extends Screen {
                     v -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), v, pol.intervalSeconds(), pol.debounceSeconds())));
             y += row;
 
-            addScrollNumeric(left, y, w, "上报周期 (interval)",
+            addScrollNumeric(left, y, w, "entities".equals(name) ? "实体扫描周期 (interval)" : "上报周期 (interval)",
                     String.format(Locale.ROOT, "%.2f 秒", pol.intervalSeconds()),
                     () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), Math.max(0.05D, round2(pol.intervalSeconds() - (pol.intervalSeconds() <= 1 ? 0.05D : 1.0D))), pol.debounceSeconds())),
                     () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), Math.min(120.0D, round2(pol.intervalSeconds() + (pol.intervalSeconds() < 1 ? 0.05D : 1.0D))), pol.debounceSeconds())));

@@ -93,6 +93,7 @@ public final class HandItemSwitcher {
             if (activePreviewSlot > 0) {
                 swapSlots(inv, MAIN_HAND_SLOT, activePreviewSlot);
                 activePreviewSlot = -1;
+                player.setHandPreviewUntil(Long.MIN_VALUE);
             }
             if (cursor >= sequence.size()) {
                 ready = true;
@@ -103,12 +104,14 @@ public final class HandItemSwitcher {
             if (cursor >= sequence.size()) {
                 // 到达目标格：目标物品正式落位到 0 格，原 0 格物品落位到 targetSlot，不再归位
                 activePreviewSlot = -1;
+                player.setHandPreviewUntil(Long.MIN_VALUE);
                 ready = true;
                 return Status.READY;
             }
             // 仅为中间翻页预览格：下一次步进时会先归位再翻下一格
             activePreviewSlot = slot;
             nextStepTick = gameTime + STEP_INTERVAL_TICKS;
+            player.setHandPreviewUntil(player.level().getGameTime() + STEP_INTERVAL_TICKS + 1);
             return Status.ROLLING;
         }
 
@@ -117,6 +120,7 @@ public final class HandItemSwitcher {
             if (player != null && activePreviewSlot > 0 && !ready) {
                 swapSlots(player.getInventory(), MAIN_HAND_SLOT, activePreviewSlot);
                 activePreviewSlot = -1;
+                player.setHandPreviewUntil(Long.MIN_VALUE);
             }
         }
     }

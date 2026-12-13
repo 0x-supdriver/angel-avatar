@@ -10,7 +10,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.Level;
@@ -25,8 +24,6 @@ import com.angelavatar.mods.entity.AvatarManager;
  * 游戏数据采集器集合与统一主动查询路由。
  */
 public final class TelemetryCollectors {
-
-    private static final double DEFAULT_SURROUNDINGS_RADIUS = 8.0D;
 
     private TelemetryCollectors() {
     }
@@ -80,7 +77,7 @@ public final class TelemetryCollectors {
             case "hotbar" -> collectHotbar(fake);
             case "inventory" -> collectInventory(fake);
             case "world_env" -> collectWorldEnv(fake);
-            case "surroundings" -> collectSurroundings(fake, params);
+            case "entities" -> EntityCollector.collect(fake, params);
             case "sight_player" -> SightPlayerEvent.collect(fake);
             default -> null;
         };
@@ -136,17 +133,31 @@ public final class TelemetryCollectors {
         return pose;
     }
 
-    public static Map<String, Object> collectVitals(AngelFakePlayer fake) {
-        Map<String, Object> vitals = new LinkedHashMap<>();
-        vitals.put("hp", round1(fake.getHealth()));
-        vitals.put("max_hp", round1(fake.getMaxHealth()));
-        vitals.put("food", fake.getFoodData().getFoodLevel());
-        vitals.put("armor", fake.getArmorValue());
-        if (fake.isUnderWater() || fake.getAirSupply() < fake.getMaxAirSupply()) {
-            vitals.put("air", fake.getAirSupply());
-            vitals.put("max_air", fake.getMaxAirSupply());
+    record Vitals(double hp, double maxHp, int food, int armor, int air, int maxAir) {
+        static Vitals read(AngelFakePlayer fake, Vitals last) {
+            double hp = round1(fake.getHealth());
+            double maxHp = round1(fake.getMaxHealth());
+            int food = fake.getFoodData().getFoodLevel();
+            int armor = fake.getArmorValue();
+            int air = fake.getAirSupply();
+            int maxAir = fake.getMaxAirSupply();
+            if (!fake.isUnderWater() && air >= maxAir) {
+                air = 0;
+                maxAir = 0;
+            }
+            if (last != null && last.hp == hp && last.maxHp == maxHp && last.food == food
+                    && last.armor == armor && last.air == air && last.maxAir == maxAir) return last;
+            return new Vitals(hp, maxHp, food, armor, air, maxAir);
         }
-        return vitals;
+
+        Map<String, Object> snapshot() {
+            if (maxAir == 0) return Map.of("hp", hp, "max_hp", maxHp, "food", food, "armor", armor);
+            return Map.of("hp", hp, "max_hp", maxHp, "food", food, "armor", armor, "air", air, "max_air", maxAir);
+        }
+    }
+
+    public static Map<String, Object> collectVitals(AngelFakePlayer fake) {
+        return Vitals.read(fake, null).snapshot();
     }
 
     public static Map<String, Object> collectHands(AngelFakePlayer fake) {
@@ -210,61 +221,23 @@ public final class TelemetryCollectors {
         return data;
     }
 
-    public static Map<String, Object> collectWorldEnv(AngelFakePlayer fake) {
-        Level level = fake.level();
-        Map<String, Object> env = new LinkedHashMap<>();
-        env.put("day_time", level.getGameTime() % 24000L);
-        env.put("is_day", level.isBrightOutside());
-        env.put("raining", level.isRaining());
-        env.put("thundering", level.isThundering());
-        var biomeKey = level.getBiome(fake.blockPosition()).unwrapKey();
-        env.put("biome", biomeKey.map(k -> TelemetryIds.of(k.identifier())).orElse("unknown"));
-        return env;
+    /** 判变只看环境，发送时再读时钟，避免时间自然流逝导致每 tick 上报。 */
+    record Environment(boolean day, boolean raining, boolean thundering, String biome) {
+        Map<String, Object> snapshot(Level level) {
+            return Map.of("day_time", Math.floorMod(level.getOverworldClockTime(), 24000L),
+                    "is_day", day, "raining", raining, "thundering", thundering, "biome", biome);
+        }
     }
 
-    public static Map<String, Object> collectSurroundings(AngelFakePlayer fake, Map<String, Object> params) {
-        double radius = DEFAULT_SURROUNDINGS_RADIUS;
-        if (params != null && params.get("radius") instanceof Number n) {
-            radius = Math.max(1.0D, Math.min(24.0D, n.doubleValue()));
-        }
-        AABB box = fake.getBoundingBox().inflate(radius);
-        List<Entity> entities = fake.level().getEntities(fake, box);
-        List<Entity> picked = EntityReporter.select(entities, fake.position());
-        List<Map<String, Object>> list = new ArrayList<>(picked.size());
-        for (Entity e : picked) {
-            list.add(describeSurroundingEntity(e, fake));
-        }
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("radius", radius);
-        out.put("entities", list);
+    static Environment environment(AngelFakePlayer fake) {
+        Level level = fake.level();
+        var biome = level.getBiome(fake.blockPosition()).unwrapKey();
+        return new Environment(level.isBrightOutside(), level.isRaining(), level.isThundering(),
+                biome.map(k -> TelemetryIds.of(k.identifier())).orElse("unknown"));
+    }
 
-        // 仅在 6 格内存在非空或正在燃烧的熔炉时附带精简熔炉状态，零额外空转 token
-        List<Map<String, Object>> furnaces = new ArrayList<>();
-        var origin = fake.blockPosition();
-        var level = fake.level();
-        for (int dx = -6; dx <= 6 && furnaces.size() < 4; dx++) {
-            for (int dy = -2; dy <= 2 && furnaces.size() < 4; dy++) {
-                for (int dz = -6; dz <= 6 && furnaces.size() < 4; dz++) {
-                    var pos = origin.offset(dx, dy, dz);
-                    var be = level.getBlockEntity(pos);
-                    if (be instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity furnace) {
-                        boolean hasAny = !furnace.getItem(0).isEmpty()
-                                || !furnace.getItem(1).isEmpty()
-                                || !furnace.getItem(2).isEmpty();
-                        var bs = level.getBlockState(pos);
-                        boolean lit = bs.hasProperty(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT)
-                                && Boolean.TRUE.equals(bs.getValue(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT));
-                        if (hasAny || lit) {
-                            furnaces.add(com.angelavatar.mods.capability.modules.WorldCapabilities.describeFurnace(bs, furnace, pos));
-                        }
-                    }
-                }
-            }
-        }
-        if (!furnaces.isEmpty()) {
-            out.put("furnaces", furnaces);
-        }
-        return out;
+    public static Map<String, Object> collectWorldEnv(AngelFakePlayer fake) {
+        return environment(fake).snapshot(fake.level());
     }
 
     /**
@@ -276,38 +249,9 @@ public final class TelemetryCollectors {
         int take = Math.min(entities.size(), Math.max(0, limit));
         List<Map<String, Object>> list = new ArrayList<>(take);
         for (int i = 0; i < take; i++) {
-            list.add(describeSurroundingEntity(entities.get(i), fake));
+            list.add(EntityCollector.describeSurroundingEntity(entities.get(i), fake));
         }
         return list;
-    }
-
-    /** 单条周边实体的上报字段（管线与受击原路共用，名称统一走 {@link TelemetryIds}）。 */
-    private static Map<String, Object> describeSurroundingEntity(Entity e, AngelFakePlayer fake) {
-        Map<String, Object> info = new LinkedHashMap<>();
-        info.put("name", e.getName().getString());
-        info.put("type", TelemetryIds.of(e.getType()));
-        info.put("dist", round1(Math.sqrt(e.distanceToSqr(fake))));
-        info.put("x", round1(e.getX()));
-        info.put("y", round1(e.getY()));
-        info.put("z", round1(e.getZ()));
-        if (!fake.hasLineOfSight(e)) {
-            info.put("blocked", true);
-        }
-        if (e instanceof Player otherPlayer) {
-            if (!otherPlayer.getMainHandItem().isEmpty()) {
-                info.put("main_hand", TelemetryIds.of(BuiltInRegistries.ITEM.getKey(otherPlayer.getMainHandItem().getItem())));
-            }
-            if (!otherPlayer.getOffhandItem().isEmpty()) {
-                info.put("off_hand", TelemetryIds.of(BuiltInRegistries.ITEM.getKey(otherPlayer.getOffhandItem().getItem())));
-            }
-            if (otherPlayer instanceof net.minecraft.server.level.ServerPlayer sp) {
-                var gm = sp.gameMode.getGameModeForPlayer();
-                if (gm != net.minecraft.world.level.GameType.SURVIVAL) {
-                    info.put("game_mode", gm.getName());
-                }
-            }
-        }
-        return info;
     }
 
     private static Map<String, Object> describeStack(ItemStack stack) {
@@ -388,7 +332,7 @@ public final class TelemetryCollectors {
         return false;
     }
 
-    private static double round1(double val) {
+    static double round1(double val) {
         return Math.round(val * 10.0D) / 10.0D;
     }
 

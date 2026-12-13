@@ -321,7 +321,7 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `hotbar` | `selected_slot` (0–8), `slots[]`（非空槽位 `{slot, item, count}`） |
 | `inventory` | `armor[]` (`{slot, item, count}`), `off_hand`, `items[]`（0–35 非空槽位 `{slot, item, count}`） |
 | `world_env` | `day_time` (0–23999), `is_day`, `raining`, `thundering`, `biome` |
-| `surroundings` | `radius`, `entities[]`（最多 24 个，`{name, type, dist, x, y, z}`） |
+| `entities` | `radius`, `entities[]`（默认向各方向扩展 16 格，上限 24 个实体，含名称、类型、距离、坐标及可选遮挡和玩家信息） |
 
 ### 6.3 主动按需查询（`s2c` `query` ↔ `c2s` `query_result`）
 
@@ -338,7 +338,7 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
   "ts": 1733220004000,
   "payload": {
     "request_id": "req-42",
-    "target": "surroundings",
+    "target": "entities",
     "params": { "radius": 12 }
   }
 }
@@ -355,19 +355,19 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
   "ts": 1733220004050,
   "payload": {
     "request_id": "req-42",
-    "target": "surroundings",
+    "target": "entities",
     "ok": true,
     "data": {
       "radius": 12.0,
       "entities": [
-        { "name": "Steve", "type": "minecraft:player", "dist": 4.2, "x": 10.5, "y": 64.0, "z": -3.1 }
+        { "name": "Steve", "type": "player", "dist": 4.2, "x": 10.5, "y": 64.0, "z": -3.1 }
       ]
     }
   }
 }
 ```
 
-- 支持的 `target`：`pose`, `vitals`, `runtime`, `hands`, `hotbar`, `inventory`, `world_env`, `surroundings`（支持 `params.radius`，范围 `1.0`–`24.0`，默认 `8.0`）, `sight_player`。
+- 支持的 `target`：`pose`, `vitals`, `runtime`, `hands`, `hotbar`, `inventory`, `world_env`, `entities`（支持 `params.radius`，范围 `1.0`–`24.0`，默认 `16.0`）, `sight_player`。
 - 若未传 `request_id`，模组会默认回填外层信封的 `id`。
 - 常见错误码（`ok: false` 时的 `error` 字段）：
   - `missing_target`：缺少 `target`
@@ -387,7 +387,8 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
    - 寻路避障、边缘防坠落、低价值方块搭桥、坐船划行、战斗放风筝、以及低血量零延迟保命反射均已在模组内本地实现，**无需让 LLM 逐格微操**。
    - LLM 只需下发高层意图（如 `follow`、`move`、`kite`、`fish`、`eat`、`mine`）。
 3. **重数据走 `query` 按需拉取**：
-   - 建议将 `inventory`、`surroundings`、`world_env` 在 `telemetry.yml` 中保持 `periodic: false, on_change: false, queryable: true`，给 LLM 暴露一个统一的 `query_mc_state(target)` 工具按需调用，可节省 70%+ 上下文 Token。
+   - 1.2.0-beta 默认每 20 ticks 同步 `world_env`，昼夜、雨、雷、群系变化时补发。时间自然流逝不会触发额外同步。
+   - `entities` 的 `interval_seconds` 控制实体扫描周期，默认 0.15 秒（3 ticks）。默认每次扫描都发送完整快照，空列表用于清空缓存。定向查询立即扫描，不改变主动采集周期。两条路径都走实体配额，不再扫描熔炉。受伤事件的 `nearby` 保持独立。
 4. **多假人路由**：
    - 服务端可按 `auth.payload.player_id`（或 `astrbot_id`）索引每条 WS 连接，轻松支持单进程托管多个不同人设的 MC 假人。
 
