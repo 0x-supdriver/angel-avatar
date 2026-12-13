@@ -23,7 +23,7 @@ public final class TelemetryConfig {
 
     public static final TelemetryConfig DEFAULTS = createDefaults();
 
-    /** 每秒一次的周期固定，按需刷新与周期共享同 tick 的样本。 */
+    /** 每 10 tick 采样，每 20 tick 同步。 */
     public record Sight(boolean enabled, double focusRange, double fanRange, int columns, int maxKinds) {
         public static final Sight DEFAULT = new Sight(true, 12, 9, 5, 4);
 
@@ -104,7 +104,7 @@ public final class TelemetryConfig {
         sb.append("# AngelAvatar 数据采集与上报配置（支持 OP2 游戏内实时热更新）\n");
         sb.append("global:\n");
         sb.append("  debug: ").append(debug).append('\n');
-        sb.append("\n# 第一人称方块感知，每 20 tick 同步，sight 动作及聊天、受伤、死亡可提前刷新\n");
+        sb.append("\n# 第一人称方块感知，每 10 tick 采样，每 20 tick 同步，sight 动作可提前刷新\n");
         sb.append("sight:\n  enabled: ").append(sight.enabled());
         sb.append("\n  focus_range: ").append(sight.focusRange());
         sb.append("\n  fan_range: ").append(sight.fanRange());

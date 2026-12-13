@@ -318,9 +318,9 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 
 模组已移除 `query` 和 `query_result`。插件按假人和当前连接缓存 9 类状态，`summary` 直接在本地汇总。收到 `batch` 时遍历 `payload.items`，将每个 `state_report` 按 kind 整体替换。重连时清空旧代缓存。尚未收到的状态标记为未知。
 
-- 新增第九类状态 `sight`，单帧和 `batch` 都按假人及连接代次覆盖缓存。`data.summary` 是最多 100 字的第一人称方块短句，空串清除缓存。常规每 20 tick 上报一次，仅更新缓存。
+- 新增第九类状态 `sight`，单帧和 `batch` 都按假人及连接代次覆盖缓存。`data.summary` 是最多 100 字的第一人称方块短句，空串清除缓存。每 10 tick 采样，常规每 20 tick 只上报最新一份短句。
 - 下发 `{"action":"sight","args":{}}` 可提前刷新。同一 tick 共用一次采样，保持原周期。`task_finished` 照常 ACK，成功表示已提交状态，短句从 `state_report` 读取，不能假定帧到达顺序。
-- `chat`、`damage`、`death` 通过事件过滤后也会刷新视野。拼装本次上下文时优先使用可选的 `event.payload.data.sight` 字符串，缺失时读取缓存。避免把两份短句重复放入提示词。
+- `chat`、`damage`、`death` 复用最近的本地采样，不触发额外状态上报。拼装本次上下文时优先使用可选的 `event.payload.data.sight` 字符串，缺失时读取缓存。避免把两份短句重复放入提示词。
 
 `telemetry.yml` 顶层 `sight` 默认开启。`enabled` 控制所有视野触发，`focus_range` 和 `fan_range` 默认 12 和 9 格（范围 1～24），`columns` 默认 5 列（5～7 列，每列三条射线），`max_kinds` 默认 4 项（1～4）。采样使用当前朝向，无转头动作，稀疏射线可能漏掉视野内的小目标。游戏内采集页可开关，其他参数修改文件后热重载。
 

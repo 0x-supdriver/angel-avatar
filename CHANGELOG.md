@@ -35,7 +35,7 @@
 
 #### Tasks and primitive results
 
-- `sight` reports a first-person block summary every 20 ticks. The new no-argument `sight` action refreshes it early. Chat, damage and death events can carry the same text in `data.sight`. Configure the rays and output budget in `telemetry.yml`.
+- `sight` samples the first-person view every 10 ticks and reports only the latest summary every 20 ticks. The new no-argument `sight` action refreshes it early. Chat, damage and death events can carry the same text in `data.sight`. Configure the rays and output budget in `telemetry.yml`.
 - `query_blocks` checks visibility in all directions without turning. Counts exclude occluded blocks. Samples give the nearest position for each of up to 16 distinct block types.
 - A targeted `attack` pauses `follow` and its timer. The same task resumes after combat unless stopped or replaced. Paused entries carry `suspended=true` in `runtime.running`.
 
@@ -80,7 +80,7 @@
 
 #### 任务与原语返回值
 
-- 新增 `sight` 状态，每 20 tick 上报第一人称方块短句。无参 `sight` 原语可提前刷新。聊天、受伤、死亡事件可附带同一份 `data.sight`。在 `telemetry.yml` 中配置射线和输出预算。
+- 新增 `sight` 状态，每 10 tick 采样，每 20 tick 仅上报最新的第一人称方块短句。无参 `sight` 原语可提前刷新。聊天、受伤、死亡事件复用本地快照，附带 `data.sight`。在 `telemetry.yml` 中配置射线和输出预算。
 - `query_blocks` 全向环视，不触发转头。仅统计采样可见的方块，坐标样本按种类各取最近一格，最多 16 种。
 - `attack` 锁定目标时暂停 `follow` 和跟随计时，`runtime.running` 标记 `suspended=true`。攻击结束后沿用原任务和目标恢复跟随，已停止或被替换的任务不会恢复。
 

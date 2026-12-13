@@ -250,7 +250,7 @@ public final class BridgeManager {
                 case CHAT, DAMAGE, CRITICAL -> {
                     var fake = AvatarManager.findByPlayerId(id).orElse(null);
                     if (fake != null) {
-                        String text = adapter.sight.refresh(fake, tick, true);
+                        String text = adapter.sight.refresh(fake, tick, false);
                         if (text != null) {
                             data = new java.util.LinkedHashMap<>(data);
                             data.put("sight", text);

@@ -17,7 +17,7 @@ public final class TelemetryAdapter {
     private boolean initial = true;
 
     public TelemetryAdapter(long generation) { this.generation = generation; }
-    public void markTeleported() { states.markTeleported(); }
+    public void markTeleported() { states.markTeleported(); sight.invalidate(); }
 
     public List<Map<String, Object>> damageNearby(AngelFakePlayer fake) {
         return states.entities.damageNearby(fake);
