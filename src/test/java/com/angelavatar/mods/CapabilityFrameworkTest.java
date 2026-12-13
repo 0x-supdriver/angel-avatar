@@ -789,7 +789,7 @@ public final class CapabilityFrameworkTest {
 
                 // 4. 保存并重载 telemetry.yml
                 var cols = new java.util.LinkedHashMap<>(com.angelavatar.mods.config.TelemetryConfig.DEFAULTS.collectors());
-                cols.put("pose", new com.angelavatar.mods.config.CollectorPolicy(true, true, true, 3.0D, 0.25D));
+                cols.put("pose", new com.angelavatar.mods.config.CollectorPolicy(true, true, 3.0D, 0.25D));
                 var tel = new com.angelavatar.mods.config.TelemetryConfig(true, cols);
                 com.angelavatar.mods.config.AvatarConfig.saveTelemetry(tel);
 

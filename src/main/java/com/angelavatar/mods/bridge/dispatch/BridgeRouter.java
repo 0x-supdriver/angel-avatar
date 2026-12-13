@@ -36,23 +36,6 @@ public final class BridgeRouter {
         return tasks;
     }
 
-    @SuppressWarnings("unchecked")
-    public static BridgeEnvelope query(String id, BridgeEnvelope frame, QueryHandler handler) {
-        var payload = frame.payload();
-        String target = Objects.toString(payload.get("target"), "").trim();
-        var params = payload.get("params") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.<String,Object>of();
-        Map<String, Object> result = new LinkedHashMap<>();
-        try {
-            result.putAll(handler.handle(id, target, params));
-        } catch (RuntimeException error) {
-            result.put("ok", false);
-            result.put("error", "query_failed");
-        }
-        result.put("target", target);
-        result.put("request_id", Objects.toString(payload.get("request_id"), frame.id()));
-        return BridgeEnvelope.c2s(BridgeEnvelope.TYPE_QUERY_RESULT, result);
-    }
-
     private static boolean exceedsMaxDepth(String raw, int maxDepth) {
         int depth = 0;
         boolean inString = false;

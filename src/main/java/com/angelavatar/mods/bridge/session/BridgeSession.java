@@ -24,7 +24,6 @@ public final class BridgeSession {
     private final HttpClient http;
     private final String mcVersion, modVersion;
     private final ActionHandler actions;
-    private final QueryHandler queries;
     private final SessionListener listener;
     private NetworkConfig config;
     private BridgeTransport socket;
@@ -37,7 +36,7 @@ public final class BridgeSession {
 
     public BridgeSession(ModelEntry model, String mcVersion, String modVersion, NetworkConfig config,
                          Executor main, ScheduledExecutorService pool, HttpClient http, ActionHandler actions,
-                         QueryHandler queries, SessionListener listener) {
+                         SessionListener listener) {
         this.model = model;
         id = model.playerId();
         this.main = main;
@@ -46,7 +45,6 @@ public final class BridgeSession {
         this.mcVersion = mcVersion;
         this.modVersion = modVersion;
         this.actions = actions;
-        this.queries = queries;
         this.listener = listener;
         this.config = config;
         delay = config.retry();
@@ -209,16 +207,6 @@ public final class BridgeSession {
         } else if ("action".equals(frame.type())) {
             var tasks = BridgeRouter.tasks(frame);
             if (!tasks.isEmpty()) main.execute(() -> { if (current(source)) actions.handle(id, tasks); });
-        } else if ("query".equals(frame.type())) {
-            long expires = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-            main.execute(() -> {
-                if (!current(source)) return;
-                var reply = BridgeRouter.query(id, frame, System.nanoTime() < expires ? queries :
-                        (pid, target, params) -> Map.of("ok", false, "error", "server_thread_timeout"));
-                synchronized (this) {
-                    if (current(source) && writer.offer(reply) != SendResult.ACCEPTED) lost(source);
-                }
-            });
         }
     }
 

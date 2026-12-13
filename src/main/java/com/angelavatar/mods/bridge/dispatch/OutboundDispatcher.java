@@ -11,7 +11,7 @@ public final class OutboundDispatcher {
     private final Executor executor;
     private final BridgeTransport socket;
     private final Runnable failure;
-    private final Queue<BridgeEnvelope> control = new ArrayDeque<>(), responses = new ArrayDeque<>(), events = new ArrayDeque<>();
+    private final Queue<BridgeEnvelope> control = new ArrayDeque<>(), events = new ArrayDeque<>();
     // 聊天在事件内部优先，普通事件不能占满最后 32 个名额。
     private final Queue<BridgeEnvelope> chats = new ArrayDeque<>();
     private final Map<String, Map<String, Object>> pending = new LinkedHashMap<>();
@@ -28,7 +28,6 @@ public final class OutboundDispatcher {
     public synchronized SendResult offer(BridgeEnvelope frame) {
         if (closed) return SendResult.OFFLINE;
         var queue = switch (frame.type()) {
-            case BridgeEnvelope.TYPE_QUERY_RESULT -> responses;
             case BridgeEnvelope.TYPE_EVENT -> "chat".equals(frame.payload().get("event")) ? chats : events;
             default -> control;
         };
@@ -72,7 +71,6 @@ public final class OutboundDispatcher {
 
     private synchronized BridgeEnvelope next() {
         if (!control.isEmpty()) return control.remove();
-        if (!responses.isEmpty()) return responses.remove();
         if ((!chats.isEmpty() || !events.isEmpty()) && (!preferState || ready.isEmpty())) {
             preferState = true;
             return chats.isEmpty() ? events.remove() : chats.remove();
@@ -110,7 +108,6 @@ public final class OutboundDispatcher {
     public synchronized void close() {
         closed = true;
         control.clear();
-        responses.clear();
         events.clear();
         chats.clear();
         pending.clear();

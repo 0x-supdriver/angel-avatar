@@ -3,12 +3,11 @@ package com.angelavatar.mods.config;
 /**
  * 单个数据采集项的策略配置。
  *
- * <p>{@code periodic}、{@code onChange}、{@code queryable} 三个开关互不互斥，可自由组合。
+ * <p>{@code periodic}、{@code onChange} 两个开关互不互斥，可自由组合。
  */
 public record CollectorPolicy(
         boolean periodic,
         boolean onChange,
-        boolean queryable,
         double intervalSeconds,
         double debounceSeconds
 ) {

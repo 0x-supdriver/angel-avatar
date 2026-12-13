@@ -7,7 +7,7 @@ import com.angelavatar.mods.bridge.BridgeManager;
 import com.angelavatar.mods.config.CollectorPolicy;
 import com.angelavatar.mods.entity.AngelFakePlayer;
 
-/** 每个连接独立限频。interval 控制世界扫描，查询不占用主动同步周期。 */
+/** 每个连接独立限频。interval 控制世界扫描。 */
 final class EntitySync {
     private final StateSync.Channel channel = new StateSync.Channel();
     private CollectorPolicy policy;
@@ -39,7 +39,7 @@ final class EntitySync {
 
     void tick(AngelFakePlayer fake, long tick, CollectorPolicy current) {
         if (!due(tick, current)) return;
-        latest = EntityCollector.collect(fake, Map.of());
+        latest = EntityCollector.collect(fake);
         sampledAt = fake.level().getGameTime();
         entityId = fake.getId();
         dimension = fake.level().dimension();

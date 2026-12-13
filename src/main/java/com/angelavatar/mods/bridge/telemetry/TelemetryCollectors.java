@@ -14,70 +14,14 @@ import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 
-import com.angelavatar.mods.config.AvatarConfig;
-import com.angelavatar.mods.config.CollectorPolicy;
 import com.angelavatar.mods.entity.AngelFakePlayer;
-import com.angelavatar.mods.entity.AvatarManager;
 
 /**
- * 游戏数据采集器集合与统一主动查询路由。
+ * 主动状态同步使用的采集器。
  */
 public final class TelemetryCollectors {
 
     private TelemetryCollectors() {
-    }
-
-    /** 统一主动查询入口（供 BridgeRouter 路由 {@code type="query"}）。 */
-    public static Map<String, Object> handleQuery(String playerId, String target, Map<String, Object> params) {
-        Map<String, Object> resp = new LinkedHashMap<>();
-        if (target == null || target.isBlank()) {
-            resp.put("ok", false);
-            resp.put("error", "missing_target");
-            return resp;
-        }
-        CollectorPolicy policy = AvatarConfig.telemetry.policy(target);
-        if (!policy.queryable()) {
-            resp.put("ok", false);
-            resp.put("error", "query_disabled");
-            return resp;
-        }
-        AngelFakePlayer fake = AvatarManager.findByPlayerId(playerId).orElse(null);
-        if (fake == null) {
-            resp.put("ok", false);
-            resp.put("error", "avatar_offline");
-            return resp;
-        }
-        Map<String, Object> data = collect(fake, target, params);
-        if (data == null) {
-            resp.put("ok", false);
-            resp.put("error", "unknown_target");
-            return resp;
-        }
-        resp.put("ok", true);
-        resp.put("data", data);
-        if (AvatarConfig.telemetry.debug()) {
-            com.angelavatar.mods.AngelAvatarMod.LOGGER.info(
-                    "[Telemetry-Debug] query player={} target={} ok=true", playerId, target);
-        }
-        return resp;
-    }
-
-    public static Map<String, Object> collect(
-            AngelFakePlayer fake,
-            String target,
-            Map<String, Object> params
-    ) {
-        return switch (target) {
-            case "pose" -> collectPose(fake);
-            case "vitals" -> collectVitals(fake);
-            case "runtime" -> fake.getCapabilitySet().exportRuntimeStateForModel(fake.level().getGameTime());
-            case "hands" -> collectHands(fake);
-            case "hotbar" -> collectHotbar(fake);
-            case "inventory" -> collectInventory(fake);
-            case "world_env" -> collectWorldEnv(fake);
-            case "entities" -> EntityCollector.collect(fake, params).payload();
-            default -> null;
-        };
     }
 
     public static Map<String, Object> collectPose(AngelFakePlayer fake) {
@@ -114,24 +58,12 @@ public final class TelemetryCollectors {
         }
     }
 
-    public static Map<String, Object> collectVitals(AngelFakePlayer fake) {
-        return Vitals.read(fake, null).snapshot();
-    }
-
-    public static Map<String, Object> collectHands(AngelFakePlayer fake) {
-        return collectHands(fake, countReturningLoyaltyTridents(fake));
-    }
-
     static Map<String, Object> collectHands(AngelFakePlayer fake, int returning) {
         Map<String, Object> hands = new LinkedHashMap<>();
         hands.put("main_hand", describeStack(fake.getMainHandItem()));
         hands.put("off_hand", describeStack(fake.getOffhandItem()));
         appendReturningLoyaltyTridents(returning, hands);
         return hands;
-    }
-
-    public static Map<String, Object> collectHotbar(AngelFakePlayer fake) {
-        return collectHotbar(fake, countReturningLoyaltyTridents(fake));
     }
 
     static Map<String, Object> collectHotbar(AngelFakePlayer fake, int returning) {
@@ -192,10 +124,6 @@ public final class TelemetryCollectors {
         var biome = level.getBiome(fake.blockPosition()).unwrapKey();
         return new Environment(level.isBrightOutside(), level.isRaining(), level.isThundering(),
                 biome.map(k -> TelemetryIds.of(k.identifier())).orElse("unknown"));
-    }
-
-    public static Map<String, Object> collectWorldEnv(AngelFakePlayer fake) {
-        return environment(fake).snapshot(fake.level());
     }
 
     private static Map<String, Object> describeStack(ItemStack stack) {

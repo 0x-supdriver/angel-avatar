@@ -687,27 +687,23 @@ public final class AngelConfigScreen extends Screen {
         for (String name : COLLECTOR_NAMES) {
             y = addSectionHeader(left, y, w, "── 采集器: " + name + " ──");
             CollectorPolicy pol = telemetryDraft.collectors().getOrDefault(
-                    name, new CollectorPolicy(false, false, true, 5.0D, 0.5D));
+                    name, new CollectorPolicy(false, false, 5.0D, 0.5D));
             addScrollToggle(left, y, half, "定期上报", pol.periodic(),
-                    v -> updateCollector(name, new CollectorPolicy(v, pol.onChange(), pol.queryable(), pol.intervalSeconds(), pol.debounceSeconds())));
+                    v -> updateCollector(name, new CollectorPolicy(v, pol.onChange(), pol.intervalSeconds(), pol.debounceSeconds())));
             addScrollToggle(left + half + 8, y, half, "变化上报", pol.onChange(),
-                    v -> updateCollector(name, new CollectorPolicy(pol.periodic(), v, pol.queryable(), pol.intervalSeconds(), pol.debounceSeconds())));
-            y += row;
-
-            addScrollToggle(left, y, half, "允许主动查询", pol.queryable(),
-                    v -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), v, pol.intervalSeconds(), pol.debounceSeconds())));
+                    v -> updateCollector(name, new CollectorPolicy(pol.periodic(), v, pol.intervalSeconds(), pol.debounceSeconds())));
             y += row;
 
             addScrollNumeric(left, y, w, "entities".equals(name) ? "实体扫描周期 (interval)" : "上报周期 (interval)",
                     String.format(Locale.ROOT, "%.2f 秒", pol.intervalSeconds()),
-                    () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), Math.max(0.05D, round2(pol.intervalSeconds() - (pol.intervalSeconds() <= 1 ? 0.05D : 1.0D))), pol.debounceSeconds())),
-                    () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), Math.min(120.0D, round2(pol.intervalSeconds() + (pol.intervalSeconds() < 1 ? 0.05D : 1.0D))), pol.debounceSeconds())));
+                    () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), Math.max(0.05D, round2(pol.intervalSeconds() - (pol.intervalSeconds() <= 1 ? 0.05D : 1.0D))), pol.debounceSeconds())),
+                    () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), Math.min(120.0D, round2(pol.intervalSeconds() + (pol.intervalSeconds() < 1 ? 0.05D : 1.0D))), pol.debounceSeconds())));
             y += row;
 
             addScrollNumeric(left, y, w, "防抖窗口 (debounce)",
                     String.format(Locale.ROOT, "%.2f 秒", pol.debounceSeconds()),
-                    () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), pol.intervalSeconds(), Math.max(0.0D, round2(pol.debounceSeconds() - 0.1D)))),
-                    () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), pol.intervalSeconds(), Math.min(10.0D, round2(pol.debounceSeconds() + 0.1D)))));
+                    () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.intervalSeconds(), Math.max(0.0D, round2(pol.debounceSeconds() - 0.1D)))),
+                    () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.intervalSeconds(), Math.min(10.0D, round2(pol.debounceSeconds() + 0.1D)))));
             y += row + 4;
         }
         contentHeight = y + 4;

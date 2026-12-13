@@ -29,8 +29,7 @@ RCON_TARGET = PLAYER_ID
 clients = {}
 states = {}
 done_history = []
-query_futures = {}
-req_seq = 0
+ack_counts = {}
 
 
 # ---------------- RCON 客户端（纯标准库） ----------------
@@ -151,6 +150,7 @@ async def handle_ws_client(reader: asyncio.StreamReader, writer: asyncio.StreamW
             if mtype == "auth":
                 pid = p.get("player_id")
                 clients[pid] = writer
+                states[pid] = {}
                 writer.write(encode_ws_frame(json.dumps({
                     "v": 1, "id": env.get("id", "1"), "dir": "s2c",
                     "type": "auth_result", "ts": int(time.time() * 1000),
@@ -164,7 +164,7 @@ async def handle_ws_client(reader: asyncio.StreamReader, writer: asyncio.StreamW
                     "payload": {"seq": p.get("seq", 0)}
                 })))
                 await writer.drain()
-            elif mtype in ("state_report", "batch") and pid:
+            elif mtype in ("state_report", "batch") and pid and clients.get(pid) is writer:
                 for item in (p.get("items", []) if mtype == "batch" else [env]):
                     if item.get("type") != "state_report":
                         continue
@@ -172,18 +172,25 @@ async def handle_ws_client(reader: asyncio.StreamReader, writer: asyncio.StreamW
                     kind = report.get("kind")
                     data = report.get("data", {})
                     states.setdefault(pid, {})[kind] = data
-                    if kind == "runtime":
-                        done_history.extend(data.get("done", []))
-            elif mtype == "query_result":
-                rid = p.get("request_id")
-                fut = query_futures.pop(rid, None)
-                if fut and not fut.done():
-                    fut.set_result(p)
+            elif mtype == "event" and p.get("event") == "task_finished" and clients.get(pid) is writer:
+                data = p["data"]
+                key = (pid, data["task_id"])
+                count = ack_counts.get(key, 0)
+                if count == 0 and pid == PLAYER_ID:
+                    done_history.append(data)
+                if count < 4:
+                    ack_counts[key] = count + 1
+                    writer.write(encode_ws_frame(json.dumps({
+                        "v": 1, "id": env["id"], "dir": "s2c", "type": "task_ack",
+                        "ts": int(time.time() * 1000), "payload": {"task_id": data["task_id"]}
+                    })))
+                    await writer.drain()
     except Exception:
         pass
     finally:
         if pid and clients.get(pid) is writer:
             clients.pop(pid, None)
+            states.pop(pid, None)
         writer.close()
 
 
@@ -200,27 +207,8 @@ async def send_ws_action(action: str, args: dict = None):
     await writer.drain()
 
 
-async def query_state(target: str, params: dict = None) -> dict:
-    global req_seq
-    writer = clients.get(PLAYER_ID)
-    if not writer:
-        return {"ok": False, "error": "not_connected"}
-    req_seq += 1
-    rid = f"q_{req_seq}"
-    fut = asyncio.get_running_loop().create_future()
-    query_futures[rid] = fut
-    msg = json.dumps({
-        "v": 1, "id": rid, "dir": "s2c", "type": "query",
-        "ts": int(time.time() * 1000),
-        "payload": {"request_id": rid, "target": target, "params": params or {}}
-    })
-    writer.write(encode_ws_frame(msg))
-    await writer.drain()
-    try:
-        return await asyncio.wait_for(fut, timeout=5.0)
-    except asyncio.TimeoutError:
-        query_futures.pop(rid, None)
-        return {"ok": False, "error": "timeout"}
+def cached_state(kind: str) -> dict:
+    return states.get(PLAYER_ID, {}).get(kind, {})
 
 
 def ensure_rcon_enabled():
@@ -297,14 +285,14 @@ async def run_group_b(rcon: RconClient):
     rcon.command(f"execute at {RCON_TARGET} run fill ~-4 ~-1 ~-4 ~4 ~-1 ~4 minecraft:dirt")
     await asyncio.sleep(0.5)
     done_history.clear()
-    p0 = (await query_state("pose")).get("data", {})
+    p0 = cached_state("pose")
     await send_ws_action("look_dir", {"yaw": 90.0, "pitch": 15.0})
     await send_ws_action("look_at", {"target": "天使二号机"})
     await send_ws_action("posture", {"pose": "sneak", "duration_ticks": 20})
     await asyncio.sleep(1.2)
     await send_ws_action("move", {"x": p0["x"] + 4, "y": p0["y"], "z": p0["z"] + 4, "mode": "walk"})
     await asyncio.sleep(4.0)
-    p_mid = (await query_state("pose")).get("data", {})
+    p_mid = cached_state("pose")
     await send_ws_action("sneak_move", {"x": p_mid["x"] - 2, "y": p_mid["y"], "z": p_mid["z"]})
     await asyncio.sleep(2.5)
     await send_ws_action("wander", {"radius": 4.0})
@@ -313,7 +301,7 @@ async def run_group_b(rcon: RconClient):
     await asyncio.sleep(2.0)
     await send_ws_action("stop_all", {})
     await asyncio.sleep(0.5)
-    p1 = (await query_state("pose")).get("data", {})
+    p1 = cached_state("pose")
     moved = (
         abs(p_mid.get("x", 0) - p0.get("x", 0)) > 0.5
         or abs(p_mid.get("z", 0) - p0.get("z", 0)) > 0.5
@@ -327,14 +315,14 @@ async def run_group_b(rcon: RconClient):
 
 async def run_group_c(rcon: RconClient):
     done_history.clear()
-    inv_before = (await query_state("inventory")).get("data", {})
+    inv_before = cached_state("inventory")
     await send_ws_action("select_slot", {"slot": 1})
     await asyncio.sleep(0.5)
     await send_ws_action("drop_item", {"all": False})
     await send_ws_action("equip", {"mode": "offhand", "slot": 5})
     await send_ws_action("eat_slot", {"slot": 4})
     await asyncio.sleep(0.8)
-    p = (await query_state("pose")).get("data", {})
+    p = cached_state("pose")
     bx, by, bz = int(p["x"]) + 1, int(p["y"]) + 1, int(p["z"])
     rcon.command(f"setblock {bx} {by} {bz} minecraft:oak_button[face=floor]")
     rcon.command(f"execute at {RCON_TARGET} run summon minecraft:pig ~1 ~ ~1")
@@ -347,8 +335,8 @@ async def run_group_c(rcon: RconClient):
     await asyncio.sleep(0.4)
     await send_ws_action("mine", {"x": px, "y": py, "z": pz})
     await asyncio.sleep(1.5)
-    hotbar_after = (await query_state("hotbar")).get("data", {})
-    vitals_after = (await query_state("vitals")).get("data", {})
+    hotbar_after = cached_state("hotbar")
+    vitals_after = cached_state("vitals")
     actions_done = {d.get("action"): d.get("status") for d in done_history}
     ok = (
         len(inv_before.get("armor", [])) == 4
@@ -375,14 +363,14 @@ async def run_group_d(rcon: RconClient):
     await asyncio.sleep(2.5)
 
     done_history.clear()
-    p_pre = (await query_state("pose")).get("data", {})
+    p_pre = cached_state("pose")
     await send_ws_action("pillar_up", {"height": 2})
     await asyncio.sleep(2.2)
-    p_pillar = (await query_state("pose")).get("data", {})
+    p_pillar = cached_state("pose")
 
     await send_ws_action("bury_shelter", {})
     await asyncio.sleep(1.8)
-    p_bury = (await query_state("pose")).get("data", {})
+    p_bury = cached_state("pose")
 
     # 造一个 1 格宽门洞并测试 seal_entrance
     bx, by, bz = int(p_pre["x"]) + 2, int(p_pre["y"]), int(p_pre["z"])
@@ -415,7 +403,7 @@ async def run_group_e(rcon: RconClient):
     done_history.clear()
     rcon.command(f"execute at {RCON_TARGET} run summon minecraft:zombie ~2 ~ ~2")
     await asyncio.sleep(1.0)
-    surr = (await query_state("entities", {"radius": 8})).get("data", {})
+    surr = cached_state("entities")
     await send_ws_action("select_slot", {"slot": 0})
     await send_ws_action("attack", {"target": "Zombie", "jump_crit": True})
     await asyncio.sleep(2.0)
@@ -431,13 +419,13 @@ async def run_group_f(rcon: RconClient):
     rcon.command(f"execute at {RCON_TARGET} run fill ~-2 ~ ~-4 ~6 ~5 ~5 minecraft:air")
     rcon.command(f"execute at {RCON_TARGET} run fill ~-2 ~-1 ~-4 ~6 ~-1 ~5 minecraft:dirt")
     await asyncio.sleep(0.5)
-    p0 = (await query_state("pose")).get("data", {})
+    p0 = cached_state("pose")
     wx, wy, wz = int(p0["x"]) + 2, int(p0["y"]), int(p0["z"])
     rcon.command(f"fill {wx} {wy} {wz-2} {wx} {wy+1} {wz+2} minecraft:stone")
     await asyncio.sleep(0.3)
     await send_ws_action("move", {"x": p0["x"] + 4.0, "y": p0["y"], "z": p0["z"], "mode": "walk"})
     await asyncio.sleep(5.5)
-    p_wall = (await query_state("pose")).get("data", {})
+    p_wall = cached_state("pose")
     wall_ok = p_wall.get("x", p0["x"]) >= p0["x"] + 2.5
 
     # 2. 坐船划行 + 船上钓鱼
@@ -448,10 +436,10 @@ async def run_group_f(rcon: RconClient):
     await asyncio.sleep(0.6)
     await send_ws_action("interact_entity", {"target": "Oak Boat"})
     await asyncio.sleep(0.6)
-    p_boat0 = (await query_state("pose")).get("data", {})
+    p_boat0 = cached_state("pose")
     await send_ws_action("move", {"x": p_boat0["x"] + 4.0, "y": p_boat0["y"], "z": p_boat0["z"], "mode": "walk"})
     await asyncio.sleep(2.0)
-    p_boat1 = (await query_state("pose")).get("data", {})
+    p_boat1 = cached_state("pose")
     boat_moved = abs(p_boat1.get("x", 0) - p_boat0.get("x", 0)) > 0.8
     await send_ws_action("fish", {"max_duration_ticks": 100})
     await asyncio.sleep(6.5)
@@ -461,26 +449,26 @@ async def run_group_f(rcon: RconClient):
     rcon.command("angela config set keep_inventory_on_death true")
     rcon.command(f"damage {RCON_TARGET} 50 minecraft:out_of_world")
     await asyncio.sleep(1.5)
-    inv_after_death = (await query_state("inventory")).get("data", {})
+    inv_after_death = cached_state("inventory")
     keep_inv_ok = len(inv_after_death.get("armor", [])) == 4 and len(inv_after_death.get("items", [])) >= 4
 
     rcon.command("angela config set invulnerable true")
     await asyncio.sleep(0.5)
     rcon.command(f"damage {RCON_TARGET} 10 minecraft:generic")
     await asyncio.sleep(0.5)
-    v_invuln = (await query_state("vitals")).get("data", {})
+    v_invuln = cached_state("vitals")
     invuln_ok = v_invuln.get("hp", 0) >= 19.5
     rcon.command("angela config reload")
 
     # 4. offline / online 原地坐标持久化
-    p_off = (await query_state("pose")).get("data", {})
+    p_off = cached_state("pose")
     rcon.command(f"angela set {PLAYER_ID} offline")
     await asyncio.sleep(1.0)
-    q_off = await query_state("pose")
+    offline = PLAYER_ID not in clients
     rcon.command(f"angela set {PLAYER_ID} online")
     await asyncio.sleep(2.0)
-    p_on = (await query_state("pose")).get("data", {})
-    persist_ok = (not q_off.get("ok", True)) and abs(p_on.get("x", 999) - p_off.get("x", 0)) < 1.5
+    p_on = cached_state("pose")
+    persist_ok = offline and abs(p_on.get("x", 999) - p_off.get("x", 0)) < 1.5
 
     ok = wall_ok and boat_moved and fish_done and keep_inv_ok and invuln_ok and persist_ok
     return ok, {
@@ -502,19 +490,19 @@ async def run_group_g(rcon: RconClient):
     await asyncio.sleep(0.6)
 
     # 1. pillar_up 真实起跳垫高 3 格
-    p_pil0 = (await query_state("pose")).get("data", {})
+    p_pil0 = cached_state("pose")
     await send_ws_action("pillar_up", {"height": 3})
     await asyncio.sleep(4.5)
-    p_pil1 = (await query_state("pose")).get("data", {})
+    p_pil1 = cached_state("pose")
     pillar_ok = p_pil1.get("y", 0) >= p_pil0.get("y", 0) + 2.8
 
     # 2. bury_shelter 真实挖三填一（带裂纹挖掘 + 落坑 + 头顶封口）
     rcon.command(f"tp {RCON_TARGET} 8.5 81 4.5")
     await asyncio.sleep(0.5)
-    p_bury0 = (await query_state("pose")).get("data", {})
+    p_bury0 = cached_state("pose")
     await send_ws_action("bury_shelter", {})
     await asyncio.sleep(8.0)
-    p_bury1 = (await query_state("pose")).get("data", {})
+    p_bury1 = cached_state("pose")
     cap_check = rcon.command("execute if block 8 80 4 minecraft:air")
     bury_ok = (p_bury1.get("y", 99) <= p_bury0.get("y", 81) - 2.8) and ("Test failed" in cap_check or "0" in cap_check)
 
@@ -540,7 +528,7 @@ async def run_group_g(rcon: RconClient):
     await asyncio.sleep(0.3)
     await send_ws_action("kite", {"target": "zombie", "duration_ticks": 100, "jump_crit": True})
     await asyncio.sleep(5.2)
-    p_kite = (await query_state("pose")).get("data", {})
+    p_kite = cached_state("pose")
     kite_safe_ok = p_kite.get("y", 0) >= 80.5
 
     ok = pillar_ok and bury_ok and place_scaffold_ok and kite_safe_ok

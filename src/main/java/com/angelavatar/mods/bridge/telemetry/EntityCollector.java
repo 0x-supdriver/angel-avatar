@@ -15,9 +15,9 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
 
 import static com.angelavatar.mods.bridge.telemetry.TelemetryCollectors.round1;
 
-/** 主动同步和按需查询共用的实体采集器。仅在配额筛选后计算视线和物品信息。 */
+/** 实体状态采集器。仅在配额筛选后计算视线和物品信息。 */
 final class EntityCollector {
-    private static final double DEFAULT_RADIUS = 16.0D;
+    private static final double SCAN_RADIUS = 16.0D;
 
     private EntityCollector() {}
 
@@ -50,12 +50,8 @@ final class EntityCollector {
         }
     }
 
-    static Snapshot collect(AngelFakePlayer fake, Map<String, Object> params) {
-        double radius = DEFAULT_RADIUS;
-        if (params != null && params.get("radius") instanceof Number n) {
-            radius = Math.max(1.0D, Math.min(24.0D, n.doubleValue()));
-        }
-        AABB box = fake.getBoundingBox().inflate(radius);
+    static Snapshot collect(AngelFakePlayer fake) {
+        AABB box = fake.getBoundingBox().inflate(SCAN_RADIUS);
         List<Entity> picked = EntityReporter.scan(fake, box);
         List<Map<String, Object>> list = new ArrayList<>(picked.size());
         Vec3 observerSpeed = fake.getKnownSpeed();
@@ -71,7 +67,7 @@ final class EntityCollector {
             EntityDetails.append(channel, e, info);
             list.add(info);
         }
-        return new Snapshot(radius, list);
+        return new Snapshot(SCAN_RADIUS, list);
     }
 
     /** 水平极坐标。+X 转向 +Z 为正，速度单位为格/tick。水平重合时没有径向基。 */

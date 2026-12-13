@@ -10,6 +10,10 @@ public final class StateSyncTest {
         testTaskResultLimits();
         testWorldEnvironment();
         var entities = new EntitySync();
+        var legacy = TelemetryConfig.fromMap(Map.of("collectors", Map.of("entities",
+                Map.of("queryable", true, "interval_seconds", 0.25))));
+        if (legacy.toYamlText().contains("queryable") || legacy.policy("entities").intervalTicks() != 5)
+            throw new AssertionError("旧查询开关应被丢弃，扫描周期保留");
         var policy = TelemetryConfig.DEFAULTS.policy("entities");
         for (int tick = 0; tick <= 60; tick++) {
             if (entities.due(tick, policy) != (tick % 3 == 0)) {
@@ -37,7 +41,7 @@ public final class StateSyncTest {
         check(runtime, tasks, 500, 3, false, null);
         runtime.submitted(com.angelavatar.mods.bridge.SendResult.BACKPRESSURE);
         check(runtime, tasks, 501, 3, false, "change");
-        var off = new CollectorPolicy(false, false, true, 1, 0);
+        var off = new CollectorPolicy(false, false, 1, 0);
         if (entities.due(62, off) || !entities.due(63, policy)) {
             throw new AssertionError("热重载应按开关重新建立实体基线");
         }
@@ -45,7 +49,7 @@ public final class StateSyncTest {
         check(periodic, policy, 0, 1, false, "periodic");
         check(periodic, policy, 3, 1, false, "periodic");
         check(periodic, policy, 6, 0, false, "periodic");
-        policy = new CollectorPolicy(false, true, true, 0.15, 0);
+        policy = new CollectorPolicy(false, true, 0.15, 0);
         var changed = new StateSync.Channel();
         check(changed, policy, 0, 1, false, "change");
         check(changed, policy, 3, 1, false, null);
@@ -62,7 +66,7 @@ public final class StateSyncTest {
             check(vitals, TelemetryConfig.DEFAULTS.policy("vitals"), t, t, false, "change");
         }
         check(pose, TelemetryConfig.DEFAULTS.policy("pose"), 401, 2, true, "change");
-        var slow = new CollectorPolicy(false, true, true, 1, 0.1);
+        var slow = new CollectorPolicy(false, true, 1, 0.1);
         check(vitals, slow, 401, 1, false, "change");
         check(vitals, slow, 402, 2, false, null);
         check(vitals, slow, 403, 3, false, null);

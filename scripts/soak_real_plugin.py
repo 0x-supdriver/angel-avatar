@@ -47,7 +47,7 @@ SETTLE_MAX = 30.0           # 分块发言收敛总上限
 ANCHOR_TIMEOUT = 6.0        # 注入行/受击行出现在日志里的上限
 WS_AUTH_TIMEOUT = 30.0      # offline→online 后等待 WS 鉴权锚点上限
 RESPAWN_TIMEOUT = 30.0      # 死亡→原地复活锚点上限
-IDLE_WINDOW_SEC = 120.0     # 每 25 轮插入的纯静默空闲窗（验证退避）
+IDLE_WINDOW_SEC = 120.0     # 每 25 轮插入的纯静默空闲窗（观察状态上报）
 STATUS_INTERVAL = 300.0     # 周期性 bridge status 健康检查间隔
 MIN_ROUND_BUDGET = 400.0    # 剩余时间不足以跑完一整轮（含 150s×2 超时路径）时收尾
 
@@ -80,7 +80,7 @@ ACTION_MSGS = [
     "一边跳一边挥手的组合动作来一个",
     "原地小碎步跑起来给我看看",
 ]
-QUERY_MSGS = [
+STATE_MSGS = [
     "查一下你现在背包里有什么物品，报给我听",
     "看看你周围 8 格内都有什么实体，说一下",
     "报一下你现在的血量和饱食度",
@@ -106,7 +106,7 @@ LIVENESS_MSGS = [
     "确认一下你现在状态正常，回我一句",
 ]
 
-SCENARIO_ORDER = ["greet", "action", "query", "damage", "lifecycle"]
+SCENARIO_ORDER = ["greet", "action", "state", "damage", "lifecycle"]
 
 # 日志错误扫描模式（命中即收集，最终人工/汇总过滤）
 ERROR_PATTERNS = (
@@ -212,9 +212,7 @@ class LogTail:
             return "chat_in"
         if "[Rcon: Applied" in text and "damage to" in text:
             return "rcon_damage"
-        if "[Telemetry-Debug] query" in text:
-            return "query"
-        if "[Telemetry-Debug] report" in text:
+        if "[Telemetry-Debug] state" in text:
             return "report"
         if "WS 鉴权接入成功" in text:
             return "ws_auth"
@@ -380,11 +378,9 @@ class SoakRunner:
                     "msg": msg, "anchor_ts": anchor["ts"], "latency": None}
         latency_ms = reply["ts"] - anchor["ts"]
         j2, texts = self.wait_settle(j)
-        queries = [e["text"] for e in self.tail.events_between(i, self.tail.snapshot_len())
-                   if e["kind"] == "query"]
         return {"ok": True, "msg": msg, "latency_ms": latency_ms,
                 "reply_first": reply["text"].split("]: ", 1)[-1],
-                "reply_chunks": len(texts), "reply_all": texts, "queries": queries,
+                "reply_chunks": len(texts), "reply_all": texts,
                 "anchor_ts": anchor["ts"]}
 
     # ---- 五类场景 ----
@@ -400,10 +396,10 @@ class SoakRunner:
         r["scenario"] = "action"
         return r
 
-    def scen_query(self, n):
-        msg = QUERY_MSGS[n % len(QUERY_MSGS)]
+    def scen_state(self, n):
+        msg = STATE_MSGS[n % len(STATE_MSGS)]
         r = self.send_chat(msg)
-        r["scenario"] = "query"
+        r["scenario"] = "state"
         return r
 
     def scen_damage(self, n):
@@ -435,15 +431,13 @@ class SoakRunner:
             if idx is not None:
                 settle_from = max(settle_from, idx)
         _, texts = self.wait_settle(settle_from)
-        queries = [e["text"] for e in self.tail.events_between(i, self.tail.snapshot_len())
-                   if e["kind"] == "query"]
         r = {
             "scenario": "damage",
             "ok": reply_d is not None or reply_c is not None,
             "dmg_latency_ms": (reply_d["ts"] - dmg["ts"]) if reply_d else None,
             "preempt_msg": pre,
             "preempt_latency_ms": (reply_c["ts"] - chat["ts"]) if (reply_c and chat) else None,
-            "reply_all": texts, "queries": queries,
+            "reply_all": texts,
             "anchor_ts": dmg["ts"],
         }
         if not r["ok"]:
@@ -532,7 +526,7 @@ class SoakRunner:
         end_idx = self.tail.snapshot_len()
         evs = self.tail.events_between(start_idx, end_idx)
         runtime_ts = [e["ts"] for e in evs
-                      if e["kind"] == "report" and "target=runtime" in e["text"] and "reason=periodic" in e["text"]]
+                      if e["kind"] == "report" and "kind=runtime" in e["text"]]
         diffs = [round((b - a) / 1000.0, 2) for a, b in zip(runtime_ts, runtime_ts[1:])]
         rec = {
             "round": round_no,
@@ -541,10 +535,9 @@ class SoakRunner:
             "runtime_reports": len(runtime_ts),
             "report_total": sum(1 for e in evs if e["kind"] == "report"),
             "spontaneous_chat": [e["text"] for e in evs if e["kind"] == "chat_in"],
-            "queries": [e["text"] for e in evs if e["kind"] == "query"],
         }
         self.results["idle_windows"].append(rec)
-        print(f"  [idle] 退避间隔序列: {diffs}", flush=True)
+        print(f"  [idle] 上报间隔序列: {diffs}", flush=True)
 
     # ---- 主循环 ----
     def run(self):
@@ -583,7 +576,7 @@ class SoakRunner:
                 flag = "✓" if st["ok"] else "✗✗✗ WS 状态异常！"
                 print(f"  [health @ {elapsed/60:.1f}m] {flag} {st['resp']}", flush=True)
 
-            # 每 25 轮：清场 + 空闲退避窗
+            # 每 25 轮：清场 + 空闲观察窗
             if round_no > 0 and round_no % 25 == 0:
                 self.maintenance(round_no)
                 self.idle_window(round_no)
@@ -598,8 +591,8 @@ class SoakRunner:
                 r = self.scen_greet(cycle_n)
             elif scen == "action":
                 r = self.scen_action(cycle_n)
-            elif scen == "query":
-                r = self.scen_query(cycle_n)
+            elif scen == "state":
+                r = self.scen_state(cycle_n)
             else:
                 r = self.scen_damage(cycle_n)
             r["round"] = round_no
@@ -626,10 +619,9 @@ class SoakRunner:
                 if lv.get("latency_ms"):
                     summary += f" | 存活应答 {lv['latency_ms']/1000:.2f}s"
                 summary += f" | bridge {'OK' if r.get('bridge_ok') else 'FAIL'}"
-            nq = len(r.get("queries") or [])
             err = r.get("error", "")
             print(f"  #{round_no:03d} [{scen:<17}] {'✓' if ok else '✗'}{summary}"
-                  f" query={nq} ({time.monotonic()-t_round:.1f}s){' ' + err if err else ''}", flush=True)
+                  f" ({time.monotonic()-t_round:.1f}s){' ' + err if err else ''}", flush=True)
 
             # 增量同步日志错误
             with self.tail.lock:
@@ -708,15 +700,13 @@ class SoakRunner:
         if fails:
             lines.append(f"  非 CONNECTED 记录: {fails}")
         for w in self.results["idle_windows"]:
-            lines.append(f"空闲窗@轮{w['round']}: runtime 退避间隔 {w['runtime_intervals']}")
+            lines.append(f"空闲窗@轮{w['round']}: runtime 上报间隔 {w['runtime_intervals']}")
         lc = [r for r in rounds if r["scenario"].startswith("lifecycle")]
         lc_ok = [r for r in lc if r.get("ok")]
         lines.append(f"offline/online 与死亡复活: {len(lc_ok)}/{len(lc)} 成功")
         for r in lc:
             if not r.get("ok"):
                 lines.append(f"  失败轮: #{r['round']} {r.get('scenario')} {r.get('stage')} {r.get('error')}")
-        nq = sum(len(r.get("queries") or []) for r in rounds)
-        lines.append(f"主动 query 总数: {nq}")
         lines.append(f"日志疑似错误行: {len(self.results['errors'])}（见 JSON）")
         lines.append(f"结果文件: {self.out_path}")
         for line in lines:

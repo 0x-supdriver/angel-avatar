@@ -50,7 +50,7 @@ public final class TelemetryConfig {
         }
         return DEFAULTS.collectors.getOrDefault(
                 name,
-                new CollectorPolicy(false, false, true, 5.0D, 0.5D)
+                new CollectorPolicy(false, false, 5.0D, 0.5D)
         );
     }
 
@@ -92,7 +92,6 @@ public final class TelemetryConfig {
             sb.append("  ").append(e.getKey()).append(":\n");
             sb.append("    periodic: ").append(p.periodic()).append('\n');
             sb.append("    on_change: ").append(p.onChange()).append('\n');
-            sb.append("    queryable: ").append(p.queryable()).append('\n');
             sb.append(String.format(java.util.Locale.ROOT, "    interval_seconds: %.2f\n", p.intervalSeconds()));
             sb.append(String.format(java.util.Locale.ROOT, "    debounce_seconds: %.2f\n", p.debounceSeconds()));
         }
@@ -139,7 +138,6 @@ public final class TelemetryConfig {
                 merged.put(key, new CollectorPolicy(
                         asBoolean(pm.get("periodic"), base.periodic()),
                         asBoolean(pm.get("on_change"), base.onChange()),
-                        asBoolean(pm.get("queryable"), base.queryable()),
                         asDouble(pm.get("interval_seconds"), base.intervalSeconds()),
                         asDouble(pm.get("debounce_seconds"), base.debounceSeconds())
                 ));
@@ -150,14 +148,14 @@ public final class TelemetryConfig {
 
     private static TelemetryConfig createDefaults() {
         Map<String, CollectorPolicy> map = new LinkedHashMap<>();
-        map.put("pose", new CollectorPolicy(true, true, true, 20.0D, 0.0D));
-        map.put("vitals", new CollectorPolicy(false, true, true, 1.0D, 0.0D));
-        map.put("runtime", new CollectorPolicy(false, true, true, 0.05D, 0.0D));
-        map.put("hands", new CollectorPolicy(false, true, true, 2.0D, 0.0D));
-        map.put("hotbar", new CollectorPolicy(false, true, true, 5.0D, 0.0D));
-        map.put("inventory", new CollectorPolicy(false, true, true, 10.0D, 0.0D));
-        map.put("world_env", new CollectorPolicy(true, true, true, 1.0D, 0.0D));
-        map.put("entities", new CollectorPolicy(true, false, true, 0.15D, 0.0D));
+        map.put("pose", new CollectorPolicy(true, true, 20.0D, 0.0D));
+        map.put("vitals", new CollectorPolicy(false, true, 1.0D, 0.0D));
+        map.put("runtime", new CollectorPolicy(false, true, 0.05D, 0.0D));
+        map.put("hands", new CollectorPolicy(false, true, 2.0D, 0.0D));
+        map.put("hotbar", new CollectorPolicy(false, true, 5.0D, 0.0D));
+        map.put("inventory", new CollectorPolicy(false, true, 10.0D, 0.0D));
+        map.put("world_env", new CollectorPolicy(true, true, 1.0D, 0.0D));
+        map.put("entities", new CollectorPolicy(true, false, 0.15D, 0.0D));
         return new TelemetryConfig(false, map);
     }
 

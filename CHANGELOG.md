@@ -20,13 +20,14 @@
 
 #### Telemetry
 
+- **Breaking change**. Removed `query`, `query_result`, the `queryable` setting and its in-game toggle. Cache the eight state kinds from individual or batched reports and build `summary` locally. Entity scans use a fixed 16-block range. `query_blocks` remains an `action` with results delivered through `task_finished`.
 - Each avatar submits at most one state frame per server tick. Multiple snapshots share a batch.
 - New configurations check movement every two ticks, check vitals and inventory slots each tick, and refresh the world environment every second. Existing settings for active collectors are preserved.
 - World snapshots follow the overworld clock. Daylight, weather and biome changes trigger an extra refresh.
-- **Breaking change**. Replace `surroundings` with `entities` in state kinds, queries and telemetry settings. Avatars send full lists every three ticks by default, including unchanged and empty lists. Use the targeted furnace action for status.
-- Entity snapshots and queries now default to 16 blocks and report UUIDs, channels, relative facing and velocity, and type-specific details such as item counts, equipment and targets. Damage events retain their compact format.
+- **Breaking change**. Replace `surroundings` with `entities` in state kinds and telemetry settings. Avatars send full lists every three ticks by default, including unchanged and empty lists. Use the targeted furnace action for status.
+- Entity snapshots now report UUIDs, channels, relative facing and velocity, and type-specific details such as item counts, equipment and targets. Damage events retain their compact format.
 - Slot reports skip temporary hand previews and resume on completion or cancellation. Disabled inventory reporting skips slot checks. Unchanged vitals reuse their previous sample.
-- Removed `sight_player` and its query. Existing events now use a shared registry and per-avatar limits in `events.yml`. Chat takes priority over gameplay notifications. Damage reuses recent entity snapshots.
+- Removed `sight_player`. Existing events now use a shared registry and per-avatar limits in `events.yml`. Chat takes priority over gameplay notifications. Damage reuses recent entity snapshots.
 
 #### Tasks and primitive results
 
@@ -56,13 +57,14 @@
 
 #### 状态与事件
 
+- **破坏性变更**。移除 `query`、`query_result`、`queryable` 配置和游戏内主动查询开关。插件从单帧或批量上报中缓存八类状态，本地生成 `summary`。实体扫描范围固定为 16 格。`query_blocks` 保留为 `action` 原语，结果走 `task_finished`。
 - 每个假人每个服务端 tick 最多提交一帧状态，多项快照合并为 batch。
 - 新配置每 2 ticks 检查位姿，每 tick 检查生命值和物品槽变化，每秒刷新世界环境。已有 `telemetry.yml` 保留仍在使用的采集器策略。
 - 世界时间改用主世界时钟。昼夜、雨、雷或群系变化时立即补发环境快照。
-- **破坏性变更**。状态类型、查询目标和采集配置键从 `surroundings` 改为 `entities`。默认每 3 ticks 同步完整列表，静止和空列表也发送。周边查询移除熔炉扫描，保留定点操作。
-- 实体快照和查询默认范围扩大到 16 格，新增 UUID、通道、相对朝向、径向、切向和垂直速度，以及物品数量、装备、目标等分类信息。受伤事件保留精简格式。
+- **破坏性变更**。状态类型和采集配置键从 `surroundings` 改为 `entities`。默认每 3 ticks 同步完整列表，静止和空列表也发送。移除周边熔炉扫描，保留定点操作。
+- 实体快照新增 UUID、通道、相对朝向、径向、切向和垂直速度，以及物品数量、装备、目标等分类信息。受伤事件保留精简格式。
 - 切物品时跳过临时预览槽位，落位或取消后恢复检查。全部装备采集关闭时跳过槽位检测。生命值未变时复用上次采样。
-- 移除 `sight_player` 事件、查询和配置。现有事件统一注册，`events.yml` 支持热重载。聊天优先于游戏事件，普通事件按假人限频。受伤事件复用近期实体快照。
+- 移除 `sight_player` 事件和配置。现有事件统一注册，`events.yml` 支持热重载。聊天优先于游戏事件，普通事件按假人限频。受伤事件复用近期实体快照。
 
 #### 任务与原语返回值
 

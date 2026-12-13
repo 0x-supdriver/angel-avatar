@@ -141,7 +141,9 @@ final class StateSync {
         var data = switch (kind) {
             case "hands" -> TelemetryCollectors.collectHands(fake, returning);
             case "hotbar" -> TelemetryCollectors.collectHotbar(fake, returning);
-            default -> TelemetryCollectors.collect(fake, kind, Map.of());
+            case "pose" -> TelemetryCollectors.collectPose(fake);
+            case "inventory" -> TelemetryCollectors.collectInventory(fake);
+            default -> throw new IllegalArgumentException("未知状态类型 " + kind);
         };
         String reason = channel.evaluate(tick, data, force);
         if (reason != null) {

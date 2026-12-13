@@ -12,9 +12,9 @@
 +-------------------------------+         WebSocket (ws:// / wss://)         +-------------------------------+
 |  Minecraft Server (NeoForge)  |  <======================================>  |   任意外部 AI / Agent 服务端   |
 |  AngelAvatar Mod (WS Client)  |   c2s: auth / heartbeat / event /          |   (WS Server + LLM + Memory)  |
-|  - 每个假人一条独立长连接       |        state_report / query_result         |  - 鉴权并维护假人状态缓存       |
+|  - 每个假人一条独立长连接       |        state_report / batch                |  - 鉴权并维护假人状态缓存       |
 |  - 本地 3D A* 寻路 & 保命反射   |   s2c: auth_result / heartbeat /           |  - 消费动态能力 Schema          |
-|  - 限速 / 防抖 / 事件去重   |        action / query / error              |  - 下发任务队列 & 按需查询       |
+|  - 限速 / 防抖 / 事件去重   |        action / task_ack                   |  - 下发任务队列 & 任务确认       |
 +-------------------------------+                                            +-------------------------------+
 ```
 
@@ -59,10 +59,10 @@
 | `auth_result` | `s2c` | 鉴权结果与可选策略声明 |
 | `heartbeat` | 双向 | 心跳保活（Mod 每 10s 发一次，服务端可回包） |
 | `state_report` | `c2s` | 能力集 Schema 与游戏状态上报 |
-| `event` | `c2s` | 实时游戏事件推送（聊天、受击、死亡、进出、视线内玩家） |
+| `event` | `c2s` | 实时游戏事件推送（聊天、受击、死亡、进出、任务结果） |
 | `action` | `s2c` | 下发动作任务队列 |
-| `query` | `s2c` | 主动按需查询假人状态/背包/周围实体 |
-| `query_result` | `c2s` | 对应 `query` 的同步查询结果 |
+| `batch` | `c2s` | 一帧内的多项状态快照 |
+| `task_ack` | `s2c` | 按 task_id 确认任务结果 |
 | `error` | `s2c` | 服务端下发错误提示（记录日志与状态，不断开连接） |
 
 ---
@@ -233,7 +233,7 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 
 ---
 
-## 6. 感知数据：被动推送与主动查询
+## 6. 感知数据：状态缓存与事件
 
 ### 6.1 实时游戏事件（`c2s` `event`）
 
@@ -312,63 +312,11 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `world_env` | `day_time` (0–23999), `is_day`, `raining`, `thundering`, `biome` |
 | `entities` | `radius`, `entities[]`（默认向各方向扩展 16 格，上限 24 个实体，含 UUID、通道、相对运动及[实体详情](网络层接口契约.md)） |
 
-### 6.3 主动按需查询（`s2c` `query` ↔ `c2s` `query_result`）
+### 6.3 从本地缓存读取状态
 
-当 LLM 需要查看背包、周围实体或最新坐标时，AI 服务端可主动发送 `query` 请求（模组自动切回 MC 主线程安全采样，超时 2 秒保护）：
+模组已移除 `query` 和 `query_result`。插件按假人和当前连接缓存 8 类状态，`summary` 直接在本地汇总。收到 `batch` 时遍历 `payload.items`，将每个 `state_report` 按 kind 整体替换。重连时清空旧代缓存。尚未收到的状态标记为未知。
 
-请求（`s2c`）：
-
-```json
-{
-  "v": 1,
-  "id": "q-msg-01",
-  "dir": "s2c",
-  "type": "query",
-  "ts": 1733220004000,
-  "payload": {
-    "request_id": "req-42",
-    "target": "entities",
-    "params": { "radius": 12 }
-  }
-}
-```
-
-响应（`c2s`）：
-
-```json
-{
-  "v": 1,
-  "id": "qr-msg-01",
-  "dir": "c2s",
-  "type": "query_result",
-  "ts": 1733220004050,
-  "payload": {
-    "request_id": "req-42",
-    "target": "entities",
-    "ok": true,
-    "data": {
-      "radius": 12.0,
-      "entities": [
-        {
-          "name": "Steve", "type": "player", "dist": 4.2, "x": 10.5, "y": 64.0, "z": -3.1,
-          "uuid": "ec4cd415-ec84-4e27-ae7e-983871c2b738", "channel": "PLAYER",
-          "hp": 20.0, "max_hp": 20.0, "sneaking": false, "facing_deg": 0.0,
-          "radial_speed": -0.2, "tangential_speed": 0.0, "vertical_speed": 0.0
-        }
-      ]
-    }
-  }
-}
-```
-
-- 支持的 `target`：`pose`, `vitals`, `runtime`, `hands`, `hotbar`, `inventory`, `world_env`, `entities`（支持 `params.radius`，范围 `1.0`–`24.0`，默认 `16.0`）。
-- 若未传 `request_id`，模组会默认回填外层信封的 `id`。
-- 常见错误码（`ok: false` 时的 `error` 字段）：
-  - `missing_target`：缺少 `target`
-  - `query_disabled`：该采集项在 `telemetry.yml` 中被设为 `queryable: false`
-  - `avatar_offline`：假人当前不在线
-  - `unknown_target`：未知查询目标
-  - `server_thread_timeout`：MC 主线程采样超过 2 秒超时
+`entities` 固定将假人碰撞箱向各方向扩展 16 格。插件可以按距离过滤已上报条目，无法临时扩大扫描范围。需要方块统计时仍可下发 `action` 的 `query_blocks` 原语，从 `task_finished.data.result` 读取结果并回传 `task_ack`。
 
 ---
 
@@ -380,9 +328,9 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 2. **把高频细节交给模组本地算法**：
    - 寻路避障、边缘防坠落、低价值方块搭桥、坐船划行、战斗放风筝、以及低血量零延迟保命反射均已在模组内本地实现，**无需让 LLM 逐格微操**。
    - LLM 只需下发高层意图（如 `follow`、`move`、`kite`、`fish`、`eat`、`mine`）。
-3. **重数据走 `query` 按需拉取**：
+3. **按状态类型更新缓存**
    - 1.2.0-beta 默认每 20 ticks 同步 `world_env`，昼夜、雨、雷、群系变化时补发。时间自然流逝不会触发额外同步。
-   - `entities` 的 `interval_seconds` 控制实体扫描周期，默认 0.15 秒（3 ticks）。默认每次扫描都发送完整快照，空列表用于清空缓存。定向查询立即扫描，不改变主动采集周期。两条路径都走实体配额，不再扫描熔炉。受伤事件的 `nearby` 复用最近 3 ticks 内的主动实体快照。插件只将它用于本次受伤上下文，不要覆盖完整实体缓存。
+   - `entities` 的 `interval_seconds` 控制实体扫描周期，默认 0.15 秒（3 ticks）。默认每次扫描都发送完整快照，空列表用于清空缓存。实体扫描受通道配额限制。受伤事件的 `nearby` 复用最近 3 ticks 内的主动实体快照。插件只将它用于本次受伤上下文，不要覆盖完整实体缓存。
 4. **多假人路由**：
    - 服务端可按 `auth.payload.player_id`（或 `astrbot_id`）索引每条 WS 连接，轻松支持单进程托管多个不同人设的 MC 假人。
 
@@ -417,7 +365,8 @@ def make_env(msg_type: str, payload: dict) -> str:
 
 async def handle_avatar(ws):
     player_id = None
-    capabilities = []
+    results = {}
+    ack_counts = {}
     state_cache = {}
 
     async for raw in ws:
@@ -440,14 +389,12 @@ async def handle_avatar(ws):
             await ws.send(make_env("heartbeat", {"seq": payload.get("seq", 0)}))
 
         # 3. 缓存能力集与状态快照（静默更新，不触发 LLM）
-        elif msg_type == "state_report":
-            kind = payload.get("kind")
-            data = payload.get("data", {})
-            if kind == "capabilities":
-                capabilities = data.get("capabilities", [])
-                print(f"[{player_id}] 收到动态能力集：{len(capabilities)} 项")
-            else:
-                state_cache[kind] = data
+        elif msg_type in ("state_report", "batch"):
+            for item in payload["items"] if msg_type == "batch" else [env]:
+                if item.get("type") != "state_report":
+                    continue
+                report = item["payload"]
+                state_cache[report["kind"]] = report["data"]
 
         # 4. 收到游戏事件（此处可替换为你的 LLM 推理调用）
         elif msg_type == "event":
@@ -458,12 +405,7 @@ async def handle_avatar(ws):
             if event_name == "chat":
                 sender = data.get("sender_name", "")
                 text = data.get("text", "")
-                # 演示：主动查询一次当前生命值
-                await ws.send(make_env("query", {
-                    "request_id": "q-vitals-1",
-                    "target": "vitals",
-                    "params": {},
-                }))
+                print("当前生命值", state_cache.get("vitals", {}).get("hp", "未知"))
                 # 演示：并发下发看向玩家 + 聊天回复
                 await ws.send(make_env("action", {
                     "tasks": [
@@ -472,9 +414,13 @@ async def handle_avatar(ws):
                     ]
                 }))
 
-        # 5. 接收主动查询结果
-        elif msg_type == "query_result":
-            print(f"[{player_id}] QueryResult target={payload.get('target')} ok={payload.get('ok')} data={payload.get('data')}")
+            elif event_name == "task_finished":
+                # 最小示例仅缓存当前连接。生产环境应跨重连去重并限制缓存大小。
+                task_id = data["task_id"]
+                results.setdefault(task_id, data)
+                if ack_counts.get(task_id, 0) < 4:
+                    await ws.send(make_env("task_ack", {"task_id": task_id}))
+                    ack_counts[task_id] = ack_counts.get(task_id, 0) + 1
 
 
 async def main():
@@ -500,7 +446,7 @@ if __name__ == "__main__":
        astrbot_id: "angel_bot_01"
        astrbot_url: "ws://127.0.0.1:6199/"
    ```
-3. 开发阶段推荐直接复制 [template/debug/](../template/debug/) 下的配置（默认开启 `telemetry.yml` 的 `global.debug: true`），可在服务端日志中实时看到每条 `[Telemetry-Debug]` 上报与查询记录。
+3. 开发阶段推荐直接复制 [template/debug/](../template/debug/) 下的配置（默认开启 `telemetry.yml` 的 `global.debug: true`），可在服务端日志中实时看到每条 `[Telemetry-Debug]` 状态提交记录。
 4. 游戏内使用管理员指令实时排障：
    - `/angela set Angel01 bridge status`：查看当前 WS 连接状态与最近错误。
    - `/angela set Angel01 bridge reconnect`：手动重置退避并立刻重连。

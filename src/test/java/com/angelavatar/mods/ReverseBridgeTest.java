@@ -58,7 +58,7 @@ final class ReverseBridgeTest {
             for (String id : List.of("alice","bob")) {
                 var model = new ModelEntry(id,id,"","","","sameBot","",ModelEntry.Mode.BOT_TO_MOD);
                 var s = new BridgeSession(model,"mc","test",conf,Runnable::run,pool,http,
-                        (pid,tasks) -> actions.add(pid), (pid,key,args) -> Map.of("pid",pid),
+                        (pid,tasks) -> actions.add(pid + ":" + tasks.getFirst().action()),
                         BridgeFrameworkTest.NOOP);
                 sessions.put(id,s);
                 s.start();
@@ -83,10 +83,14 @@ final class ReverseBridgeTest {
             if (!"chat".equals(a.read().payload().get("event")) || !"join".equals(b.read().payload().get("event")))
                 throw new AssertionError("crossed routes");
             alice.sendText(BridgeEnvelope.s2c("action",Map.of("player_id","bob","tasks",List.of(Map.of("action","say")))).toJson(),true).join();
-            if (!"alice".equals(actions.poll(3,TimeUnit.SECONDS))) throw new AssertionError("action route");
-            bob.sendText(BridgeEnvelope.s2c("query",Map.of("request_id","q1","target","pose")).toJson(),true).join();
-            var reply = b.read().payload();
-            if (!"bob".equals(reply.get("pid")) || !"q1".equals(reply.get("request_id"))) throw new AssertionError("query route");
+            if (!"alice:say".equals(actions.poll(3,TimeUnit.SECONDS))) throw new AssertionError("action route");
+            // 旧查询帧应被忽略，同一连接仍能下发方块探测原语并收到状态。
+            bob.sendText("{\"v\":1,\"dir\":\"s2c\",\"type\":\"query\",\"id\":\"q1\",\"payload\":{\"target\":\"pose\"}}", true).join();
+            bob.sendText(BridgeEnvelope.s2c("action", Map.of("tasks", List.of(Map.of("action", "query_blocks")))).toJson(), true).join();
+            if (!"bob:query_blocks".equals(actions.poll(3, TimeUnit.SECONDS))) throw new AssertionError("block action route");
+            second.sendStateReport("pose", "change", Map.of("x", 3));
+            second.flushStateReports(1);
+            if (!"state_report".equals(b.read().type())) throw new AssertionError("unexpected query reply");
             alice.abort();
             await(() -> first.state() == SessionState.WAITING);
             var fresh = open(http,root+"alice",token,new Peer(),101);

@@ -1,5 +1,5 @@
 # AngelAvatar 数据采集与上报配置（Debug 联调模式）
-# 开启 debug: true 后，服务端将输出 [Telemetry-Debug] 上报与查询日志
+# 开启 debug: true 后，服务端将输出 [Telemetry-Debug] 状态提交日志
 
 global:
   debug: true
@@ -9,50 +9,42 @@ collectors:
   pose:
     periodic: true
     on_change: true
-    queryable: true
     interval_seconds: 20.0
     debounce_seconds: 0.0
   vitals:
     periodic: false
     on_change: true
-    queryable: true
     interval_seconds: 1.0
     debounce_seconds: 0.0
   runtime:
     periodic: false
     on_change: true
-    queryable: true
     interval_seconds: 0.05
     debounce_seconds: 0.0
   hands:
     periodic: false
     on_change: true
-    queryable: true
     interval_seconds: 2.0
     debounce_seconds: 0.0
   hotbar:
     periodic: false
     on_change: true
-    queryable: true
     interval_seconds: 5.0
     debounce_seconds: 0.0
   inventory:
     periodic: false
     on_change: true
-    queryable: true
     interval_seconds: 10.0
     debounce_seconds: 0.0
   # 每秒同步世界时间，昼夜、雨、雷和群系变化立即补发。
   world_env:
     periodic: true
     on_change: true
-    queryable: true
     interval_seconds: 1.0
     debounce_seconds: 0.0
   # 每 3 ticks 扫描并发送周边实体，空列表也同步。
   entities:
     periodic: true
     on_change: false
-    queryable: true
     interval_seconds: 0.15
     debounce_seconds: 0.0

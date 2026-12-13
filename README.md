@@ -19,7 +19,7 @@
 
 - **高拟真假人 & 可选 3D 模型与皮肤降级**：完整模拟饥饿、自然回血、护甲、药水、氧气与掉落物拾取；**零强制模型前置**，支持可选安装 **Yes Steve Model (YSM)**（主推）或 **Fox Model Loader: Revival**（向后兼容）渲染 3D 模型，未安装时自动降级为 `2d_skin_id` → 内置默认皮肤；`player_id`（1–16 位 `[A-Za-z0-9_]`）与中文 `display_name` 彻底分离。
 - **丰富的内置能力 + 本地自主算法**：覆盖移动、视线、交互、背包、战斗（自适应放风筝与跳劈）、挖放方块、动态合成、自动钓鱼、坐船划行，以及**主线程体素快照 + 后台异步 3D 寻路**（支持绕墙、局部动态修路、边缘自动潜行、低价值方块搭桥/垫脚）与**低血量受击零延迟本地保命反射**（堵洞 / 垫高 / 挖三填一）。
-- **低 Token 可配置数据采集**：通过 `telemetry.yml` 自由组合定时、变更与主动查询（`query` / `query_result`），通过 `events.yml` 独立控制事件开关、限频和去重。
+- **低 Token 可配置数据采集**：通过 `telemetry.yml` 配置定时和变化上报，插件从缓存读取状态，通过 `events.yml` 独立控制事件开关、限频和去重。
 - **按需软兼容**：自动适配 `tpa_anywhere`、`warputils` 传送指令及 `curios` 死亡保留饰品，未安装时零依赖、零开销。
 
 ## 相关项目与实现说明
@@ -37,7 +37,7 @@
 2. 将 [template/common/](./template/common/)（或联调用 [template/debug/](./template/debug/)）中的配置文件复制到服务端的 `config/angelavatar/`：
    - `common.yml`：血量上限、PVP、无敌、死亡保留物品栏、无人自动下线分钟数
    - `models.yml`：假人实例清单与 WS 地址
-   - `telemetry.yml`：状态采集与查询策略（缺失自动生成）
+   - `telemetry.yml`：状态采集策略（缺失自动生成）
    - `events.yml`：事件策略，修改后执行 `/angela config reload`
    - `behavior.yml`：本地自主 AI 策略（均衡/保守/激进/建筑服防破坏，缺失自动生成）
 3. 常用管理员指令（OP2，全参数支持 Tab 自动补全，完整用法见 [命令手册](./docs/命令手册.md)）：

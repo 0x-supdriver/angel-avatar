@@ -104,6 +104,12 @@ public final class BridgeFrameworkTest {
         BridgeEnvelope env = BridgeEnvelope.c2s(BridgeEnvelope.TYPE_AUTH, Map.of("astrbot_id", "bot_1", "token", "sec"));
         String json = env.toJson();
         BridgeEnvelope parsed = BridgeEnvelope.parse(json);
+        for (String removed : List.of("query", "query_result")) {
+            assertThrows(() -> BridgeEnvelope.parse("{\"v\":1,\"id\":\"1\",\"type\":\"" + removed + "\"}"),
+                    IllegalArgumentException.class, "旧查询帧不再受理");
+            assertThrows(() -> BridgeEnvelope.make(removed, "s2c", Map.of()),
+                    IllegalArgumentException.class, "禁止构建已移除的信封");
+        }
         assertEq(1, parsed.v(), "协议版本应为 1");
         assertEq("c2s", parsed.dir(), "方向应为 c2s");
         assertEq("auth", parsed.type(), "类型应为 auth");
@@ -152,7 +158,7 @@ public final class BridgeFrameworkTest {
             BridgeSession client = new BridgeSession(new ModelEntry("a","angel_ws","default","",
                     "ws://127.0.0.1:" + server.port(),"bot_ws_01","secret-123"),"26.1.2","1.2.0-beta",
                     NetworkConfig.disabled(), Runnable::run, pool, http, (id,tasks) -> receivedTasks.offer(tasks),
-                    (id,key,params) -> Map.of(), listener);
+                    listener);
             try {
                 client.start();
 
@@ -260,7 +266,7 @@ public final class BridgeFrameworkTest {
             BridgeSession client = new BridgeSession(new ModelEntry("a","angel_bad","default","",
                     "ws://127.0.0.1:" + server.port(),"bot_bad","wrong-token"),"26.1.2","1.2.0-beta",
                     NetworkConfig.disabled(), Runnable::run, pool, http, (id,tasks) -> {},
-                    (id,key,params) -> Map.of(), NOOP);
+                    NOOP);
             try {
                 client.start();
                 server.takeText(5); // auth

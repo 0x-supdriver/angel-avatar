@@ -36,7 +36,6 @@ public final class BridgeManager {
     private static final Map<String, TelemetryAdapter> adapters = new java.util.HashMap<>();
     private static final List<SessionListener> listeners = new CopyOnWriteArrayList<>();
     private static ActionHandler actionHandler = BridgeManager::executeIncomingTasks;
-    private static QueryHandler queryHandler = TelemetryCollectors::handleQuery;
     private static ScheduledThreadPoolExecutor workers;
     private static HttpClient http;
     private static BridgeListener listener;
@@ -47,7 +46,6 @@ public final class BridgeManager {
     private BridgeManager() {}
 
     public static void registerActionHandler(ActionHandler handler) { actionHandler = java.util.Objects.requireNonNull(handler); }
-    public static void registerQueryHandler(QueryHandler handler) { queryHandler = java.util.Objects.requireNonNull(handler); }
     public static void registerSessionListener(SessionListener handler) { listeners.add(handler); }
 
     public static void startAll(MinecraftServer mc, String modVersion) {
@@ -107,7 +105,7 @@ public final class BridgeManager {
             }
         };
         var session = new BridgeSession(model, server.getServerVersion(), version, applied, server, workers, http,
-                actionHandler, queryHandler, events);
+                actionHandler, events);
         sessions.put(id, session);
         session.start();
     }
@@ -158,7 +156,6 @@ public final class BridgeManager {
         applied = null;
         listeners.clear();
         actionHandler = BridgeManager::executeIncomingTasks;
-        queryHandler = TelemetryCollectors::handleQuery;
     }
 
     public static Optional<SessionView> session(String id) {
@@ -251,6 +248,10 @@ public final class BridgeManager {
 
     public static SendResult sendStateReport(String id, String kind, String reason, Map<String,Object> data) {
         var s = sessions.get(id);
-        return s == null ? SendResult.OFFLINE : s.sendStateReport(kind, reason, data);
+        var result = s == null ? SendResult.OFFLINE : s.sendStateReport(kind, reason, data);
+        if (AvatarConfig.telemetry.debug()) {
+            LOGGER.info("[Telemetry-Debug] state player={} kind={} reason={} result={}", id, kind, reason, result);
+        }
+        return result;
     }
 }
