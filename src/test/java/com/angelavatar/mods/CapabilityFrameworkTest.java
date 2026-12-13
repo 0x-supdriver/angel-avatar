@@ -75,6 +75,7 @@ public final class CapabilityFrameworkTest {
         testPrimitiveResults();
         testCooldownAndExceptionIsolation();
         testGameInteractionMathHelpers();
+        com.angelavatar.mods.vision.AvatarVisionTest.run();
         testJsonSchemaExportForLlm();
         testRuntimeStateCompactJsonExport();
         testCompletedTaskQueueAndDrain();
@@ -95,7 +96,7 @@ public final class CapabilityFrameworkTest {
         testLocalAStarDirectConnectAndTopLayerBounds();
         testParamSchemaHardening();
         testLimitConfigDefaultsAndParse();
-        System.out.println("ALL 30 v0.2 CAPABILITY FRAMEWORK TESTS PASSED.");
+        System.out.println("ALL 31 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {

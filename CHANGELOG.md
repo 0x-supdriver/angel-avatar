@@ -18,6 +18,10 @@
 - Changing the listener or rotating the Server Token leaves outbound connections running. After rotation, update the token on all inbound clients.
 - The inbound listener retries once after 50 ms if the port is temporarily unavailable during a rebind.
 
+#### Avatar vision
+
+- Added a reusable server-side visibility check for entities, blocks and points. It combines head orientation, range and field of view with block occlusion. Existing telemetry and events are unchanged.
+
 #### Telemetry
 
 - **Breaking change**. Removed `query`, `query_result`, the `queryable` setting and its in-game toggle. Cache the eight state kinds from individual or batched reports and build `summary` locally. Entity scans use a fixed 16-block range. `query_blocks` remains an `action` with results delivered through `task_finished`.
@@ -54,6 +58,10 @@
 - 已有健康连接的假人会拒绝重复接入，向新连接返回 HTTP 409。正向连接收到插件的 `already_connected` 后会退避重试。
 - 修改监听设置或轮换 Server Token 不会中断正向连接。轮换后需在所有反向连接的插件端更新凭据。
 - 反向监听重启时若端口暂未释放，延迟 50 毫秒重试一次。
+
+#### 假人视觉
+
+- 新增可复用的服务端可见性判定，结合头部朝向、视距、视场角和方块遮挡，支持实体、方块和空间坐标。现有采集和事件的行为保持不变。
 
 #### 状态与事件
 
