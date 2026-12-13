@@ -20,18 +20,21 @@
 
 #### Telemetry
 
-- Removed sight_player and its query. Existing events now use a shared registry and per-avatar limits in events.yml. Chat takes priority over gameplay notifications. Damage reuses recent entity snapshots.
-
-- Action scheduling now belongs to the plugin. Remove start_time, end_time and timeout_ticks. Primitive durations and cooldowns still apply. Match task_finished by request_id and task_index. Read message, reason and structured result when present. Acknowledge silent rejected outcomes too.
-- **Breaking change**. Runtime snapshots now refresh on task and cooldown changes. Resolve target UUIDs from entities. Cache each task_finished event by task ID and send task_ack with up to three retries per task. Each avatar retains up to ten unacknowledged results for five minutes, evicting the oldest first. Only notify=true can request an AI turn. Pending results survive reconnects in memory.
-
+- Each avatar submits at most one state frame per server tick. Multiple snapshots share a batch.
+- New configurations check movement every two ticks, check vitals and inventory slots each tick, and refresh the world environment every second. Existing settings for active collectors are preserved.
 - World snapshots follow the overworld clock. Daylight, weather and biome changes trigger an extra refresh.
 - **Breaking change**. Replace `surroundings` with `entities` in state kinds, queries and telemetry settings. Avatars send full lists every three ticks by default, including unchanged and empty lists. Use the targeted furnace action for status.
 - Entity snapshots and queries now default to 16 blocks and report UUIDs, channels, relative facing and velocity, and type-specific details such as item counts, equipment and targets. Damage events retain their compact format.
 - Slot reports skip temporary hand previews and resume on completion or cancellation. Disabled inventory reporting skips slot checks. Unchanged vitals reuse their previous sample.
+- Removed `sight_player` and its query. Existing events now use a shared registry and per-avatar limits in `events.yml`. Chat takes priority over gameplay notifications. Damage reuses recent entity snapshots.
 
-- Each avatar submits at most one state frame per server tick. Multiple snapshots share a batch.
-- New configurations check movement every two ticks, check vitals and inventory slots each tick, and refresh the world environment every second. Existing settings for active collectors are preserved.
+#### Tasks and primitive results
+
+- **Breaking change**. Schedule delayed actions in the plugin. Remove `start_time`, `end_time` and `timeout_ticks` from tasks and arguments, even when set to zero. `queue`, `preempt`, primitive durations and cooldowns still apply.
+- `runtime` snapshots refresh when tasks or cooldowns change. Resolve `target_uuid` against `entities`. Read completed tasks from `task_finished` events. Removed `runtime.done` and `active_targets`.
+- Match each action result to its envelope ID (`request_id`) and zero-based `task_index`. Successful actions can return `message`, unsuccessful actions can return `reason`, and both can include structured `result` data such as `query_blocks` counts or missing crafting ingredients.
+- Fixed crafting and item use reporting success after a later step failed. Invalid arguments, unknown actions, disabled abilities and cooldown refusals now return `rejected` without requesting an AI turn.
+- Cache and deduplicate by avatar and `task_id`. Send `task_ack` even for silent results, with up to three retries. Only the first delivery with `notify=true` can request an AI turn. Each avatar keeps up to ten unacknowledged results in memory across reconnects for up to five minutes, evicting the oldest first.
 
 ---
 
@@ -53,18 +56,21 @@
 
 #### 状态与事件
 
-- 移除 sight_player 事件、查询和配置。现有事件统一注册，events.yml 支持热重载。聊天优先于游戏事件，普通事件按假人限频。受伤事件复用近期实体快照。
-
-- 移除任务通用时间调度，延迟投递由插件负责，原语持续时间与冷却保留。task_finished 新增 rejected，回传 request_id、task_index、成功消息 message、异常原因 reason 和非空结构化结果 result。拒绝默认静默，仍须 ACK。
-- **破坏性变更**。runtime 默认在任务和冷却变化时同步，目标通过 UUID 复用实体快照。移除 done 和 active_targets。插件需按任务 ID 缓存 task_finished 并回传 task_ack，首次确认后每个任务最多补发 3 次 ACK。每个假人最多保留 10 条待确认结果，满 5 分钟清理，超量淘汰最旧记录。只有 notify=true 的首次投递可请求唤醒。未确认记录在内存中保留并支持断线重发。
-
+- 每个假人每个服务端 tick 最多提交一帧状态，多项快照合并为 batch。
+- 新配置每 2 ticks 检查位姿，每 tick 检查生命值和物品槽变化，每秒刷新世界环境。已有 `telemetry.yml` 保留仍在使用的采集器策略。
 - 世界时间改用主世界时钟。昼夜、雨、雷或群系变化时立即补发环境快照。
 - **破坏性变更**。状态类型、查询目标和采集配置键从 `surroundings` 改为 `entities`。默认每 3 ticks 同步完整列表，静止和空列表也发送。周边查询移除熔炉扫描，保留定点操作。
 - 实体快照和查询默认范围扩大到 16 格，新增 UUID、通道、相对朝向、径向、切向和垂直速度，以及物品数量、装备、目标等分类信息。受伤事件保留精简格式。
 - 切物品时跳过临时预览槽位，落位或取消后恢复检查。全部装备采集关闭时跳过槽位检测。生命值未变时复用上次采样。
+- 移除 `sight_player` 事件、查询和配置。现有事件统一注册，`events.yml` 支持热重载。聊天优先于游戏事件，普通事件按假人限频。受伤事件复用近期实体快照。
 
-- 每个假人每个服务端 tick 最多提交一帧状态，多项快照合并为 batch。
-- 新配置每 2 ticks 检查位姿，每 tick 检查生命值和物品槽变化，每秒刷新世界环境。已有 `telemetry.yml` 保留仍在使用的采集器策略。
+#### 任务与原语返回值
+
+- **破坏性变更**。延迟投递交给插件。任务和参数中需移除 `start_time`、`end_time`、`timeout_ticks`，即便传 0 也会被拒绝。保留 `queue`、`preempt`、原语自身的持续时间和冷却。
+- `runtime` 在任务或冷却变化时同步，通过 `target_uuid` 关联 `entities`。移除 `runtime.done` 和 `active_targets`，完成记录改从 `task_finished` 事件读取。
+- 用 `request_id` 对应下行信封 ID，`task_index` 对应从 0 开始的任务下标。成功可返回 `message`，未成功可返回 `reason`，两者均可附带结构化 `result`，例如 `query_blocks` 的方块统计或合成缺料清单。
+- 修复合成和物品使用在后续步骤失败时仍报成功的问题。参数错误、未知动作、能力禁用和冷却拒绝等会返回 `rejected`，默认不唤醒模型。
+- 插件按假人和 `task_id` 去重缓存，静默结果也需回传 `task_ack`，首次确认后最多补发 3 次。只有首次收到且 `notify=true` 时才可请求唤醒。每个假人在内存中保留最多 10 条待确认结果，满 5 分钟清理，超量淘汰最旧记录，断线重连可重发。
 
 ## [1.1.4-beta] - 2026-12-10
 
