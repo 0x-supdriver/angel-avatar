@@ -70,6 +70,14 @@ public final class Task {
         this.state = state;
     }
 
+    public void setSuspended(boolean suspended, RuntimeContext runtime) {
+        State next = suspended ? State.SUSPEND : State.RUNNING;
+        if (state != next) {
+            state = next;
+            runtime.changed();
+        }
+    }
+
     public Source source() { return source; }
 
     /** 多阶段原语在最后一次 tick 交回完整结果。此前仍可用 markFailed 表示简单失败。 */

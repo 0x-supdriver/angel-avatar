@@ -703,8 +703,17 @@ public final class LocomotionCapabilities {
         return horizDist <= ARRIVAL_EPSILON && Math.abs(dy) <= ARRIVAL_Y_TOLERANCE_GROUND;
     }
 
+    static void pauseFollowForAttack(AvatarRuntimeContext ctx) {
+        for (var task : ctx.capabilitySet().runtime().currentTasks()) {
+            if (task.capabilityId() == FOLLOW) FollowHandler.pause(ctx, task);
+        }
+    }
+
     private static final class FollowHandler implements CapabilityHandler.ControlsLook {
 
+        private static final String KEY_PAUSED_AT = "follow_paused_at";
+        private static final String KEY_ATTACK_TICK = "follow_attack_tick";
+        private static final String KEY_TARGET_UUID = "follow_target_uuid";
         private static final String KEY_TARGET_NAME = "follow_target";
         private static final String KEY_MIN_DIST = "follow_min_dist";
         private static final String KEY_MAX_DIST = "follow_max_dist";
@@ -744,6 +753,7 @@ public final class LocomotionCapabilities {
                     return CapabilityResult.failed(String.format(
                             "跟随目标不存在、不在同维度或距离超出上限（%.0f 格）：%s", maxFollow, target));
                 }
+                task.putState(KEY_TARGET_UUID, resolved.get().getUUID());
                 task.bindTarget(resolved.get().getUUID(), ctx.capabilitySet().runtime());
                 var srv = player.level().getServer();
                 if (srv != null && srv.getPlayerList().getPlayerByName(target) != null) {
@@ -761,12 +771,51 @@ public final class LocomotionCapabilities {
             task.putState(KEY_PATH_FOLLOWER, new LocalAStarPathfinder.PathFollower());
             task.putState(KEY_MISSING_TICKS, 0);
             task.putState(KEY_TARGET_IS_PLAYER, isPlayerTarget);
+            if (hasAttackTarget(ctx)) pause(ctx, task);
             return CapabilityResult.accepted(task.uuid(),
                     String.format("开始跟随 %s（迟滞区间 %.1f~%.1f 格）。", target, minDist, maxDist));
         }
 
+        private static boolean hasAttackTarget(AvatarRuntimeContext ctx) {
+            for (var other : ctx.capabilitySet().runtime().currentTasks()) {
+                if (other.capabilityId() == InteractionCapabilities.ID_ATTACK && other.targetUuid() != null) return true;
+            }
+            return false;
+        }
+
+        private static void pause(AvatarRuntimeContext ctx, Task task) {
+            task.putState(KEY_ATTACK_TICK, ctx.gameTime());
+            if (task.state() == Task.State.SUSPEND) return;
+            task.putState(KEY_PAUSED_AT, ctx.gameTime());
+            task.setSuspended(true, ctx.capabilitySet().runtime());
+            var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+            if (follower != null) follower.cancel();
+            var player = ctx.fakePlayer();
+            if (player != null && Boolean.TRUE.equals(task.getState(KEY_CHASING, Boolean.class))) {
+                player.setSprinting(false);
+                player.setShiftKeyDown(false);
+                if (player.getVehicle() instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat boat) {
+                    boat.setPaddleState(false, false);
+                }
+            }
+            task.putState(KEY_CHASING, false);
+        }
+
         @Override
         public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            if (hasAttackTarget(ctx)) {
+                if (task.state() != Task.State.SUSPEND) pause(ctx, task);
+                return false;
+            }
+            if (task.state() == Task.State.SUSPEND) {
+                // 瞬时攻击或先于 follow 结束的攻击仍占用当前 tick。
+                if (task.getState(KEY_ATTACK_TICK, Long.class) == ctx.gameTime()) return false;
+                long paused = ctx.gameTime() - task.getState(KEY_PAUSED_AT, Long.class);
+                long deadline = task.getState(KEY_END_TICK, Long.class);
+                if (deadline > 0) task.putState(KEY_END_TICK, deadline + paused);
+                task.putState(KEY_NEXT_CHECK, ctx.gameTime());
+                task.setSuspended(false, ctx.capabilitySet().runtime());
+            }
             Long endTick = task.getState(KEY_END_TICK, Long.class);
             if (endTick != null && endTick > 0L && ctx.gameTime() >= endTick) {
                 task.putState(KEY_DURATION_EXPIRED, Boolean.TRUE);
@@ -783,7 +832,9 @@ public final class LocomotionCapabilities {
                 return false;
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
-            Optional<Entity> targetOpt = GameInteractionHelper.findEntity(player, targetName);
+            // 跟随始终绑定启动时的实体，避免战斗后误跟同名生物或每 tick 遍历全维度。
+            var id = task.getState(KEY_TARGET_UUID, java.util.UUID.class);
+            Optional<Entity> targetOpt = id == null ? Optional.empty() : Optional.ofNullable(player.level().getEntity(id));
             task.bindTarget(targetOpt.map(Entity::getUUID).orElse(null), ctx.capabilitySet().runtime());
             if (targetOpt.isEmpty() || targetOpt.get().level() != player.level()) {
                 player.setSprinting(false);
@@ -853,6 +904,7 @@ public final class LocomotionCapabilities {
             if (follower != null) {
                 follower.cancel();
             }
+            if (task.state() == Task.State.SUSPEND) return;
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
                 if (player.getVehicle() instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ab) {

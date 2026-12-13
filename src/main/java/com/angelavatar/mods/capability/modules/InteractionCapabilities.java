@@ -295,6 +295,8 @@ public final class InteractionCapabilities {
                 return CapabilityResult.failed("服务端已关闭假人 PVP（enable_pvp=false），拒绝攻击玩家。");
             }
 
+            task.bindTarget(chosen.getUUID(), ctx.capabilitySet().runtime());
+            LocomotionCapabilities.pauseFollowForAttack(ctx);
             if (!needChase && !untilDead) {
                 float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), chosen.getEyePosition());
                 boolean aimed = GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 35.0F, 25.0F);
@@ -306,7 +308,6 @@ public final class InteractionCapabilities {
             }
 
             task.putState(KEY_TARGET_NAME, targetName);
-            task.bindTarget(chosen.getUUID(), ctx.capabilitySet().runtime());
             task.putState(KEY_START_TICK, ctx.gameTime());
             task.putState(KEY_JUMP_CRIT, jumpCrit);
             task.putState(KEY_UNTIL_DEAD, untilDead);
@@ -327,6 +328,18 @@ public final class InteractionCapabilities {
 
         @Override
         public boolean tick(AvatarRuntimeContext ctx, Task task) {
+            LocomotionCapabilities.pauseFollowForAttack(ctx);
+            boolean done = advance(ctx, task);
+            if (done) cancelPath(task);
+            return done;
+        }
+
+        private static void cancelPath(Task task) {
+            var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
+            if (follower != null) follower.cancel();
+        }
+
+        private boolean advance(AvatarRuntimeContext ctx, Task task) {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player == null || !player.isAlive()) {
                 return true;
@@ -416,6 +429,7 @@ public final class InteractionCapabilities {
 
         @Override
         public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            cancelPath(task);
             AngelFakePlayer player = ctx.fakePlayer();
             if (player != null) {
                 player.setSprinting(false);

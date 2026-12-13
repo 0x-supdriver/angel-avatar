@@ -48,7 +48,7 @@ public final class RuntimeContext {
     public UUID singleTarget() {
         UUID target = null;
         for (Task task : curTaskQ) {
-            if (task.targetUuid() == null) continue;
+            if (task.state() == Task.State.SUSPEND || task.targetUuid() == null) continue;
             if (target != null && !target.equals(task.targetUuid())) return null;
             target = task.targetUuid();
         }
@@ -291,7 +291,7 @@ public final class RuntimeContext {
         }
         if (capability.controlsLook() && result.isOk()) lastLookTick = now;
         if (result.status() == CapabilityResult.Status.ACCEPTED) {
-            task.setState(Task.State.RUNNING);
+            if (task.state() == Task.State.IDLE) task.setState(Task.State.RUNNING);
             curTaskQ.add(task);
             changed();
             set.entry(capability.id()).ifPresent(entry -> {

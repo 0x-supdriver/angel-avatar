@@ -35,6 +35,9 @@
 
 #### Tasks and primitive results
 
+- `query_blocks` checks visibility in all directions without turning. Counts exclude occluded blocks. Samples give the nearest position for each of up to 16 distinct block types.
+- A targeted `attack` pauses `follow` and its timer. The same task resumes after combat unless stopped or replaced. Paused entries carry `suspended=true` in `runtime.running`.
+
 - **Breaking change**. Schedule delayed actions in the plugin. Remove `start_time`, `end_time` and `timeout_ticks` from tasks and arguments, even when set to zero. `queue`, `preempt`, primitive durations and cooldowns still apply.
 - `runtime` snapshots refresh when tasks or cooldowns change. Resolve `target_uuid` against `entities`. Read completed tasks from `task_finished` events. Removed `runtime.done` and `active_targets`.
 - Match each action result to its envelope ID (`request_id`) and zero-based `task_index`. Successful actions can return `message`, unsuccessful actions can return `reason`, and both can include structured `result` data such as `query_blocks` counts or missing crafting ingredients.
@@ -75,6 +78,9 @@
 - 移除 `sight_player` 事件和配置。现有事件统一注册，`events.yml` 支持热重载。聊天优先于游戏事件，普通事件按假人限频。受伤事件复用近期实体快照。
 
 #### 任务与原语返回值
+
+- `query_blocks` 全向环视，不触发转头。仅统计采样可见的方块，坐标样本按种类各取最近一格，最多 16 种。
+- `attack` 锁定目标时暂停 `follow` 和跟随计时，`runtime.running` 标记 `suspended=true`。攻击结束后沿用原任务和目标恢复跟随，已停止或被替换的任务不会恢复。
 
 - **破坏性变更**。延迟投递交给插件。任务和参数中需移除 `start_time`、`end_time`、`timeout_ticks`，即便传 0 也会被拒绝。保留 `queue`、`preempt`、原语自身的持续时间和冷却。
 - `runtime` 在任务或冷却变化时同步，通过 `target_uuid` 关联 `entities`。移除 `runtime.done` 和 `active_targets`，完成记录改从 `task_finished` 事件读取。

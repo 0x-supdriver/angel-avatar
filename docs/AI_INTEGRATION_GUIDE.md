@@ -297,6 +297,7 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 - `seq`：单连接递增序号。
 - `reason`：`"periodic"`（定时上报）或 `"change"`（变更上报）。
 - 任务结束只走 [task_finished 与 task_ack](网络层接口契约.md)。运行态按变化整体覆盖，目标位置通过 target_uuid 关联 entities。
+- `attack` 锁定有效目标后暂停 `follow`，跟随保留在 `runtime.running`，附 `suspended=true`。暂停期间冻结跟随时长，实体优先名额让给攻击目标。攻击结束后原任务自动恢复，保留 task_id 和跟随目标 UUID，恢复时省略 suspended。暂停和恢复均不发 `task_finished`，无需重发跟随。已停止或被替换的跟随不会恢复。
 
 各 `kind` 的 `data` 结构一览：
 
@@ -317,6 +318,8 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 模组已移除 `query` 和 `query_result`。插件按假人和当前连接缓存 8 类状态，`summary` 直接在本地汇总。收到 `batch` 时遍历 `payload.items`，将每个 `state_report` 按 kind 整体替换。重连时清空旧代缓存。尚未收到的状态标记为未知。
 
 `entities` 固定将假人碰撞箱向各方向扩展 16 格。插件可以按距离过滤已上报条目，无法临时扩大扫描范围。需要方块统计时仍可下发 `action` 的 `query_blocks` 原语，从 `task_finished.data.result` 读取结果并回传 `task_ack`。
+
+`query_blocks` 从眼睛向四周及上下检查遮挡，不转头。以脚下方块为中心，半径 1～4 格（默认 2）的立方体内，`non_air_blocks` 和 `block_types` 仅统计采样可见的非空气方块。`counts` 按数量降序最多 24 种，`samples` 按方块中心到眼睛的距离独立选最近的 16 种，每种一个相对脚下的坐标。
 
 ---
 

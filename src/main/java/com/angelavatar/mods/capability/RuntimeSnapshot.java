@@ -39,6 +39,7 @@ final class RuntimeSnapshot {
         item.put("action", actionName);
         item.put("task_id", task.uuid().toString());
         if (task.targetUuid() != null) item.put("target_uuid", task.targetUuid().toString());
+        if (task.state() == Task.State.SUSPEND) item.put("suspended", true);
         return item;
     }
 

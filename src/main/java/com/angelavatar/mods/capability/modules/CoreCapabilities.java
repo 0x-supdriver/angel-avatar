@@ -1,12 +1,7 @@
 package com.angelavatar.mods.capability.modules;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.block.state.BlockState;
 
 import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.Capability;
@@ -17,6 +12,7 @@ import com.angelavatar.mods.capability.CapabilityRegistry;
 import com.angelavatar.mods.capability.CapabilityResult;
 import com.angelavatar.mods.capability.ParamSchema;
 import com.angelavatar.mods.capability.Task;
+import com.angelavatar.mods.vision.BlockPanorama;
 
 /**
  * 0x0 通用与流控子模块（Core）。
@@ -31,10 +27,6 @@ public final class CoreCapabilities {
      */
     public static final int QUERY_BLOCKS = CapabilityId.encode(CapabilityId.MODULE_CORE, 0x03);
 
-    /** query_blocks 单次最多返回的不同方块种类，避免刷屏与上下文膨胀。 */
-    private static final int QUERY_BLOCKS_MAX_TYPES = 24;
-    /** query_blocks 返回的样本坐标上限。 */
-    private static final int QUERY_BLOCKS_MAX_SAMPLES = 16;
     /** query_blocks 每假人上次成功查询的 tick（冷却判定）。 */
     private static final Map<String, Long> LAST_QUERY_BLOCKS_TICK = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -69,7 +61,7 @@ public final class CoreCapabilities {
         registry.register(new Capability(
                 QUERY_BLOCKS,
                 "query_blocks",
-                "一次性查询假人周围较小半径内的方块分布（按方块 id 汇总 + 少量样本坐标），用于替代逐格探测",
+                "360° 环视周围可见方块，返回数量统计及各类最近样本相对脚下的坐标，遮挡后的方块不计入",
                 CapabilityChannel.NONE,
                 true,
                 true,
@@ -86,11 +78,6 @@ public final class CoreCapabilities {
         return CapabilityResult.success("已中止全部任务（共 " + stopped + " 个）。");
     }
 
-    /**
-     * 只读扫描假人周围 radius 格立方体内的非空气方块，按方块 id 汇总。
-     *
-     * <p>半径钳制在 1..4（schema 已限制），只读本地已加载区块，不触发新区块加载。
-     */
     private static CapabilityResult handleQueryBlocks(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
         var player = ctx.fakePlayer();
         if (player == null || player.level() == null) {
@@ -110,61 +97,9 @@ public final class CoreCapabilities {
         int radius = ((Number) args.getOrDefault("radius", 2)).intValue();
         radius = Math.max(1, Math.min(4, radius));
 
-        BlockPos center = player.blockPosition();
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        List<Map<String, Object>> samples = new ArrayList<>();
-        int nonAir = 0;
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dy = -radius; dy <= radius; dy++) {
-                for (int dz = -radius; dz <= radius; dz++) {
-                    BlockPos pos = center.offset(dx, dy, dz);
-                    BlockState state = player.level().getBlockState(pos);
-                    if (state.isAir()) {
-                        continue;
-                    }
-                    nonAir++;
-                    String id = blockId(state);
-                    counts.merge(id, 1, Integer::sum);
-                    if (samples.size() < QUERY_BLOCKS_MAX_SAMPLES) {
-                        Map<String, Object> sample = new LinkedHashMap<>();
-                        sample.put("dx", dx);
-                        sample.put("dy", dy);
-                        sample.put("dz", dz);
-                        sample.put("block", id);
-                        samples.add(sample);
-                    }
-                }
-            }
-        }
-
-        List<Map<String, Object>> top = new ArrayList<>();
-        counts.entrySet().stream()
-                .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
-                .limit(QUERY_BLOCKS_MAX_TYPES)
-                .forEach(e -> {
-                    Map<String, Object> entry = new LinkedHashMap<>();
-                    entry.put("block", e.getKey());
-                    entry.put("count", e.getValue());
-                    top.add(entry);
-                });
-
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("radius", radius);
-        data.put("center", Map.of("x", center.getX(), "y", center.getY(), "z", center.getZ()));
-        data.put("non_air_blocks", nonAir);
-        data.put("block_types", counts.size());
-        data.put("counts", top);
-        data.put("samples", samples);
-        return CapabilityResult.success(
-                "半径 " + radius + " 内共 " + nonAir + " 个非空气方块，" + counts.size() + " 种。", data);
-    }
-
-    private static String blockId(BlockState state) {
-        try {
-            return net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-        } catch (Throwable ignored) {
-            return state.getBlock().getName().getString();
-        }
+        var data = BlockPanorama.scan(player, radius);
+        return CapabilityResult.success("半径 " + radius + " 内可见 " + data.get("non_air_blocks")
+                + " 个非空气方块，" + data.get("block_types") + " 种。", data);
     }
 
     private static final class WaitHandler implements CapabilityHandler {

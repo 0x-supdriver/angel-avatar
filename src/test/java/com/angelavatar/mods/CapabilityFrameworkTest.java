@@ -72,11 +72,13 @@ public final class CapabilityFrameworkTest {
         testInstanceIsolationAndModuleToggle();
         testCommandDispatchLifecycle();
         testParallelChannelsAndPreemption();
+        testAttackPausesFollow();
         testNonInterruptibleQueueAndNextTaskLinks();
         testPrimitiveResults();
         testCooldownAndExceptionIsolation();
         testGameInteractionMathHelpers();
         com.angelavatar.mods.vision.AvatarVisionTest.run();
+        com.angelavatar.mods.vision.BlockPanoramaTest.run();
         testVisionTurn();
         testJsonSchemaExportForLlm();
         testRuntimeStateCompactJsonExport();
@@ -98,7 +100,7 @@ public final class CapabilityFrameworkTest {
         testLocalAStarDirectConnectAndTopLayerBounds();
         testParamSchemaHardening();
         testLimitConfigDefaultsAndParse();
-        System.out.println("ALL 32 CAPABILITY FRAMEWORK TESTS PASSED.");
+        System.out.println("ALL 34 CAPABILITY FRAMEWORK TESTS PASSED.");
     }
 
     private static void testLocalAStarPathfinderAroundWall() {
@@ -337,6 +339,87 @@ public final class CapabilityFrameworkTest {
         assertEq(0, set.runtime().currentTasks().size(), "中止后 cur_task_q 应为空");
         assertEq(CapabilityEntry.State.IDLE, set.entry(registry.findByName("wait").orElseThrow().id()).orElseThrow().state(),
                 "中止后状态应恢复 IDLE");
+    }
+
+    private static void testAttackPausesFollow() {
+        var builtins = new CapabilityRegistry();
+        BuiltinCapabilities.registerAll(builtins);
+        var registry = new CapabilityRegistry();
+        registry.register(builtins.findByName("follow").orElseThrow());
+        var attack = builtins.findByName("attack").orElseThrow();
+        var enemy = java.util.UUID.randomUUID();
+        registry.register(new Capability(attack.id(), "attack", "", CapabilityChannel.HAND, true, true, 0,
+                List.of(), new CapabilityHandler() {
+                    public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+                        task.bindTarget(enemy, ctx.capabilitySet().runtime());
+                        return CapabilityResult.accepted(task.uuid(), "");
+                    }
+                    public boolean tick(AvatarRuntimeContext ctx, Task task) {
+                        if (ctx.gameTime() == 170) return task.finishWith(CapabilityResult.failed("target_lost"));
+                        if (ctx.gameTime() < 160) return false;
+                        // 复用真实攻击的退出路径，模拟假人丢失。
+                        return attack.handler().tick(ctx, task);
+                    }
+                }));
+        var set = new CapabilitySet("guard", registry);
+        var ctx = new FakeContext("guard", set, 100L);
+        var runtime = set.runtime();
+        var active = runtime.currentTasks();
+        var events = new java.util.ArrayList<Map<String, Object>>();
+        set.setTaskFinishListener((pid, completed, data) -> events.add(data));
+        set.executeByAction("follow", Map.of("target", "Steve", "duration_ticks", 20), ctx);
+        var follow = active.getFirst();
+        var leader = java.util.UUID.randomUUID();
+        follow.bindTarget(leader, runtime);
+        ctx.setGameTime(105);
+        set.executeByAction("attack", Map.of(), ctx);
+        set.tick(105, ctx);
+        assertEq(Task.State.SUSPEND, follow.state(), "锁定攻击目标后暂停跟随");
+        assertEq(enemy, runtime.singleTarget(), "暂停期间优先保留攻击目标");
+        assertTrue(set.formatRuntimeStateForModel(105).contains("\"suspended\":true"), "上报暂停状态");
+        long revision = runtime.revision();
+        ctx.setGameTime(130);
+        set.tick(130, ctx);
+        assertEq(revision, runtime.revision(), "持续暂停不重复刷新");
+        assertTrue(events.isEmpty(), "暂停不产生终态");
+        set.stopByAction("attack", ctx);
+        ctx.setGameTime(131);
+        set.tick(131, ctx);
+        assertTrue(active.getFirst() == follow && follow.state() == Task.State.RUNNING, "恢复同一任务");
+        assertEq(leader, runtime.singleTarget(), "恢复原目标");
+        ctx.setGameTime(145);
+        set.tick(145, ctx);
+        assertEq(1, active.size(), "暂停时间不消耗跟随时长");
+        ctx.setGameTime(146);
+        set.tick(146, ctx);
+        assertTrue(active.isEmpty() && events.size() == 2, "到期仅一次结束");
+
+        ctx.setGameTime(150);
+        set.executeByAction("attack", Map.of(), ctx);
+        set.executeByAction("follow", Map.of("target", "Alex"), ctx);
+        assertEq(Task.State.SUSPEND, active.getLast().state(), "先攻击再跟随也暂停");
+        set.stopByAction("follow", ctx);
+        set.executeByAction("follow", Map.of("target", "Steve"), ctx);
+        var replacement = active.getLast();
+        ctx.setGameTime(160);
+        set.tick(160, ctx);
+        assertEq(Task.State.SUSPEND, replacement.state(), "攻击结束当 tick 不抢移动");
+        ctx.setGameTime(161);
+        set.tick(161, ctx);
+        assertTrue(active.size() == 1 && active.getFirst() == replacement
+                && replacement.state() == Task.State.RUNNING, "仅恢复新跟随");
+        set.executeByAction("attack", Map.of(), ctx);
+        active.getLast().bindTarget(null, runtime);
+        ctx.setGameTime(170);
+        set.tick(170, ctx);
+        assertEq(Task.State.RUNNING, replacement.state(), "无目标攻击不打断跟随");
+        set.executeByAction("attack", Map.of(), ctx);
+        set.tick(170, ctx);
+        assertEq(Task.State.SUSPEND, replacement.state(), "攻击失败当 tick 保持暂停");
+        ctx.setGameTime(171);
+        set.tick(171, ctx);
+        assertEq(Task.State.RUNNING, replacement.state(), "攻击失败后恢复");
+
     }
 
     private static void testParallelChannelsAndPreemption() {
