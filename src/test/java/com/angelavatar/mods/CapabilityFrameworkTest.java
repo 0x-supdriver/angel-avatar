@@ -229,7 +229,7 @@ public final class CapabilityFrameworkTest {
     private static void testBuiltinCapabilitiesRegistration() {
         CapabilityRegistry registry = new CapabilityRegistry();
         BuiltinCapabilities.registerAll(registry);
-        assertEq(44, registry.size(), "v1.1.2 应注册 44 项内置能力（含 jump / coop / craft / idle_fidget / pickup_item / store_items / use_furnace / frenzy_attack / kill_aura / shield_creeper / shield_block）");
+        assertEq(45, registry.size(), "1.2.0-beta 应注册 45 项内置能力（含 sight）");
         assertTrue(registry.findByName("coop").isPresent(), "应包含 coop");
         assertTrue(registry.findByName("craft").isPresent(), "应包含 craft");
         assertTrue(registry.findByName("frenzy_attack").isPresent(), "应包含 frenzy_attack");
@@ -615,7 +615,7 @@ public final class CapabilityFrameworkTest {
         for (String name : List.of("look_at", "look_dir", "move", "attack", "craft", "idle_fidget", "use_furnace")) {
             assertTrue(registry.findByName(name).orElseThrow().controlsLook(), name + " 应优先控制视角");
         }
-        for (String name : List.of("say", "wait", "select_slot", "query_blocks")) {
+        for (String name : List.of("say", "wait", "select_slot", "query_blocks", "sight")) {
             assertTrue(!registry.findByName(name).orElseThrow().controlsLook(), name + " 不应阻止观察转向");
         }
         var set = new CapabilitySet("vision", registry);
@@ -687,7 +687,7 @@ public final class CapabilityFrameworkTest {
         Map<String, Object> manifest = set.exportEnabledJsonSchema();
         assertEq("angel_llm", manifest.get("player_id"), "player_id 匹配");
         List<Map<String, Object>> caps = (List<Map<String, Object>>) manifest.get("capabilities");
-        assertEq(38, caps.size(), "40 项默认启用能力禁用 1 项并解绑 1 项后应导出 38 项");
+        assertEq(39, caps.size(), "41 项默认启用能力禁用 1 项并解绑 1 项后应导出 39 项");
 
         String json = set.formatEnabledJsonSchema();
         assertTrue(!json.contains("\n"), "紧凑 JSON 不应包含换行缩进");

@@ -24,7 +24,7 @@
 
 #### Telemetry
 
-- **Breaking change**. Removed `query`, `query_result`, the `queryable` setting and its in-game toggle. Cache the eight state kinds from individual or batched reports and build `summary` locally. Entity scans use a fixed 16-block range. `query_blocks` remains an `action` with results delivered through `task_finished`.
+- **Breaking change**. Removed `query`, `query_result`, the `queryable` setting and its in-game toggle. Cache the nine state kinds from individual or batched reports and build `summary` locally. Entity scans use a fixed 16-block range. `query_blocks` remains an `action` with results delivered through `task_finished`.
 - Each avatar submits at most one state frame per server tick. Multiple snapshots share a batch.
 - New configurations check movement every two ticks, check vitals and inventory slots each tick, and refresh the world environment every second. Existing settings for active collectors are preserved.
 - World snapshots follow the overworld clock. Daylight, weather and biome changes trigger an extra refresh.
@@ -35,6 +35,7 @@
 
 #### Tasks and primitive results
 
+- `sight` reports a first-person block summary every 20 ticks. The new no-argument `sight` action refreshes it early. Chat, damage and death events can carry the same text in `data.sight`. Configure the rays and output budget in `telemetry.yml`.
 - `query_blocks` checks visibility in all directions without turning. Counts exclude occluded blocks. Samples give the nearest position for each of up to 16 distinct block types.
 - A targeted `attack` pauses `follow` and its timer. The same task resumes after combat unless stopped or replaced. Paused entries carry `suspended=true` in `runtime.running`.
 
@@ -68,7 +69,7 @@
 
 #### 状态与事件
 
-- **破坏性变更**。移除 `query`、`query_result`、`queryable` 配置和游戏内主动查询开关。插件从单帧或批量上报中缓存八类状态，本地生成 `summary`。实体扫描范围固定为 16 格。`query_blocks` 保留为 `action` 原语，结果走 `task_finished`。
+- **破坏性变更**。移除 `query`、`query_result`、`queryable` 配置和游戏内主动查询开关。插件从单帧或批量上报中缓存九类状态，本地生成 `summary`。实体扫描范围固定为 16 格。`query_blocks` 保留为 `action` 原语，结果走 `task_finished`。
 - 每个假人每个服务端 tick 最多提交一帧状态，多项快照合并为 batch。
 - 新配置每 2 ticks 检查位姿，每 tick 检查生命值和物品槽变化，每秒刷新世界环境。已有 `telemetry.yml` 保留仍在使用的采集器策略。
 - 世界时间改用主世界时钟。昼夜、雨、雷或群系变化时立即补发环境快照。
@@ -79,6 +80,7 @@
 
 #### 任务与原语返回值
 
+- 新增 `sight` 状态，每 20 tick 上报第一人称方块短句。无参 `sight` 原语可提前刷新。聊天、受伤、死亡事件可附带同一份 `data.sight`。在 `telemetry.yml` 中配置射线和输出预算。
 - `query_blocks` 全向环视，不触发转头。仅统计采样可见的方块，坐标样本按种类各取最近一格，最多 16 种。
 - `attack` 锁定目标时暂停 `follow` 和跟随计时，`runtime.running` 标记 `suspended=true`。攻击结束后沿用原任务和目标恢复跟随，已停止或被替换的任务不会恢复。
 

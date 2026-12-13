@@ -310,12 +310,19 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `hands` | `main_hand`: `{item, count}`, `off_hand`: `{item, count}` |
 | `hotbar` | `selected_slot` (0–8), `slots[]`（非空槽位 `{slot, item, count}`） |
 | `inventory` | `armor[]` (`{slot, item, count}`), `off_hand`, `items[]`（0–35 非空槽位 `{slot, item, count}`） |
+| `sight` | `summary`（第一人称方块短句，最多 100 字，空串清除缓存） |
 | `world_env` | `day_time` (0–23999), `is_day`, `raining`, `thundering`, `biome` |
 | `entities` | `radius`, `entities[]`（默认向各方向扩展 16 格，上限 24 个实体，含 UUID、通道、相对运动及[实体详情](网络层接口契约.md)） |
 
 ### 6.3 从本地缓存读取状态
 
-模组已移除 `query` 和 `query_result`。插件按假人和当前连接缓存 8 类状态，`summary` 直接在本地汇总。收到 `batch` 时遍历 `payload.items`，将每个 `state_report` 按 kind 整体替换。重连时清空旧代缓存。尚未收到的状态标记为未知。
+模组已移除 `query` 和 `query_result`。插件按假人和当前连接缓存 9 类状态，`summary` 直接在本地汇总。收到 `batch` 时遍历 `payload.items`，将每个 `state_report` 按 kind 整体替换。重连时清空旧代缓存。尚未收到的状态标记为未知。
+
+- 新增第九类状态 `sight`，单帧和 `batch` 都按假人及连接代次覆盖缓存。`data.summary` 是最多 100 字的第一人称方块短句，空串清除缓存。常规每 20 tick 上报一次，仅更新缓存。
+- 下发 `{"action":"sight","args":{}}` 可提前刷新。同一 tick 共用一次采样，保持原周期。`task_finished` 照常 ACK，成功表示已提交状态，短句从 `state_report` 读取，不能假定帧到达顺序。
+- `chat`、`damage`、`death` 通过事件过滤后也会刷新视野。拼装本次上下文时优先使用可选的 `event.payload.data.sight` 字符串，缺失时读取缓存。避免把两份短句重复放入提示词。
+
+`telemetry.yml` 顶层 `sight` 默认开启。`enabled` 控制所有视野触发，`focus_range` 和 `fan_range` 默认 12 和 9 格（范围 1～24），`columns` 默认 5 列（5～7 列，每列三条射线），`max_kinds` 默认 4 项（1～4）。采样使用当前朝向，无转头动作，稀疏射线可能漏掉视野内的小目标。游戏内采集页可开关，其他参数修改文件后热重载。
 
 `entities` 固定将假人碰撞箱向各方向扩展 16 格。插件可以按距离过滤已上报条目，无法临时扩大扫描范围。需要方块统计时仍可下发 `action` 的 `query_blocks` 原语，从 `task_finished.data.result` 读取结果并回传 `task_ack`。
 

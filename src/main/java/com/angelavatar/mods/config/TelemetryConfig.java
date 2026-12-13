@@ -23,10 +23,28 @@ public final class TelemetryConfig {
 
     public static final TelemetryConfig DEFAULTS = createDefaults();
 
+    /** 每秒一次的周期固定，按需刷新与周期共享同 tick 的样本。 */
+    public record Sight(boolean enabled, double focusRange, double fanRange, int columns, int maxKinds) {
+        public static final Sight DEFAULT = new Sight(true, 12, 9, 5, 4);
+
+        public Sight {
+            focusRange = Double.isFinite(focusRange) ? Math.clamp(focusRange, 1, 24) : 12;
+            fanRange = Double.isFinite(fanRange) ? Math.clamp(fanRange, 1, 24) : 9;
+            columns = Math.clamp(columns, 5, 7);
+            maxKinds = Math.clamp(maxKinds, 1, 4);
+        }
+    }
+
+    public final Sight sight;
     private volatile boolean debug;
     private final Map<String, CollectorPolicy> collectors;
 
     public TelemetryConfig(boolean debug, Map<String, CollectorPolicy> collectors) {
+        this(debug, collectors, Sight.DEFAULT);
+    }
+
+    private TelemetryConfig(boolean debug, Map<String, CollectorPolicy> collectors, Sight sight) {
+        this.sight = sight == null ? Sight.DEFAULT : sight;
         this.debug = debug;
         this.collectors = Collections.unmodifiableMap(new LinkedHashMap<>(collectors));
     }
@@ -55,18 +73,18 @@ public final class TelemetryConfig {
     }
 
     /** 用于网络同步的扁平 JSON 传输对象。 */
-    public record SnapshotDto(boolean debug, Map<String, CollectorPolicy> collectors) {
+    public record SnapshotDto(boolean debug, Map<String, CollectorPolicy> collectors, Sight sight) {
         public TelemetryConfig toConfig() {
             Map<String, CollectorPolicy> merged = new LinkedHashMap<>(DEFAULTS.collectors);
             if (collectors != null) {
                 collectors.forEach((key, policy) -> merged.replace(key, policy));
             }
-            return new TelemetryConfig(debug, merged);
+            return new TelemetryConfig(debug, merged, sight);
         }
     }
 
     public SnapshotDto toSnapshotDto() {
-        return new SnapshotDto(debug, new LinkedHashMap<>(collectors));
+        return new SnapshotDto(debug, new LinkedHashMap<>(collectors), sight);
     }
 
     public void save(Path file) {
@@ -86,6 +104,12 @@ public final class TelemetryConfig {
         sb.append("# AngelAvatar 数据采集与上报配置（支持 OP2 游戏内实时热更新）\n");
         sb.append("global:\n");
         sb.append("  debug: ").append(debug).append('\n');
+        sb.append("\n# 第一人称方块感知，每 20 tick 同步，sight 动作及聊天、受伤、死亡可提前刷新\n");
+        sb.append("sight:\n  enabled: ").append(sight.enabled());
+        sb.append("\n  focus_range: ").append(sight.focusRange());
+        sb.append("\n  fan_range: ").append(sight.fanRange());
+        sb.append("\n  columns: ").append(sight.columns()).append(" # 5..7，每列三条射线");
+        sb.append("\n  max_kinds: ").append(sight.maxKinds()).append(" # 1..4\n");
         sb.append("\ncollectors:\n");
         for (Map.Entry<String, CollectorPolicy> e : collectors.entrySet()) {
             CollectorPolicy p = e.getValue();
@@ -125,6 +149,14 @@ public final class TelemetryConfig {
         }
 
         Map<String, CollectorPolicy> merged = new LinkedHashMap<>(DEFAULTS.collectors);
+        Sight sight = Sight.DEFAULT;
+        if (root.get("sight") instanceof Map<?, ?> s) {
+            sight = new Sight(asBoolean(s.get("enabled"), sight.enabled()),
+                    asDouble(s.get("focus_range"), sight.focusRange()),
+                    asDouble(s.get("fan_range"), sight.fanRange()),
+                    (int) asDouble(s.get("columns"), sight.columns()),
+                    (int) asDouble(s.get("max_kinds"), sight.maxKinds()));
+        }
         Object collectorsObj = root.get("collectors");
         if (collectorsObj instanceof Map<?, ?> collectorsRaw) {
             for (Map.Entry<?, ?> entry : collectorsRaw.entrySet()) {
@@ -143,7 +175,7 @@ public final class TelemetryConfig {
                 ));
             }
         }
-        return new TelemetryConfig(debug, merged);
+        return new TelemetryConfig(debug, merged, sight);
     }
 
     private static TelemetryConfig createDefaults() {

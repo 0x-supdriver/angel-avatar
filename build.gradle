@@ -132,6 +132,8 @@ configurations {
 }
 
 dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.12.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.12.2'
     // 可选 3D 模型加载器兼容：
     // - Yes Steve Model (yes_steve_model) 通过零编译依赖的 /ysm 指令软桥接接入，无需引入闭源 jar；
     // - Fox Model Loader: Revival (foxmodelloader) 仅作为 compileOnly 编译可选兼容桥接 FoxModelBridge，
@@ -223,6 +225,11 @@ tasks.withType(JavaCompile).configureEach {
 
 // 实体白名单测试直接引用游戏类型，编译时使用与验证任务一致的依赖。
 sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+
+tasks.named('test') {
+    useJUnitPlatform()
+    classpath += sourceSets.main.compileClasspath
+}
 
 tasks.register('verifyFramework', JavaExec) {
     group = 'verification'

@@ -681,9 +681,14 @@ public final class AngelConfigScreen extends Screen {
 
         y = addSectionHeader(left, y, w, "── 状态采集 (telemetry.yml) ──");
         addScrollToggle(left, y, half, "采集调试日志", telemetryDraft.debug(),
-                v -> telemetryDraft = new TelemetryConfig.SnapshotDto(v, telemetryDraft.collectors()));
+                v -> telemetryDraft = new TelemetryConfig.SnapshotDto(v, telemetryDraft.collectors(), telemetryDraft.sight()));
         y += row + 4;
 
+        var sight = telemetryDraft.sight();
+        addScrollToggle(left, y, w, "第一人称方块感知 (sight)", sight.enabled(),
+                v -> telemetryDraft = new TelemetryConfig.SnapshotDto(telemetryDraft.debug(), telemetryDraft.collectors(),
+                        new TelemetryConfig.Sight(v, sight.focusRange(), sight.fanRange(), sight.columns(), sight.maxKinds())));
+        y += row;
         for (String name : COLLECTOR_NAMES) {
             y = addSectionHeader(left, y, w, "── 采集器: " + name + " ──");
             CollectorPolicy pol = telemetryDraft.collectors().getOrDefault(
@@ -718,7 +723,7 @@ public final class AngelConfigScreen extends Screen {
     private void updateCollector(String name, CollectorPolicy next) {
         Map<String, CollectorPolicy> copy = new LinkedHashMap<>(telemetryDraft.collectors());
         copy.put(name, next);
-        telemetryDraft = new TelemetryConfig.SnapshotDto(telemetryDraft.debug(), copy);
+        telemetryDraft = new TelemetryConfig.SnapshotDto(telemetryDraft.debug(), copy, telemetryDraft.sight());
     }
 
     // ==================== 全局 Tab 3：models.yml（假人管理） ====================

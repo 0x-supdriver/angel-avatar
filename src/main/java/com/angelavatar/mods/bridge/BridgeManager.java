@@ -243,7 +243,29 @@ public final class BridgeManager {
         var adapter = adapters.get(id);
         if (session == null || adapter == null || session.state() != SessionState.ONLINE
                 || session.view().generation() != adapter.generation) return SendResult.OFFLINE;
-        return adapter.events.submit(signal, server.getTickCount(), AvatarConfig.events, session::sendGameEvent);
+        long tick = server.getTickCount();
+        return adapter.events.submit(signal, tick, AvatarConfig.events, (name, data) -> {
+            // 事件可能先于本 tick 的 state 发出。广播载荷由多个假人共享，按收件人复制。
+            switch (signal.type.group) {
+                case CHAT, DAMAGE, CRITICAL -> {
+                    var fake = AvatarManager.findByPlayerId(id).orElse(null);
+                    if (fake != null) {
+                        String text = adapter.sight.refresh(fake, tick, true);
+                        if (text != null) {
+                            data = new java.util.LinkedHashMap<>(data);
+                            data.put("sight", text);
+                        }
+                    }
+                }
+                default -> {}
+            }
+            return session.sendGameEvent(name, data);
+        });
+    }
+
+    public static boolean requestSight(AngelFakePlayer fake) {
+        var adapter = adapters.get(fake.getPlayerId());
+        return adapter != null && adapter.sight.refresh(fake, server.getTickCount(), true) != null;
     }
 
     public static SendResult sendStateReport(String id, String kind, String reason, Map<String,Object> data) {

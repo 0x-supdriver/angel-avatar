@@ -12,6 +12,7 @@ import com.angelavatar.mods.entity.AngelFakePlayer;
 public final class TelemetryAdapter {
     public final long generation;
     private final StateSync states = new StateSync();
+    public final SightSync sight = new SightSync();
     public final EventPipeline events = new EventPipeline();
     private boolean initial = true;
 
@@ -29,5 +30,6 @@ public final class TelemetryAdapter {
             BridgeManager.notifyCapabilitiesChanged(id);
         }
         states.tick(fake, tick, AvatarConfig.telemetry);
+        sight.refresh(fake, fake.level().getServer().getTickCount(), false);
     }
 }

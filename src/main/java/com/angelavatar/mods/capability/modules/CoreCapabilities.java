@@ -12,6 +12,7 @@ import com.angelavatar.mods.capability.CapabilityRegistry;
 import com.angelavatar.mods.capability.CapabilityResult;
 import com.angelavatar.mods.capability.ParamSchema;
 import com.angelavatar.mods.capability.Task;
+import com.angelavatar.mods.bridge.BridgeManager;
 import com.angelavatar.mods.vision.BlockPanorama;
 
 /**
@@ -26,6 +27,8 @@ public final class CoreCapabilities {
      * 同一槽位改为只读范围查询，替代"逐格 execute if block"探测。
      */
     public static final int QUERY_BLOCKS = CapabilityId.encode(CapabilityId.MODULE_CORE, 0x03);
+
+    public static final int SIGHT = CapabilityId.encode(CapabilityId.MODULE_CORE, 0x04);
 
     /** query_blocks 每假人上次成功查询的 tick（冷却判定）。 */
     private static final Map<String, Long> LAST_QUERY_BLOCKS_TICK = new java.util.concurrent.ConcurrentHashMap<>();
@@ -70,6 +73,14 @@ public final class CoreCapabilities {
                         ParamSchema.optional("radius", ParamSchema.ParamType.INT, 2, "1..4")
                 ),
                 CoreCapabilities::handleQueryBlocks
+        ));
+
+        registry.register(new Capability(
+                SIGHT, "sight", "立即刷新当前朝向的视野短句，结果通过 sight 状态同步",
+                CapabilityChannel.NONE, true, true, 0, List.of(),
+                (ctx, task, args) -> ctx.fakePlayer() != null && BridgeManager.requestSight(ctx.fakePlayer())
+                        ? CapabilityResult.success("视野状态已提交。")
+                        : CapabilityResult.failed("视野采集未开启或连接不可用。")
         ));
     }
 
