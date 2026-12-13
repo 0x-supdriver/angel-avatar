@@ -16,4 +16,5 @@ events:
   join: {enabled: true, cooldown_ticks: 0, dedup_ticks: 1}
   leave: {enabled: true, cooldown_ticks: 0, dedup_ticks: 1}
   game_mode_change: {enabled: true, cooldown_ticks: 0, dedup_ticks: 1}
+  inventory_changed: {enabled: true, cooldown_ticks: 0, dedup_ticks: 0}
   player_crouch_spam: {enabled: true, cooldown_ticks: 0, dedup_ticks: 100}

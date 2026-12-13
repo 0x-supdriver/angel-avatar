@@ -22,6 +22,7 @@ public enum EventRegistry {
     JOIN("join", Source.NATIVE, Group.NORMAL, 0, 1),
     LEAVE("leave", Source.NATIVE, Group.NORMAL, 0, 1),
     GAME_MODE_CHANGE("game_mode_change", Source.NATIVE, Group.NORMAL, 0, 1),
+    INVENTORY_CHANGED("inventory_changed", Source.DERIVED, Group.NORMAL),
     PLAYER_CROUCH_SPAM("player_crouch_spam", Source.DERIVED, Group.NORMAL, 0, 100),
     TASK_FINISHED("task_finished", Source.INTERNAL, Group.ACK);
 

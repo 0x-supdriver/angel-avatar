@@ -11,10 +11,15 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerData;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
+import net.neoforged.neoforge.common.util.FakePlayer;
+
+import com.angelavatar.mods.bridge.BridgeManager;
+import com.angelavatar.mods.entity.AngelFakePlayer;
 import com.angelavatar.mods.entity.AvatarInventoryContainer;
 
 /**
@@ -54,6 +59,7 @@ public final class AvatarMenu extends AbstractContainerMenu {
     private final List<String> curioSlotTypes;
     private final net.minecraft.server.level.ServerPlayer viewerServerPlayer;
     private String lastSyncedQueueSignature = null;
+    private InventoryEdits<?> edits;
     private int queueSyncTicks = 0;
 
     /** 客户端反序列化构造函数（由 {@code IMenuTypeExtension} 调用）。 */
@@ -251,6 +257,32 @@ public final class AvatarMenu extends AbstractContainerMenu {
 
     public boolean isOp2() {
         return isOp2;
+    }
+
+    @Override
+    public void clicked(int index, int button, ContainerInput input, Player player) {
+        if (!canEdit || viewerServerPlayer == null || player != viewerServerPlayer
+                || player instanceof FakePlayer || player instanceof AngelFakePlayer) {
+            super.clicked(index, button, input, player);
+            return;
+        }
+        if (edits == null) {
+            // 只追踪假人侧槽位（含装备和 Curios），排除观察者自己的背包。
+            var avatarSlots = slots.stream().filter(slot -> slot.container != player.getInventory()).toList();
+            edits = InventoryEdits.forSlots(avatarSlots.size(), i -> avatarSlots.get(i).getItem());
+        }
+        edits.beginClick();
+        super.clicked(index, button, input, player);
+        edits.endClick();
+    }
+
+    @Override
+    public void removed(Player player) {
+        super.removed(player);
+        if (edits == null || player != viewerServerPlayer) return;
+        var signal = edits.finish(viewerServerPlayer.getGameProfile().name(), viewerServerPlayer.getStringUUID());
+        edits = null;
+        if (signal != null) BridgeManager.sendGameEvent(avatarPlayerId, signal);
     }
 
     @Override

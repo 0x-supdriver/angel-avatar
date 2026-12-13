@@ -36,6 +36,7 @@
 - **Breaking change**. Replace `surroundings` with `entities` in state kinds and telemetry settings. Avatars send full lists every three ticks by default, including unchanged and empty lists. Use the targeted furnace action for status.
 - Entity snapshots now report UUIDs, channels, relative facing and velocity, and type-specific details such as item counts, equipment and targets. Damage events retain their compact format.
 - Slot reports skip temporary hand previews and resume on completion or cancellation. Disabled inventory reporting skips slot checks. Unchanged vitals reuse their previous sample.
+- Closing an editable avatar inventory now sends one `inventory_changed` event to that avatar if the player added or removed items. Rearranging stacks, returning items and changes by other viewers do not count. Configure the event in `events.yml`.
 - Removed `sight_player`. Existing events now use a shared registry and per-avatar limits in `events.yml`. Chat takes priority over gameplay notifications. Damage reuses recent entity snapshots.
 
 #### Tasks and primitive results
@@ -83,6 +84,7 @@
 - **破坏性变更**。状态类型和采集配置键从 `surroundings` 改为 `entities`。默认每 3 ticks 同步完整列表，静止和空列表也发送。移除周边熔炉扫描，保留定点操作。
 - 实体快照新增 UUID、通道、相对朝向、径向、切向和垂直速度，以及物品数量、装备、目标等分类信息。受伤事件保留精简格式。
 - 切物品时跳过临时预览槽位，落位或取消后恢复检查。全部装备采集关闭时跳过槽位检测。生命值未变时复用上次采样。
+- 玩家关闭假人背包时，若本人操作产生物品净增减，向该假人提交一条 `inventory_changed` 事件。仅整理槽位、原样放回或他人操作不触发。支持在 `events.yml` 中配置。
 - 移除 `sight_player` 事件和配置。现有事件统一注册，`events.yml` 支持热重载。聊天优先于游戏事件，普通事件按假人限频。受伤事件复用近期实体快照。
 
 #### 任务与原语返回值

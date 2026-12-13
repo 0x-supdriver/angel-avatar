@@ -267,6 +267,7 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `leave` | 真实玩家离开服务器 | `player_name` |
 | `kill_player` | 假人击杀玩家或另一假人 | `victim_name`, `victim_id`, `victim_is_avatar`, `message`, `damage_source`, 可选 `weapon` |
 | `game_mode_change` | 玩家切换游戏模式 | `player_name`, `old_mode`, `new_mode`, `text` |
+| `inventory_changed` | 玩家操作假人背包并关闭后有净存取，仅通知该假人 | `player`、`player_id`（玩家 UUID）、`added`、`removed`（从假人视角各最多 12 项）、`truncated`，不要用差量覆盖背包状态 |
 | `player_crouch_spam` | 同维度 16 格内的玩家在 40 ticks 内连续蹲起至少 3 次 | `player`, `count`, `distance`, `facing_you`, `text` |
 | `task_finished` | 非待机任务终态。先缓存并回传 `task_ack`（每个任务最多重发 3 次），仅首次收到且 `notify=true` 才判断是否唤醒 | `action`, `task_id`, `status`, `tick`, `notify`, 下行附 request_id、task_index。可选 message、reason、result、target_uuid 和原语扩展字段 |
 

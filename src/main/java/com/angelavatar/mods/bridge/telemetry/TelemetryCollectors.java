@@ -126,7 +126,7 @@ public final class TelemetryCollectors {
                 biome.map(k -> TelemetryIds.of(k.identifier())).orElse("unknown"));
     }
 
-    private static Map<String, Object> describeStack(ItemStack stack) {
+    public static Map<String, Object> describeStack(ItemStack stack) {
         Map<String, Object> map = new LinkedHashMap<>();
         if (stack == null || stack.isEmpty()) {
             map.put("item", "air");
