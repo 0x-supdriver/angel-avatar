@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.1.5-beta] - Unreleased
+
+### English
+
+- Choose Mod → Bot WS, Mod → Bot WSS or Bot → Mod per avatar. Bot → Mod only saves settings for now, defaults to loopback and requires an external proxy for public WSS. Move any shared token to each avatar before upgrading.
+
+- Each avatar queues at most one state frame per server tick. Multiple snapshots share a batch. Sight events run independently.
+- New configurations check movement every two ticks, sync changed vitals and inventory slots each tick, and refresh world time every second. Existing telemetry.yml settings are preserved. See template/common/telemetry.yml for the new defaults.
+
+### 中文
+
+- 假人可选 Mod → Bot WS、Mod → Bot WSS 或 Bot → Mod。反向模式暂仅保存配置，默认仅限本地，公网 WSS 由外部反代提供。移除全局 Token，升级前请为依赖全局值的假人分别填写 Bot Token。
+
+- 每个假人每个服务端 tick 最多提交一帧状态，多项快照合并为 batch。视野事件独立调度。
+- 新配置每 2 ticks 检查位姿，每 tick 对比生命值与物品槽变化，每秒刷新世界时间。已有 telemetry.yml 保留原策略，可对照 template/common/telemetry.yml 更新。
+
 ## [1.1.4-beta] - 2026-12-10
 
 ### English
