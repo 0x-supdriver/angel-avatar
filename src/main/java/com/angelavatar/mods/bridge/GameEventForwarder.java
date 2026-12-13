@@ -400,6 +400,7 @@ public final class GameEventForwarder {
     @SubscribeEvent
     public void onServerTickPost(ServerTickEvent.Post event) {
         tickCounter++;
+        BridgeManager.expireTaskResults();
         com.angelavatar.mods.capability.modules.AvatarCoopCoordinator.tick(event.getServer());
         int idleMin = AvatarConfig.settings.idleDuraMinu();
         if (idleMin > 0 && !idleDespawned && !AvatarManager.all().isEmpty()) {

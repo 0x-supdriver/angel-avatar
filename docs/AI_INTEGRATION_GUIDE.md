@@ -275,7 +275,7 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `join` | 真实玩家加入服务器 | `player_name` |
 | `leave` | 真实玩家离开服务器 | `player_name` |
 | `sight_player` | 16 格内真实玩家列表变化/定时触发（受 `telemetry.yml` 控制） | `players` (`string[]`，已排序的玩家名列表) |
-| `task_finished` | 非待机任务终态。先缓存并回传 `task_ack`，仅首次收到且 `notify=true` 才判断是否唤醒 | `action`, `task_id`, `status`, `tick`, `notify`, 可选 `reason`、`target_uuid` 和原语扩展字段 |
+| `task_finished` | 非待机任务终态。先缓存并回传 `task_ack`（每个任务最多重发 3 次），仅首次收到且 `notify=true` 才判断是否唤醒 | `action`, `task_id`, `status`, `tick`, `notify`, 可选 `reason`、`target_uuid` 和原语扩展字段 |
 
 ### 6.2 状态上报（`c2s` `state_report`）
 

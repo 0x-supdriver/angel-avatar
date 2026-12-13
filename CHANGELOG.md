@@ -19,7 +19,7 @@
 
 #### Telemetry
 
-- **Breaking change**. Runtime snapshots now refresh on task and cooldown changes. Resolve target UUIDs from entities. Cache each task_finished event by task ID and send task_ack even on duplicates. Only notify=true can request an AI turn. Pending results survive reconnects in memory.
+- **Breaking change**. Runtime snapshots now refresh on task and cooldown changes. Resolve target UUIDs from entities. Cache each task_finished event by task ID and send task_ack with up to three retries per task. Each avatar retains up to ten unacknowledged results for five minutes, evicting the oldest first. Only notify=true can request an AI turn. Pending results survive reconnects in memory.
 
 - World snapshots follow the overworld clock. Daylight, weather and biome changes trigger an extra refresh.
 - **Breaking change**. Replace `surroundings` with `entities` in state kinds, queries and telemetry settings. Avatars send full lists every three ticks by default, including unchanged and empty lists. Use the targeted furnace action for status.
@@ -48,7 +48,7 @@
 
 #### 状态与事件
 
-- **破坏性变更**。runtime 默认在任务和冷却变化时同步，目标通过 UUID 复用实体快照。移除 done 和 active_targets。插件需按任务 ID 缓存 task_finished 并回传 task_ack，重复事件也需确认。只有 notify=true 的首次投递可请求唤醒。未确认记录在内存中保留并支持断线重发。
+- **破坏性变更**。runtime 默认在任务和冷却变化时同步，目标通过 UUID 复用实体快照。移除 done 和 active_targets。插件需按任务 ID 缓存 task_finished 并回传 task_ack，首次确认后每个任务最多补发 3 次 ACK。每个假人最多保留 10 条待确认结果，满 5 分钟清理，超量淘汰最旧记录。只有 notify=true 的首次投递可请求唤醒。未确认记录在内存中保留并支持断线重发。
 
 - 世界时间改用主世界时钟。昼夜、雨、雷或群系变化时立即补发环境快照。
 - **破坏性变更**。状态类型、查询目标和采集配置键从 `surroundings` 改为 `entities`。默认每 3 ticks 同步完整列表，静止和空列表也发送。周边查询移除熔炉扫描，保留定点操作。

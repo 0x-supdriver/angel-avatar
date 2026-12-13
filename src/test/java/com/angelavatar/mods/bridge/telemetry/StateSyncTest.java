@@ -7,6 +7,7 @@ import com.angelavatar.mods.config.TelemetryConfig;
 
 public final class StateSyncTest {
     public static void run() {
+        testTaskResultLimits();
         testWorldEnvironment();
         var entities = new EntitySync();
         var policy = TelemetryConfig.DEFAULTS.policy("entities");
@@ -56,6 +57,38 @@ public final class StateSyncTest {
         check(vitals, slow, 402, 2, false, null);
         check(vitals, slow, 403, 3, false, null);
         check(vitals, slow, 404, 4, false, "change");
+    }
+
+    private static void testTaskResultLimits() {
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        var box = new TaskResultOutbox(clock::get);
+        for (int i = 0; i < 10; i++) box.add(Map.of("task_id", "t" + i));
+        box.add(Map.of("task_id", "t0"));
+        clock.incrementAndGet();
+        box.add(Map.of("task_id", "t10"));
+        if (box.size() != 10) throw new AssertionError("待确认任务最多 10 条");
+        var sent = new java.util.ArrayList<Object>();
+        for (int i = 0; i < 3; i++) {
+            box.flush(i, 1, data -> {
+                sent.add(data.get("task_id"));
+                return com.angelavatar.mods.bridge.SendResult.ACCEPTED;
+            });
+        }
+        if (sent.size() != 10 || !"t1".equals(sent.getFirst()) || !"t10".equals(sent.getLast()))
+            throw new AssertionError("重复入队不能改变淘汰顺序 " + sent);
+        long ttl = java.util.concurrent.TimeUnit.MINUTES.toNanos(5);
+        clock.set(ttl - 1);
+        box.flush(3, 2, data -> com.angelavatar.mods.bridge.SendResult.ACCEPTED);
+        if (box.size() != 10) throw new AssertionError("未到期不能清理");
+        clock.set(ttl);
+        if (box.acknowledge("t1", 2) || box.size() != 1)
+            throw new AssertionError("重连不续期，到期 ACK 无效");
+        clock.incrementAndGet();
+        box.flush(4, 3, data -> { throw new AssertionError("到期不可重发"); });
+        if (box.size() != 0) throw new AssertionError("到期应清空");
+        box.add(Map.of("task_id", "offline"));
+        clock.addAndGet(ttl);
+        if (box.size() != 0) throw new AssertionError("未发送记录也应过期");
     }
 
     private static void testRelativeMotion() {

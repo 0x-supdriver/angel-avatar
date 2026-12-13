@@ -109,6 +109,11 @@ public final class BridgeManager {
         session.start();
     }
 
+    /** 独立于在线会话清理，假人下线后也不能永久积压终态。 */
+    static void expireTaskResults() {
+        if (!results.isEmpty()) results.values().removeIf(outbox -> outbox.size() == 0);
+    }
+
     public static void tick(AngelFakePlayer fake, long tick) {
         String id = fake.getPlayerId();
         ensureSession(id);
@@ -174,12 +179,12 @@ public final class BridgeManager {
                 sendStateReport(id, "capabilities", "delta", player.getCapabilitySet().exportEnabledJsonSchema()));
     }
 
-    /** 在 MC 服务端主线程将插件下发的 {@code tasks} 依次路由至目标假人 {@link CapabilitySet}。 */
-    /** 主线程记录任务终态，ACK 前保留，跨物理连接和假人重生。 */
+    /** 主线程记录任务终态。未过期且未被淘汰的结果可跨连接和假人重生重发。 */
     public static void recordTaskResult(String id, Map<String, Object> data) {
         results.computeIfAbsent(id, ignored -> new TaskResultOutbox()).add(data);
     }
 
+    /** 在 MC 服务端主线程将插件下发的 {@code tasks} 依次路由至目标假人 {@link CapabilitySet}。 */
     public static void executeIncomingTasks(String playerId, List<IncomingTask> tasks) {
         AngelFakePlayer player = AvatarManager.findByPlayerId(playerId).orElse(null);
         if (player == null) {
