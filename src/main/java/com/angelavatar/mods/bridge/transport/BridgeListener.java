@@ -37,12 +37,12 @@ public final class BridgeListener implements AutoCloseable {
                 status = "监听中 " + next;
                 return;
             }
-            if (channel == null) bind(next);
-            else channel.close().addListener(closed -> bind(next));
+            if (channel == null) bind(next, false);
+            else channel.close().addListener(closed -> bind(next, true));
         });
     }
 
-    private void bind(NetworkConfig next) {
+    private void bind(NetworkConfig next, boolean rebinding) {
         if (!next.enabled() || active != next) return;
         var bind = new ServerBootstrap().group(group).channel(NioServerSocketChannel.class)
                 .option(ChannelOption.SO_REUSEADDR, true)
@@ -54,7 +54,14 @@ public final class BridgeListener implements AutoCloseable {
                 }).bind(next.host(), next.port());
         channel = bind.channel();
         bind.addListener(f -> {
-            if (active != next) return;
+            if (active != next || channel != bind.channel()) return;
+            // close 通知到达时，旧 NIO 监听端口可能仍在释放。只对当前重绑定尝试补一次。
+            if (rebinding && f.cause() instanceof java.net.BindException) {
+                group.schedule(() -> {
+                    if (channel == bind.channel()) bind(next, false);
+                }, 50, TimeUnit.MILLISECONDS);
+                return;
+            }
             status = f.isSuccess() ? "监听中 " + next : "绑定失败 " + next;
             if (!f.isSuccess()) com.mojang.logging.LogUtils.getLogger().warn("B2M {}", status);
         });
