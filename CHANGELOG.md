@@ -22,6 +22,11 @@
 
 - Added a reusable server-side visibility check for entities, blocks and points. Each observation uses one absolute bearing clockwise from north, independent of head rotation. Horizontal field of view, 3D range and block occlusion apply at every elevation. When no task controls the view, the avatar turns smoothly toward the observation bearing while keeping its pitch. Visibility takes effect immediately and creates no task events.
 
+- `sight` samples the avatar’s view every 10 ticks and reports the latest `data.summary` every 20 ticks. The no-argument `sight` action requests an early report without shifting the schedule.
+- The summary describes nearby hazards, the block under the crosshair and visible points of interest in up to 100 characters. It uses relative directions and preserves modded block IDs. Adjust ray ranges, the number of fan columns and the entry limit (default 4) in `telemetry.yml` under `sight`.
+- Chat, damage and death events can include the latest local sample in `data.sight` without an extra state report. This sample may be newer than the plugin cache. An empty `sight` summary clears the cached view.
+- `query_blocks` scans in all directions without turning. Counts exclude occluded blocks. Samples give the nearest visible position for each of up to 16 distinct block types.
+
 #### Telemetry
 
 - **Breaking change**. Removed `query`, `query_result`, the `queryable` setting and its in-game toggle. Cache the nine state kinds from individual or batched reports and build `summary` locally. Entity scans use a fixed 16-block range. `query_blocks` remains an `action` with results delivered through `task_finished`.
@@ -35,10 +40,7 @@
 
 #### Tasks and primitive results
 
-- `sight` samples the first-person view every 10 ticks and reports only the latest summary every 20 ticks. The new no-argument `sight` action refreshes it early. Chat, damage and death events can carry the same text in `data.sight`. Configure the rays and output budget in `telemetry.yml`.
-- `query_blocks` checks visibility in all directions without turning. Counts exclude occluded blocks. Samples give the nearest position for each of up to 16 distinct block types.
 - A targeted `attack` pauses `follow` and its timer. The same task resumes after combat unless stopped or replaced. Paused entries carry `suspended=true` in `runtime.running`.
-
 - **Breaking change**. Schedule delayed actions in the plugin. Remove `start_time`, `end_time` and `timeout_ticks` from tasks and arguments, even when set to zero. `queue`, `preempt`, primitive durations and cooldowns still apply.
 - `runtime` snapshots refresh when tasks or cooldowns change. Resolve `target_uuid` against `entities`. Read completed tasks from `task_finished` events. Removed `runtime.done` and `active_targets`.
 - Match each action result to its envelope ID (`request_id`) and zero-based `task_index`. Successful actions can return `message`, unsuccessful actions can return `reason`, and both can include structured `result` data such as `query_blocks` counts or missing crafting ingredients.
@@ -67,6 +69,11 @@
 
 - 新增可复用的服务端可见性判定，支持实体、方块和空间坐标。每次观察指定一个独立于头部朝向的绝对方位角，从正北 0° 顺时针计量。取消俯仰限制，保留水平视场角、三维视距和方块遮挡。视锥立即生效。没有任务占用视角时，假人保持俯仰角，平滑转向观察方位。自动转向不产生任务事件。
 
+- 新增第一人称方块感知 `sight`，每 10 tick 采样，每 20 tick 通过 `data.summary` 上报最新短句。无参 `sight` 原语可提前上报，原定周期不变。
+- 视野短句优先描述脚边危险、准星方块和可见设施，以相对方位描述位置，保留模组方块注册名，最多 100 字。可在 `telemetry.yml` 的 `sight` 下调整射程、扇面列数和保留条数（默认 4 条）。
+- 聊天、受伤和死亡事件可通过 `data.sight` 携带最新本地样本，不额外发送状态帧。该样本可能比插件缓存更新。收到空的 `sight` 短句时，插件应清除视野缓存。
+- `query_blocks` 全向环视，不触发转头。仅统计采样可见的方块，坐标样本按种类各取最近一格，最多 16 种。
+
 #### 状态与事件
 
 - **破坏性变更**。移除 `query`、`query_result`、`queryable` 配置和游戏内主动查询开关。插件从单帧或批量上报中缓存九类状态，本地生成 `summary`。实体扫描范围固定为 16 格。`query_blocks` 保留为 `action` 原语，结果走 `task_finished`。
@@ -80,10 +87,7 @@
 
 #### 任务与原语返回值
 
-- 新增 `sight` 状态，每 10 tick 采样，每 20 tick 仅上报最新的第一人称方块短句。无参 `sight` 原语可提前刷新。聊天、受伤、死亡事件复用本地快照，附带 `data.sight`。在 `telemetry.yml` 中配置射线和输出预算。
-- `query_blocks` 全向环视，不触发转头。仅统计采样可见的方块，坐标样本按种类各取最近一格，最多 16 种。
 - `attack` 锁定目标时暂停 `follow` 和跟随计时，`runtime.running` 标记 `suspended=true`。攻击结束后沿用原任务和目标恢复跟随，已停止或被替换的任务不会恢复。
-
 - **破坏性变更**。延迟投递交给插件。任务和参数中需移除 `start_time`、`end_time`、`timeout_ticks`，即便传 0 也会被拒绝。保留 `queue`、`preempt`、原语自身的持续时间和冷却。
 - `runtime` 在任务或冷却变化时同步，通过 `target_uuid` 关联 `entities`。移除 `runtime.done` 和 `active_targets`，完成记录改从 `task_finished` 事件读取。
 - 用 `request_id` 对应下行信封 ID，`task_index` 对应从 0 开始的任务下标。成功可返回 `message`，未成功可返回 `reason`，两者均可附带结构化 `result`，例如 `query_blocks` 的方块统计或合成缺料清单。
