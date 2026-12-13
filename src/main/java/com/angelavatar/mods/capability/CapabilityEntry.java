@@ -18,6 +18,7 @@ public final class CapabilityEntry {
     }
 
     private final int capabilityId;
+    private final Runnable changed;
     private boolean enabled;
     private State state;
     private long cooldownUntilTick;
@@ -25,6 +26,11 @@ public final class CapabilityEntry {
     private String lastError;
 
     public CapabilityEntry(int capabilityId, boolean defaultEnabled) {
+        this(capabilityId, defaultEnabled, () -> {});
+    }
+
+    CapabilityEntry(int capabilityId, boolean defaultEnabled, Runnable changed) {
+        this.changed = changed;
         this.capabilityId = capabilityId;
         this.enabled = defaultEnabled;
         this.state = defaultEnabled ? State.IDLE : State.DISABLED;
@@ -42,6 +48,7 @@ public final class CapabilityEntry {
     }
 
     public void setEnabled(boolean enabled) {
+        if (!enabled && state == State.COOLDOWN) changed.run();
         this.enabled = enabled;
         if (!enabled) {
             this.state = State.DISABLED;
@@ -56,6 +63,7 @@ public final class CapabilityEntry {
     }
 
     public void setState(State state) {
+        if (this.state != state && (state == State.COOLDOWN || this.state == State.COOLDOWN)) changed.run();
         this.state = state;
     }
 
@@ -86,7 +94,7 @@ public final class CapabilityEntry {
     /** 刷新冷却状态：若冷却已到期则恢复为 IDLE。 */
     public void refreshCooldown(long currentTick) {
         if (enabled && state == State.COOLDOWN && currentTick >= cooldownUntilTick) {
-            state = State.IDLE;
+            setState(State.IDLE);
             cooldownUntilTick = 0L;
         }
     }

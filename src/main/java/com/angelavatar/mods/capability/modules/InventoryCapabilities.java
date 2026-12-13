@@ -333,6 +333,7 @@ public final class InventoryCapabilities {
                 // P18：丢物品只对 4.5 格内的目标做朝向，防止用 drop_item 反推远处玩家方位
                 var targetOpt = GameInteractionHelper.findEntity(player, targetName,
                         com.angelavatar.mods.config.AvatarConfig.limits.dropItemMaxDistanceBlocks());
+                task.bindTarget(targetOpt.map(e -> e.getUUID()).orElse(null), ctx.capabilitySet().runtime());
                 if (targetOpt.isPresent()) {
                     float[] angles = GameInteractionHelper.computeLookAngles(
                             player.getEyePosition(), targetOpt.get().getEyePosition());

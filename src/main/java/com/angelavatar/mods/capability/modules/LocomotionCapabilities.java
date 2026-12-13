@@ -744,6 +744,7 @@ public final class LocomotionCapabilities {
                     return CapabilityResult.failed(String.format(
                             "跟随目标不存在、不在同维度或距离超出上限（%.0f 格）：%s", maxFollow, target));
                 }
+                task.bindTarget(resolved.get().getUUID(), ctx.capabilitySet().runtime());
                 var srv = player.level().getServer();
                 if (srv != null && srv.getPlayerList().getPlayerByName(target) != null) {
                     isPlayerTarget = true;
@@ -783,6 +784,7 @@ public final class LocomotionCapabilities {
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
             Optional<Entity> targetOpt = GameInteractionHelper.findEntity(player, targetName);
+            task.bindTarget(targetOpt.map(Entity::getUUID).orElse(null), ctx.capabilitySet().runtime());
             if (targetOpt.isEmpty() || targetOpt.get().level() != player.level()) {
                 player.setSprinting(false);
                 player.setShiftKeyDown(false);

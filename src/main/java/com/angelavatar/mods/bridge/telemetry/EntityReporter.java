@@ -92,7 +92,7 @@ public final class EntityReporter {
         }
         Scan scan = new Scan(center, cap);
         scanned.forEach(scan::accept);
-        return fillPipes(scan.buckets, cap);
+        return fillPipes(scan.buckets, cap, scan.pinned);
     }
 
     /** 直接遍历相交区段，不构造原始实体列表。保留原查询的自身及旁观者排除规则。 */
@@ -100,14 +100,17 @@ public final class EntityReporter {
         int cap = maxTotalReport;
         if (cap <= 0) return List.of();
         Scan scan = new Scan(fake.position(), cap);
+        scan.target = fake.getCapabilitySet().runtime().singleTarget();
         fake.level().getEntities().get(box, entity -> {
             if (entity != fake && EntitySelector.NO_SPECTATORS.test(entity)) scan.accept(entity);
         });
-        return fillPipes(scan.buckets, cap);
+        return fillPipes(scan.buckets, cap, scan.pinned);
     }
 
     private static final class Scan {
         private final Vec3 center;
+        private java.util.UUID target;
+        private Entity pinned;
         private final int cap;
         @SuppressWarnings("unchecked")
         private final List<Scored>[] buckets = (List<Scored>[]) new List<?>[EntityChannel.channelCount()];
@@ -120,6 +123,10 @@ public final class EntityReporter {
         void accept(Entity entity) {
             EntityChannel channel = EntityChannel.classify(entity);
             if (channel == null) return;
+            if (target != null && target.equals(entity.getUUID())) {
+                pinned = entity;
+                return;
+            }
             int idx = channel.ordinal();
             var bucket = buckets[idx];
             if (bucket == null) buckets[idx] = bucket = new ArrayList<>();
@@ -152,9 +159,15 @@ public final class EntityReporter {
      * 阶段 2 只计算一次容量（基础配额向下取整 + 零头按权重序 +1），首轮按容量提取，
      * 未满名额再按权重序贪心补足。
      */
-    private static List<Entity> fillPipes(List<Scored>[] buckets, int cap) {
+    private static List<Entity> fillPipes(List<Scored>[] buckets, int cap, Entity pinned) {
         List<Entity> out = new ArrayList<>(cap);
         int remaining = cap;
+        // 仅为扫描范围内命中白名单的唯一任务目标保留一席，计入总额和固定上限。
+        EntityChannel reserved = EntityChannel.classify(pinned);
+        if (pinned != null) {
+            out.add(pinned);
+            if (--remaining == 0) return out;
+        }
 
         // 阶段 1：硬编码通道按固定顺序分配
         for (EntityChannel channel : EntityChannel.phase1()) {
@@ -162,7 +175,7 @@ public final class EntityReporter {
             if (bucket == null) {
                 continue;
             }
-            int take = Math.min(Math.min(bucket.size(), channel.hardCap()), remaining);
+            int take = Math.min(Math.min(bucket.size(), channel.hardCap() - (channel == reserved ? 1 : 0)), remaining);
             for (int i = 0; i < take; i++) {
                 out.add(bucket.get(i).entity());
             }

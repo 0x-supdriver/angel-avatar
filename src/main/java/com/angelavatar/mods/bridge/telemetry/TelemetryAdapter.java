@@ -19,8 +19,6 @@ public final class TelemetryAdapter {
             initial = false;
             String id = fake.getPlayerId();
             BridgeManager.notifyCapabilitiesChanged(id);
-            BridgeManager.sendStateReport(id, "runtime", "delta",
-                    fake.getCapabilitySet().exportRuntimeStateForModel(fake.level().getGameTime(), true));
         }
         states.tick(fake, tick, AvatarConfig.telemetry);
         sight.tick(fake, tick, AvatarConfig.telemetry);

@@ -25,10 +25,10 @@ collectors:
     interval_seconds: 1.0
     debounce_seconds: 0.0
   runtime:
-    periodic: true
-    on_change: false
+    periodic: false
+    on_change: true
     queryable: true
-    interval_seconds: 1.0
+    interval_seconds: 0.05
     debounce_seconds: 0.0
   hands:
     periodic: false

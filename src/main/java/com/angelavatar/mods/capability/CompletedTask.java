@@ -5,9 +5,9 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 完成态任务精简记录（存入 {@link RuntimeContext} 的完成态队列，用于集中上报给 LLM）。
+ * 完成态任务精简记录（用于本地诊断与 task_finished 事件）。
  *
- * <p>仅保留能力名、终态与完成 tick；仅在失败时附带简短 {@code reason}，以控制上下文 token。
+ * <p>仅保留能力名、终态与完成 tick；在失败或中断时附带简短 {@code reason}，以控制上下文 token。
  */
 public record CompletedTask(
         String action,
@@ -19,6 +19,7 @@ public record CompletedTask(
         COMPLETED,
         FAILED,
         CANCELLED,
+        PREEMPTED,
         TIMEOUT,
         SKIPPED
     }

@@ -226,7 +226,7 @@ public final class TelemetryConfig {
         Map<String, CollectorPolicy> map = new LinkedHashMap<>();
         map.put("pose", new CollectorPolicy(true, true, true, 20.0D, 0.0D));
         map.put("vitals", new CollectorPolicy(false, true, true, 1.0D, 0.0D));
-        map.put("runtime", new CollectorPolicy(true, false, true, 1.0D, 0.0D));
+        map.put("runtime", new CollectorPolicy(false, true, true, 0.05D, 0.0D));
         map.put("hands", new CollectorPolicy(false, true, true, 2.0D, 0.0D));
         map.put("hotbar", new CollectorPolicy(false, true, true, 5.0D, 0.0D));
         map.put("inventory", new CollectorPolicy(false, true, true, 10.0D, 0.0D));

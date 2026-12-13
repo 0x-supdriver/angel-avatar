@@ -36,6 +36,7 @@ public record BridgeEnvelope(
     public static final String TYPE_HEARTBEAT = "heartbeat";
     public static final String TYPE_ACTION = "action";
     public static final String TYPE_STATE_REPORT = "state_report";
+    public static final String TYPE_TASK_ACK = "task_ack";
     public static final String TYPE_EVENT = "event";
     public static final String TYPE_QUERY = "query";
     public static final String TYPE_QUERY_RESULT = "query_result";
@@ -46,7 +47,7 @@ public record BridgeEnvelope(
     private static final Set<String> VALID_TYPES = Set.of(
             TYPE_AUTH, TYPE_AUTH_RESULT, TYPE_HEARTBEAT, TYPE_ACTION,
             TYPE_STATE_REPORT, TYPE_EVENT, TYPE_QUERY, TYPE_QUERY_RESULT,
-            TYPE_BATCH, TYPE_ERROR
+            TYPE_BATCH, TYPE_ERROR, TYPE_TASK_ACK
     );
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();

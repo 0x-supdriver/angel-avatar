@@ -36,7 +36,7 @@ public interface CapabilityHandler {
     /**
      * 判断任务进入终态时是否需要通过统一任务结束事件接口（{@code task_finished}）主动通知外部代理。
      *
-     * <p>默认返回 {@code false}（静默结束，仅写入 {@code runtime.done} 状态快照）。
+     * <p>默认返回 {@code false}（普通结束只缓存，失败和超时由运行时请求唤醒）。
      * 仅需要主动唤醒假人重新决策的原语才应重写此方法，并可按 {@link CompletedTask#outcome()} 精细过滤。
      */
     default boolean shouldNotifyOnFinish(Task task, CompletedTask completedTask) {

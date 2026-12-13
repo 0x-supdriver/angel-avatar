@@ -28,6 +28,17 @@ public final class Task {
     private final boolean preempt;
     private UUID nextTaskUuid;
     private String failureReason;
+    private UUID targetUuid;
+
+    public UUID targetUuid() { return targetUuid; }
+
+    /** 复用原语已经解析的目标，遥测不再按名称查找。 */
+    public void bindTarget(UUID id, RuntimeContext runtime) {
+        if (!java.util.Objects.equals(targetUuid, id)) {
+            targetUuid = id;
+            runtime.changed();
+        }
+    }
 
     /** 供持续性能力回调保存运行期步进状态（如路径缓存、计时等），不对外暴露。 */
     private final Map<String, Object> transientState = new HashMap<>();

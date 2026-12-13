@@ -373,9 +373,21 @@ public final class CapabilityFrameworkTest {
         assertEq(CapabilityResult.Status.ACCEPTED, set.executeByAction("look_a", Map.of(), ctx).status(), "look_a 并行启动");
         assertEq(2, set.runtime().currentTasks().size(), "不同通道任务应并行进入 cur_task_q");
 
+        var finished = new java.util.ArrayList<Map<String, Object>>();
+        set.setTaskFinishListener((pid, cap, task, result, data) -> finished.add(data));
+        var target = java.util.UUID.randomUUID();
+        var active = set.runtime().currentTasks();
+        active.getFirst().bindTarget(target, set.runtime());
+        active.getLast().bindTarget(target, set.runtime());
+        assertEq(target, set.runtime().singleTarget(), "同一目标只保留一席");
+        active.getLast().bindTarget(java.util.UUID.randomUUID(), set.runtime());
+        assertTrue(set.runtime().singleTarget() == null, "多目标按常规配额");
         // 同通道可打断任务抢占 move_a，但不影响 look_a
         assertEq(CapabilityResult.Status.ACCEPTED, set.executeByAction("move_b", Map.of(), ctx).status(), "move_b 抢占 move_a");
         assertEq(1, cancelCount.get(), "move_a 应触发 onCancel");
+        assertEq("preempted", finished.getFirst().get("status"), "抢占独立终态");
+        assertEq(false, finished.getFirst().get("notify"), "抢占只记录");
+        assertTrue(finished.getFirst().containsKey("reason"), "保留抢占原因");
         assertEq(2, set.runtime().currentTasks().size(), "cur_task_q 仍应为 move_b + look_a 共 2 个任务");
     }
 
@@ -560,16 +572,18 @@ public final class CapabilityFrameworkTest {
         String runtimeJson = set.runtime().formatStateForModel(registry, 100L);
         assertTrue(!runtimeJson.contains("\n"), "RuntimeContext 状态应为紧凑单行 JSON");
         assertTrue(runtimeJson.contains("\"tick\":100"), "应包含当前服务端 tick");
-        assertTrue(runtimeJson.contains("\"running\":[{\"action\":\"move\",\"end_time\":200}]"), "running 仅含能力名与非零时序");
-        assertTrue(runtimeJson.contains("\"queued\":[{\"action\":\"move\",\"start_time\":150}]"), "queued 仅含能力名与非零时序");
-        assertTrue(!runtimeJson.contains("uuid"), "应隐藏 UUID 节省 token");
+        assertTrue(runtimeJson.contains(set.runtime().currentTasks().getFirst().uuid().toString()), "运行任务 ID");
+        assertTrue(runtimeJson.contains(set.runtime().taskQueue().getFirst().uuid().toString()), "等待任务 ID");
+        assertTrue(runtimeJson.contains("\"end_time\":200") && runtimeJson.contains("\"start_time\":150"), "任务时序");
         assertTrue(!runtimeJson.contains("parameters"), "不应重复上报能力定义");
 
         String fullStateJson = set.formatRuntimeStateForModel(100L);
         assertTrue(fullStateJson.contains("\"player_id\":\"angel_state\""), "应包含 player_id");
         assertTrue(fullStateJson.contains("\"cooldowns\":{\"ping\":15}"), "仅在存在冷却时附带剩余冷却 tick");
-        assertTrue(fullStateJson.contains("\"done\":[{\"action\":\"ping\",\"status\":\"completed\",\"tick\":100}]"),
-                "瞬时完成的 ping 应进入 done 队列");
+        assertTrue(!fullStateJson.contains("\"done\""), "任务终态不进入 state");
+        long rev = set.runtime().revision();
+        set.tick(115L, ctx);
+        assertTrue(set.runtime().revision() > rev, "冷却结束触发同步");
     }
 
     private static void testCompletedTaskQueueAndDrain() {
@@ -595,6 +609,8 @@ public final class CapabilityFrameworkTest {
         CapabilitySet set = new CapabilitySet("p_done", registry);
         FakeContext ctx = new FakeContext("p_done", set, 10L);
 
+        var events = new java.util.ArrayList<Map<String, Object>>();
+        set.setTaskFinishListener((pid, cap, task, result, data) -> events.add(data));
         // 1. hold(end=15) 超时 + 2. hold(start=12) 过期跳过 + 3. boom 失败
         set.execute(capHold, Map.of(), ctx, 0L, 15L);
         set.execute(capHold, Map.of(), ctx, 12L, 0L);
@@ -603,17 +619,11 @@ public final class CapabilityFrameworkTest {
         ctx.setGameTime(15L);
         set.tick(15L, ctx);
 
-        String drainedJson = set.formatRuntimeStateForModel(15L, true);
-        assertTrue(drainedJson.contains("\"action\":\"boom\",\"status\":\"failed\",\"tick\":10,\"reason\":\"目标不可达\""),
-                "失败任务应附带 reason");
-        assertTrue(drainedJson.contains("\"action\":\"hold\",\"status\":\"timeout\",\"tick\":15"),
-                "超时任务应记录为 timeout");
-        assertTrue(drainedJson.contains("\"action\":\"hold\",\"status\":\"skipped\",\"tick\":15"),
-                "过期排队任务应记录为 skipped");
-
-        // drainDone=true 消费后再次上报不再重复输出 done
-        String secondJson = set.formatRuntimeStateForModel(16L, true);
-        assertTrue(!secondJson.contains("\"done\""), "消费后不应重复上报已清空的 done 队列");
+        assertEq(List.of("failed", "timeout", "skipped"), events.stream().map(e -> e.get("status")).toList(), "各终态只记录一次");
+        assertEq("目标不可达", events.getFirst().get("reason"), "保留失败原因");
+        assertEq(true, events.getFirst().get("notify"), "失败请求唤醒");
+        assertTrue(!set.formatRuntimeStateForModel(15L).contains("\"done\""), "查询不含终态");
+        assertEq(3, set.runtime().completedTasks().size(), "查询不消费本地历史");
     }
 
     private static void testInstanceConnectionMode() {
@@ -1132,7 +1142,7 @@ public final class CapabilityFrameworkTest {
         FakeContext customCtx = new FakeContext("p_notify", customSet, 10L);
 
         customSet.execute(capSilent, Map.of(), customCtx, 0L, 0L);
-        assertEq(0, customEvents.size(), "默认能力结束应静默，不触发 TaskFinishListener");
+        assertEq(false, customEvents.removeFirst().get("notify"), "普通完成只缓存");
 
         customSet.execute(capNotify, Map.of(), customCtx, 0L, 0L);
         assertEq(1, customEvents.size(), "声明 shouldNotifyOnFinish=true 的能力应触发 1 次通知");
@@ -1180,7 +1190,10 @@ public final class CapabilityFrameworkTest {
         followCtx.setGameTime(300L);
         followSet.executeByAction("follow", Map.of("target", "Herobrine"), followCtx);
         followSet.stopByAction("follow", followCtx);
-        assertEq(2, followEvents.size(), "手动取消 follow 应静默，不新增结束通知");
+        assertEq(3, followEvents.size(), "手动取消也应记录");
+        assertEq(false, followEvents.getLast().get("notify"), "手动取消静默");
+        assertEq("cancelled", followEvents.getLast().get("status"), "中断状态");
+        assertTrue(!followEvents.getLast().containsKey("finish_cause"), "取消不可冒充跟随超时");
     }
 
     private static void testMoveCoordModeAndStandHeightResolution() {

@@ -8,7 +8,6 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -37,7 +36,12 @@ public final class RuntimeContext {
     private final Deque<CompletedTask> doneTaskQ = new ArrayDeque<>();
     private TaskFinishListener taskFinishListener;
 
-    /** 注册任务结束事件统一监听器（仅对 {@link CapabilityHandler#shouldNotifyOnFinish} 返回 true 的任务触发）。 */
+    private long revision;
+
+    public long revision() { return revision; }
+    void changed() { revision++; }
+
+    /** 注册非 IDLE 任务的终态监听器。 */
     public void setTaskFinishListener(TaskFinishListener listener) {
         this.taskFinishListener = listener;
     }
@@ -50,6 +54,17 @@ public final class RuntimeContext {
         return Collections.unmodifiableList(taskQ);
     }
 
+    /** 并行任务锁定同一个目标时仍只保留一份实体。 */
+    public UUID singleTarget() {
+        UUID target = null;
+        for (Task task : curTaskQ) {
+            if (task.targetUuid() == null) continue;
+            if (target != null && !target.equals(task.targetUuid())) return null;
+            target = task.targetUuid();
+        }
+        return target;
+    }
+
     public List<Task> currentTasks() {
         return Collections.unmodifiableList(curTaskQ);
     }
@@ -59,7 +74,7 @@ public final class RuntimeContext {
         return List.copyOf(doneTaskQ);
     }
 
-    /** 取出并清空完成态任务队列（供上报给 LLM 时消费，避免重复上报）。 */
+    /** 清空本地诊断历史，不影响待确认事件。 */
     public List<CompletedTask> drainCompletedTasks() {
         if (doneTaskQ.isEmpty()) {
             return List.of();
@@ -73,17 +88,12 @@ public final class RuntimeContext {
         if (doneTaskQ.size() >= MAX_DONE_QUEUE_SIZE) {
             doneTaskQ.pollFirst();
         }
-        String compactReason = outcome == CompletedTask.Outcome.FAILED ? reason : "";
-        CompletedTask completed = new CompletedTask(actionName, outcome, tick, compactReason);
+        CompletedTask completed = new CompletedTask(actionName, outcome, tick, reason);
         doneTaskQ.addLast(completed);
         return completed;
     }
 
-    /**
-     * 统一收口任务终态：写入 {@code doneTaskQ}，并按 {@link CapabilityHandler#shouldNotifyOnFinish} 决定是否触发统一结束事件。
-     * <p>注意：{@link CapabilityChannel#IDLE} 通道（如后台空闲小动作）有意在 {@code recordDone} 之前直接短路，
-     * 既不写入 {@code doneTaskQ} 也不发结束事件，避免低优先级后台空闲动作污染给 LLM 的完成队列。</p>
-     */
+    /** 所有非待机终态进入事件队列，notify 只决定是否请求重新决策。 */
     private void finishAndNotify(Capability cap, Task task, CompletedTask.Outcome outcome,
                                  long tick, String reason, CapabilitySet set, AvatarRuntimeContext ctx) {
         // IDLE 通道对 LLM 透明：有意跳过 doneTaskQ 记录与事件通知（非漏写）
@@ -93,39 +103,28 @@ public final class RuntimeContext {
         String actionName = cap != null ? cap.name() : resolveActionName(task.capabilityId(), set.registry());
         CompletedTask completed = recordDone(actionName, outcome, tick, reason);
         TaskFinishListener listener = this.taskFinishListener;
-        if (cap == null || listener == null) {
-            return;
-        }
-        try {
-            if (!cap.handler().shouldNotifyOnFinish(task, completed)) {
-                return;
-            }
-            Map<String, Object> data = buildFinishEventPayload(cap, task, completed, ctx);
-            listener.onTaskFinished(set.ownerPlayerId(), cap, task, completed, data);
-        } catch (RuntimeException e) {
-            LOGGER.warn("假人 {} 能力 {} 任务结束事件通知异常：{}", set.ownerPlayerId(), cap.name(), e.toString());
-        }
-    }
-
-    private static Map<String, Object> buildFinishEventPayload(Capability cap, Task task,
-                                                               CompletedTask completed, AvatarRuntimeContext ctx) {
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("action", completed.action());
+        if (listener == null) return;
+        Map<String, Object> data = completed.toCompactMap();
         data.put("task_id", task.uuid().toString());
-        data.put("status", completed.outcome().name().toLowerCase(Locale.ROOT));
-        data.put("tick", completed.finishedTick());
-        if (!completed.reason().isEmpty()) {
-            data.put("reason", completed.reason());
-        }
-        Map<String, Object> extra = cap.handler().buildFinishEventData(ctx, task, completed);
-        if (extra != null && !extra.isEmpty()) {
-            for (Map.Entry<String, Object> entry : extra.entrySet()) {
-                if (entry.getKey() != null && entry.getValue() != null) {
-                    data.putIfAbsent(entry.getKey(), entry.getValue());
-                }
+        if (task.targetUuid() != null) data.put("target_uuid", task.targetUuid().toString());
+        boolean notify = outcome == CompletedTask.Outcome.FAILED || outcome == CompletedTask.Outcome.TIMEOUT;
+        try {
+            if (cap != null && cap.handler().shouldNotifyOnFinish(task, completed)) {
+                notify = true;
+                var extra = cap.handler().buildFinishEventData(ctx, task, completed);
+                if (extra != null) extra.forEach((key, value) -> {
+                    if (key != null && value != null) data.putIfAbsent(key, value);
+                });
             }
+        } catch (RuntimeException e) {
+            LOGGER.warn("任务 {} 结束附加信息异常，保留基本结果", task.uuid(), e);
         }
-        return data;
+        data.put("notify", notify);
+        try {
+            listener.onTaskFinished(set.ownerPlayerId(), cap, task, completed, Map.copyOf(data));
+        } catch (RuntimeException e) {
+            LOGGER.warn("任务 {} 结束事件提交异常", task.uuid(), e);
+        }
     }
 
     private static String resolveActionName(int capabilityId, CapabilityRegistry registry) {
@@ -146,16 +145,19 @@ public final class RuntimeContext {
         }
         task.setState(Task.State.IDLE);
         taskQ.addLast(task);
+        changed();
         refreshNextLinks();
         return true;
     }
 
-    /** 断线/重连时清空等待队列，返回被清掉的任务数（P07）。 */
-    public int clearQueuedTasks() {
-        int cleared = taskQ.size();
-        taskQ.clear();
-        refreshNextLinks();
-        return cleared;
+    /** 断线仍按原策略丢弃等待任务，明确记录中断原因。 */
+    public void clearQueuedTasks(CapabilitySet set, AvatarRuntimeContext ctx) {
+        while (!taskQ.isEmpty()) {
+            Task task = taskQ.removeFirst();
+            changed();
+            var cap = set.registry().findById(task.capabilityId()).orElse(null);
+            finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "连接断开", set, ctx);
+        }
     }
 
     /** 当前等待队列长度（供上限断言/状态上报）。 */
@@ -223,6 +225,8 @@ public final class RuntimeContext {
             Capability cap = set.registry().findById(task.capabilityId()).orElse(null);
             if (cap == null) {
                 runningIt.remove();
+                changed();
+                finishAndNotify(null, task, CompletedTask.Outcome.FAILED, gameTime, "能力已移除", set, ctx);
                 continue;
             }
             // 超时强制终止
@@ -230,8 +234,9 @@ public final class RuntimeContext {
                 safeCancel(cap, task, ctx);
                 task.setState(Task.State.IDLE);
                 runningIt.remove();
+                changed();
                 finishEntry(set, cap, gameTime, false, null);
-                finishAndNotify(cap, task, CompletedTask.Outcome.TIMEOUT, gameTime, "", set, ctx);
+                finishAndNotify(cap, task, CompletedTask.Outcome.TIMEOUT, gameTime, "超过执行时限", set, ctx);
                 continue;
             }
             // 正常 tick 推进
@@ -240,6 +245,7 @@ public final class RuntimeContext {
                 if (done) {
                     task.setState(Task.State.IDLE);
                     runningIt.remove();
+                    changed();
                     if (task.isFailed()) {
                         String reason = task.failureReason();
                         finishEntry(set, cap, gameTime, true, reason);
@@ -262,6 +268,7 @@ public final class RuntimeContext {
                 safeCancel(cap, task, ctx);
                 task.setState(Task.State.IDLE);
                 runningIt.remove();
+                changed();
                 finishEntry(set, cap, gameTime, true, e.getMessage());
                 finishAndNotify(cap, task, CompletedTask.Outcome.FAILED, gameTime, e.getMessage(), set, ctx);
             }
@@ -275,21 +282,26 @@ public final class RuntimeContext {
             // 过期跳过
             if (task.startTime() > 0 && gameTime > task.startTime()) {
                 pendingIt.remove();
+                changed();
                 queueChanged = true;
                 Capability skippedCap = set.registry().findById(task.capabilityId()).orElse(null);
-                finishAndNotify(skippedCap, task, CompletedTask.Outcome.SKIPPED, gameTime, "", set, ctx);
+                finishAndNotify(skippedCap, task, CompletedTask.Outcome.SKIPPED, gameTime, "超过启动时间", set, ctx);
                 continue;
             }
             Capability cap = set.registry().findById(task.capabilityId()).orElse(null);
             if (cap == null) {
                 pendingIt.remove();
+                changed();
                 queueChanged = true;
+                finishAndNotify(null, task, CompletedTask.Outcome.SKIPPED, gameTime, "能力已移除", set, ctx);
                 continue;
             }
             CapabilityEntry entry = set.entry(cap.id()).orElse(null);
             if (entry == null || !entry.enabled()) {
                 pendingIt.remove();
+                changed();
                 queueChanged = true;
+                finishAndNotify(cap, task, CompletedTask.Outcome.SKIPPED, gameTime, "能力已禁用", set, ctx);
                 continue;
             }
             entry.refreshCooldown(gameTime);
@@ -303,6 +315,7 @@ public final class RuntimeContext {
             }
 
             pendingIt.remove();
+            changed();
             queueChanged = true;
             startTaskNow(cap, task, set, ctx);
         }
@@ -313,6 +326,10 @@ public final class RuntimeContext {
 
     /** 中止指定能力 ID 的所有运行中与排队中任务。 */
     public int stopByCapability(int capabilityId, CapabilitySet set, AvatarRuntimeContext ctx) {
+        return stopByCapability(capabilityId, set, ctx, "指定动作被中止");
+    }
+
+    public int stopByCapability(int capabilityId, CapabilitySet set, AvatarRuntimeContext ctx, String reason) {
         int stopped = 0;
         Capability cap = set.registry().findById(capabilityId).orElse(null);
         Iterator<Task> runningIt = curTaskQ.iterator();
@@ -325,7 +342,8 @@ public final class RuntimeContext {
                 }
                 task.setState(Task.State.IDLE);
                 runningIt.remove();
-                finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "", set, ctx);
+                changed();
+                finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), reason, set, ctx);
                 stopped++;
             }
         }
@@ -335,8 +353,9 @@ public final class RuntimeContext {
             Task pending = pendingIt.next();
             if (pending.capabilityId() == capabilityId) {
                 pendingIt.remove();
+                changed();
                 queueChanged = true;
-                finishAndNotify(cap, pending, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "", set, ctx);
+                finishAndNotify(cap, pending, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), reason, set, ctx);
                 stopped++;
             }
         }
@@ -348,10 +367,15 @@ public final class RuntimeContext {
 
     /** 中止所有运行中与排队中的任务。 */
     public int stopAll(CapabilitySet set, AvatarRuntimeContext ctx) {
+        return stopAll(set, ctx, "全部任务被中止");
+    }
+
+    public int stopAll(CapabilitySet set, AvatarRuntimeContext ctx, String reason) {
         int stopped = curTaskQ.size() + taskQ.size();
         long now = ctx.gameTime();
         List<Task> runningSnapshot = new ArrayList<>(curTaskQ);
         List<Task> pendingSnapshot = new ArrayList<>(taskQ);
+        if (stopped > 0) changed();
         curTaskQ.clear();
         taskQ.clear();
         for (Task task : runningSnapshot) {
@@ -361,11 +385,11 @@ public final class RuntimeContext {
                 finishEntry(set, cap, now, false, null);
             }
             task.setState(Task.State.IDLE);
-            finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, now, "", set, ctx);
+            finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, now, reason, set, ctx);
         }
         for (Task task : pendingSnapshot) {
             Capability cap = set.registry().findById(task.capabilityId()).orElse(null);
-            finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, now, "", set, ctx);
+            finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, now, reason, set, ctx);
         }
         return stopped;
     }
@@ -377,6 +401,7 @@ public final class RuntimeContext {
             if (result.status() == CapabilityResult.Status.ACCEPTED) {
                 task.setState(Task.State.RUNNING);
                 curTaskQ.add(task);
+                changed();
                 set.entry(capability.id()).ifPresent(entry -> {
                     entry.setState(CapabilityEntry.State.RUNNING);
                     entry.setActiveTaskUuid(task.uuid());
@@ -394,9 +419,11 @@ public final class RuntimeContext {
                     LOGGER.debug("假人 {} 任务 {} ({}) 即时完成",
                             set.ownerPlayerId(), task.uuid(), capability.name());
                 }
-            } else if (result.status() == CapabilityResult.Status.FAILED) {
+            } else if (result.status() == CapabilityResult.Status.CANCELLED) {
+                finishAndNotify(capability, task, CompletedTask.Outcome.CANCELLED, now, result.message(), set, ctx);
+            } else {
                 task.setState(Task.State.IDLE);
-                finishEntry(set, capability, now, true, result.message());
+                if (result.status() == CapabilityResult.Status.FAILED) finishEntry(set, capability, now, true, result.message());
                 finishAndNotify(capability, task, CompletedTask.Outcome.FAILED, now, result.message(), set, ctx);
                 if (capability.channel() != CapabilityChannel.IDLE) {
                     LOGGER.debug("假人 {} 任务 {} ({}) 启动失败：{}",
@@ -453,13 +480,14 @@ public final class RuntimeContext {
 
     private void cancelRunningTask(Task task, CapabilitySet set, AvatarRuntimeContext ctx, String reason) {
         curTaskQ.remove(task);
+        changed();
         Capability cap = set.registry().findById(task.capabilityId()).orElse(null);
         if (cap != null) {
             safeCancel(cap, task, ctx);
             finishEntry(set, cap, ctx.gameTime(), false, null);
         }
         task.setState(Task.State.IDLE);
-        finishAndNotify(cap, task, CompletedTask.Outcome.CANCELLED, ctx.gameTime(), "", set, ctx);
+        finishAndNotify(cap, task, CompletedTask.Outcome.PREEMPTED, ctx.gameTime(), reason, set, ctx);
         LOGGER.debug("假人 {} 任务 {} 已取消：{}", set.ownerPlayerId(), task.uuid(), reason);
     }
 
@@ -495,21 +523,15 @@ public final class RuntimeContext {
     }
 
     /**
-     * 导出面向 LLM 的精简运行时状态（仅含当前 tick、运行中/排队中/完成态任务的能力名及时序，不重复能力定义）。
+     * 导出面向 LLM 的精简运行时状态（仅含当前 tick、运行中和排队中任务的标识、能力名及时序，不重复能力定义）。
      */
     public Map<String, Object> exportStateForModel(CapabilityRegistry registry, long currentTick) {
-        return exportStateForModel(registry, currentTick, false);
-    }
-
-    /**
-     * 导出面向 LLM 的精简运行时状态；{@code drainDone=true} 时会消费清空 {@code done_task_q}，避免重复上报。
-     */
-    public Map<String, Object> exportStateForModel(CapabilityRegistry registry, long currentTick, boolean drainDone) {
         Map<String, Object> state = new LinkedHashMap<>();
         state.put("tick", currentTick);
 
         List<Map<String, Object>> running = new ArrayList<>(curTaskQ.size());
         for (Task task : curTaskQ) {
+            if (registry.findById(task.capabilityId()).map(Capability::channel).orElse(null) == CapabilityChannel.IDLE) continue;
             running.add(compactTaskSummary(task, registry, false));
         }
         state.put("running", running);
@@ -520,25 +542,11 @@ public final class RuntimeContext {
         }
         state.put("queued", queued);
 
-        List<CompletedTask> doneList = drainDone ? drainCompletedTasks() : completedTasks();
-        if (!doneList.isEmpty()) {
-            List<Map<String, Object>> done = new ArrayList<>(doneList.size());
-            for (CompletedTask item : doneList) {
-                done.add(item.toCompactMap());
-            }
-            state.put("done", done);
-        }
         return state;
     }
 
-    /** 将运行时状态序列化为面向 LLM 的紧凑单行 JSON 字符串（默认不清空完成态队列）。 */
     public String formatStateForModel(CapabilityRegistry registry, long currentTick) {
-        return formatStateForModel(registry, currentTick, false);
-    }
-
-    /** 将运行时状态序列化为紧凑单行 JSON；{@code drainDone=true} 时同时消费清空完成态队列。 */
-    public String formatStateForModel(CapabilityRegistry registry, long currentTick, boolean drainDone) {
-        return COMPACT_GSON.toJson(exportStateForModel(registry, currentTick, drainDone));
+        return COMPACT_GSON.toJson(exportStateForModel(registry, currentTick));
     }
 
     private static Map<String, Object> compactTaskSummary(Task task, CapabilityRegistry registry, boolean includeStartTime) {
@@ -547,6 +555,8 @@ public final class RuntimeContext {
                 .map(Capability::name)
                 .orElse(CapabilityId.formatHex(task.capabilityId()));
         item.put("action", actionName);
+        item.put("task_id", task.uuid().toString());
+        if (task.targetUuid() != null) item.put("target_uuid", task.targetUuid().toString());
         if (includeStartTime && task.startTime() > 0L) {
             item.put("start_time", task.startTime());
         }

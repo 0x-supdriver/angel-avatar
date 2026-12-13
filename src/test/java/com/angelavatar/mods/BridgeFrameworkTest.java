@@ -137,13 +137,19 @@ public final class BridgeFrameworkTest {
         try (MiniWsServer server = new MiniWsServer()) {
             server.start();
             BlockingQueue<List<IncomingTask>> receivedTasks = new LinkedBlockingQueue<>();
+            var acks = new LinkedBlockingQueue<String>();
+            var listener = new SessionListener() {
+                public void onOnline(SessionView view) {}
+                public void onOffline(SessionView view) {}
+                public void onTaskAck(SessionView view, String taskId) { acks.offer(taskId); }
+            };
 
             var pool = Executors.newScheduledThreadPool(2);
             var http = HttpClient.newHttpClient();
             BridgeSession client = new BridgeSession(new ModelEntry("a","angel_ws","default","",
                     "ws://127.0.0.1:" + server.port(),"bot_ws_01","secret-123"),"26.1.2","1.2.0-beta",
                     NetworkConfig.disabled(), Runnable::run, pool, http, (id,tasks) -> receivedTasks.offer(tasks),
-                    (id,key,params) -> Map.of(), NOOP, policy -> {});
+                    (id,key,params) -> Map.of(), listener, policy -> {});
             try {
                 client.start();
 
@@ -167,7 +173,7 @@ public final class BridgeFrameworkTest {
                     Thread.sleep(5);
                 }
                 client.sendStateReport("capabilities","delta",capSet.exportEnabledJsonSchema());
-                client.sendStateReport("runtime","delta",capSet.exportRuntimeStateForModel(100L,true));
+                client.sendStateReport("runtime","delta",capSet.exportRuntimeStateForModel(100L));
                 assertTrue(client.flushStateReports(100), "初始状态应入队");
                 BridgeEnvelope batch = BridgeEnvelope.parse(server.takeText(5));
                 assertEq("batch", batch.type(), "多项状态应合帧");
@@ -194,15 +200,34 @@ public final class BridgeFrameworkTest {
                 List<IncomingTask> tasks = receivedTasks.poll(5, TimeUnit.SECONDS);
                 assertTrue(tasks != null && tasks.size() == 1, "应收到 1 条下行任务");
                 Capability cap = registry.findByName(tasks.get(0).action()).orElseThrow();
+                var outbox = new com.angelavatar.mods.bridge.telemetry.TaskResultOutbox();
+                capSet.setTaskFinishListener((pid, c, task, completed, data) -> outbox.add(data));
                 CapabilityResult res = capSet.execute(cap.id(), tasks.get(0).args(), runtimeCtx, 0L, 0L);
                 assertTrue(res.isOk(), "say 任务应执行成功");
 
-                // 5. 再次上报 runtime，done 队列应包含已完成的 say
-                client.sendStateReport("runtime", "periodic", capSet.exportRuntimeStateForModel(101L, true));
+                outbox.flush(1, 1, data -> SendResult.BACKPRESSURE);
+                assertEq(1, outbox.size(), "背压保留结果");
+                outbox.flush(2, 1, data -> client.sendGameEvent("task_finished", data));
+                var result = BridgeEnvelope.parse(server.takeText(5));
+                assertEq("task_finished", result.payload().get("event"), "结果走事件");
+                String id = (String) ((Map<?, ?>) result.payload().get("data")).get("task_id");
+                outbox.flush(61, 1, data -> { throw new AssertionError("不能提前重发"); });
+                var retries = new java.util.ArrayList<Object>();
+                outbox.flush(62, 1, data -> {
+                    retries.add(data.get("task_id"));
+                    return SendResult.ACCEPTED;
+                });
+                assertEq(List.of(id), retries, "超时重发沿用原任务 ID");
+                outbox.flush(63, 2, data -> SendResult.ACCEPTED);
+                assertTrue(!outbox.acknowledge(id, 1), "旧连接不能消费重发记录");
+                server.sendText(BridgeEnvelope.s2c("task_ack", Map.of("task_id", id)).toJson());
+                assertTrue(outbox.acknowledge(acks.poll(5, TimeUnit.SECONDS), 2), "ACK 后消费");
+                assertTrue(!outbox.acknowledge(id, 2) && outbox.size() == 0, "重复 ACK 幂等");
+                client.sendStateReport("runtime", "change", capSet.exportRuntimeStateForModel(101L));
+                client.sendStateReport("runtime", "change", capSet.exportRuntimeStateForModel(102L));
                 client.flushStateReports(103);
-                BridgeEnvelope rtAfter = BridgeEnvelope.parse(server.takeText(5));
-                String rtJson = rtAfter.toJson();
-                assertTrue(rtJson.contains("\"action\":\"say\",\"status\":\"completed\""), "done 队列应包含已完成的 say");
+                String rtJson = server.takeText(5);
+                assertTrue(!rtJson.contains("\"done\"") && rtJson.contains("\"tick\":102"), "仅发送最新快照");
             } finally {
                 client.stop();
                 pool.shutdownNow();

@@ -305,6 +305,7 @@ public final class InteractionCapabilities {
             }
 
             task.putState(KEY_TARGET_NAME, targetName);
+            task.bindTarget(chosen.getUUID(), ctx.capabilitySet().runtime());
             task.putState(KEY_START_TICK, ctx.gameTime());
             task.putState(KEY_JUMP_CRIT, jumpCrit);
             task.putState(KEY_UNTIL_DEAD, untilDead);
@@ -340,6 +341,7 @@ public final class InteractionCapabilities {
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
             double reach = player.entityInteractionRange();
             LivingEntity chosen = findTarget(player, reach, targetName);
+            if (chosen != null) task.bindTarget(chosen.getUUID(), ctx.capabilitySet().runtime());
             if (chosen == null) {
                 LivingEntity farTarget = findTarget(player, AUTO_CHASE_RANGE, targetName);
                 if (farTarget == null) {
@@ -349,6 +351,7 @@ public final class InteractionCapabilities {
                     task.markFailed("target_lost: 目标已死亡、消失或超出 " + (int) AUTO_CHASE_RANGE + " 格");
                     return true;
                 }
+                task.bindTarget(farTarget.getUUID(), ctx.capabilitySet().runtime());
                 double dist = player.position().distanceTo(farTarget.position());
                 var follower = task.getState(KEY_PATH_FOLLOWER, LocalAStarPathfinder.PathFollower.class);
                 if (follower == null) {
@@ -510,6 +513,7 @@ public final class InteractionCapabilities {
             LivingEntity rangedTarget = null;
             if (!targetName.isEmpty()) {
                 rangedTarget = findTarget(player, RANGED_SEARCH_RANGE, targetName);
+                if (rangedTarget != null) task.bindTarget(rangedTarget.getUUID(), ctx.capabilitySet().runtime());
                 if (rangedTarget == null) {
                     return CapabilityResult.failed("24 格内未找到远程目标：" + targetName + "，请先用 move 走近。");
                 }
@@ -639,6 +643,7 @@ public final class InteractionCapabilities {
             LivingEntity rangedTarget = (targetName != null && !targetName.isEmpty())
                     ? findTarget(player, RANGED_SEARCH_RANGE, targetName)
                     : null;
+            task.bindTarget(rangedTarget == null ? null : rangedTarget.getUUID(), ctx.capabilitySet().runtime());
 
             if (Boolean.FALSE.equals(task.getState(KEY_STARTED, Boolean.class))) {
                 Long nextShotTick = task.getState(KEY_NEXT_SHOT_TICK, Long.class);
@@ -841,6 +846,7 @@ public final class InteractionCapabilities {
                         + "（若目标过远，请先用 move 走近些）。");
             }
             task.putState(KEY_TARGET_NAME, targetName);
+            task.bindTarget(initial.getUUID(), ctx.capabilitySet().runtime());
             task.putState(KEY_END_TICK, ctx.gameTime() + (untilDead ? 1200L : duration));
             task.putState(KEY_JUMP_CRIT, jumpCrit);
             task.putState(KEY_UNTIL_DEAD, untilDead);
@@ -864,6 +870,7 @@ public final class InteractionCapabilities {
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
             LivingEntity target = findTarget(player, 16.0D, targetName);
+            task.bindTarget(target == null ? null : target.getUUID(), ctx.capabilitySet().runtime());
             if (target == null) {
                 onCancel(ctx, task);
                 return true;
@@ -1004,6 +1011,7 @@ public final class InteractionCapabilities {
             }
 
             task.putState(KEY_TARGET_NAME, targetName);
+            task.bindTarget(initial.getUUID(), ctx.capabilitySet().runtime());
             task.putState(KEY_RADIUS, radius);
             task.putState(KEY_END_TICK, ctx.gameTime() + duration);
             task.putState(KEY_JUMP_CRIT, jumpCrit);
@@ -1029,6 +1037,7 @@ public final class InteractionCapabilities {
             boolean jumpCrit = Boolean.TRUE.equals(task.getState(KEY_JUMP_CRIT, Boolean.class));
 
             LivingEntity target = findFrenzyTarget(player, radius, targetName == null ? "" : targetName);
+            task.bindTarget(target == null ? null : target.getUUID(), ctx.capabilitySet().runtime());
             if (target == null) {
                 onCancel(ctx, task);
                 return true;

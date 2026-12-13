@@ -208,7 +208,11 @@ public final class BridgeSession {
             if (state != ONLINE) return;
             lastReceived = System.nanoTime();
         }
-        if ("action".equals(frame.type())) {
+        if (BridgeEnvelope.TYPE_TASK_ACK.equals(frame.type())) {
+            if (frame.payload().get("task_id") instanceof String taskId && taskId.length() == 36) {
+                main.execute(() -> { if (current(source)) listener.onTaskAck(view(), taskId); });
+            }
+        } else if ("action".equals(frame.type())) {
             var tasks = BridgeRouter.tasks(frame.payload());
             if (!tasks.isEmpty()) main.execute(() -> { if (current(source)) actions.handle(id, tasks); });
         } else if ("query".equals(frame.type())) {

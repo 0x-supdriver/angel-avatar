@@ -9,14 +9,17 @@ import java.util.Map;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 
+import com.angelavatar.mods.capability.CapabilitySet;
 import com.angelavatar.mods.config.CollectorPolicy;
 import com.angelavatar.mods.config.TelemetryConfig;
 import com.angelavatar.mods.entity.AngelFakePlayer;
 
-/** 单个连接的状态采集。原版状态按类别检查，模组专有数据沿用原有策略。 */
+/** 单个连接的状态采集。任务队列每 tick 检查版本号，变化时才构造快照。 */
 final class StateSync {
     private final EntitySync entities = new EntitySync();
-    private final TelemetryScheduler custom = new TelemetryScheduler();
+    private final Channel runtime = new Channel();
+    private CapabilitySet owner;
+    private long revision = -1;
     private final Map<String, Channel> channels = new HashMap<>();
     private Object vehicle;
     private Object dimension;
@@ -49,13 +52,19 @@ final class StateSync {
 
         entities.tick(fake, tick, config.policy("entities"));
 
-        String kind = "runtime";
-        var policy = config.policy(kind);
-        if (!enabled(policy) || BridgeManager.hasPendingState(fake.getPlayerId(), kind)) return;
-        var data = TelemetryCollectors.collectRuntime(fake, false);
-        String reason = custom.evaluate(fake.getPlayerId(), kind, tick, policy, config, data);
+        var set = fake.getCapabilitySet();
+        var policy = config.policy("runtime");
+        boolean replaced = owner != set;
+        boolean baseline = replaced || runtime.needsCheck(tick, policy);
+        if (!runtime.ready(tick, policy, replaced)) return;
+        long current = set.runtime().revision();
+        if (!baseline && current == revision) return;
+        String reason = runtime.evaluate(tick, current, replaced);
         if (reason != null) {
-            BridgeManager.sendStateReport(fake.getPlayerId(), kind, reason, TelemetryCollectors.collectRuntime(fake, true));
+            var data = set.exportRuntimeStateForModel(fake.level().getGameTime());
+            runtime.submitted(BridgeManager.sendStateReport(fake.getPlayerId(), "runtime", reason, data));
+            owner = set;
+            revision = current;
         }
     }
 
@@ -131,7 +140,7 @@ final class StateSync {
         var data = switch (kind) {
             case "hands" -> TelemetryCollectors.collectHands(fake, returning);
             case "hotbar" -> TelemetryCollectors.collectHotbar(fake, returning);
-            default -> TelemetryCollectors.collect(fake, kind, Map.of(), false);
+            default -> TelemetryCollectors.collect(fake, kind, Map.of());
         };
         String reason = channel.evaluate(tick, data, force);
         if (reason != null) {

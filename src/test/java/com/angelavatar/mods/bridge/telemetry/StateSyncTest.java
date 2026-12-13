@@ -17,6 +17,15 @@ public final class StateSyncTest {
         }
         testScan();
         testRelativeMotion();
+        var runtime = new StateSync.Channel();
+        var tasks = TelemetryConfig.DEFAULTS.policy("runtime");
+        check(runtime, tasks, 0, 1, false, "change");
+        check(runtime, tasks, 1, 1, false, null);
+        check(runtime, tasks, 2, 2, false, "change");
+        check(runtime, tasks, 3, 3, false, "change");
+        check(runtime, tasks, 500, 3, false, null);
+        runtime.submitted(com.angelavatar.mods.bridge.SendResult.BACKPRESSURE);
+        check(runtime, tasks, 501, 3, false, "change");
         var off = new CollectorPolicy(false, false, true, 1, 0);
         if (entities.due(62, off) || !entities.due(63, policy)) {
             throw new AssertionError("热重载应按开关重新建立实体基线");

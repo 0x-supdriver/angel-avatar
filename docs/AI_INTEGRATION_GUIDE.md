@@ -151,7 +151,7 @@
   "payload": {
     "kind": "capabilities",
     "seq": 1,
-    "reason": "delta",
+    "reason": "change",
     "data": {
       "player_id": "Angel01",
       "task_queue_format": "{\"tasks\":[{\"action\":\"<name>\",\"args\":{},\"start_time\":0,\"end_time\":0}]}",
@@ -275,7 +275,7 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `join` | 真实玩家加入服务器 | `player_name` |
 | `leave` | 真实玩家离开服务器 | `player_name` |
 | `sight_player` | 16 格内真实玩家列表变化/定时触发（受 `telemetry.yml` 控制） | `players` (`string[]`，已排序的玩家名列表) |
-| `task_finished` | 显式开启结束通知的任务进入终态时触发（大部分任务默认静默，仅写入 `runtime.done`；当前已接入 `follow` 的自然超时结束） | `action`, `task_id`, `status` (`completed`/`timeout`/`failed`/`cancelled`/`skipped`), `tick`, 可选 `reason` 及原语扩展字段（如 `target`、`duration_ticks`、`finish_cause`、`text`） |
+| `task_finished` | 非待机任务终态。先缓存并回传 `task_ack`，仅首次收到且 `notify=true` 才判断是否唤醒 | `action`, `task_id`, `status`, `tick`, `notify`, 可选 `reason`、`target_uuid` 和原语扩展字段 |
 
 ### 6.2 状态上报（`c2s` `state_report`）
 
@@ -289,16 +289,12 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
   "payload": {
     "kind": "runtime",
     "seq": 12,
-    "reason": "delta",
+    "reason": "change",
     "data": {
       "player_id": "Angel01",
       "tick": 48200,
-      "running": [{ "action": "follow" }],
+      "running": [{ "action": "follow", "task_id": "550e8400-e29b-41d4-a716-446655440000" }],
       "queued": [],
-      "done": [
-        { "action": "say", "status": "completed", "tick": 48180 },
-        { "action": "pillar_up", "status": "completed", "tick": 48195 }
-      ],
       "cooldowns": { "pillar_up": 40 }
     }
   }
@@ -306,15 +302,15 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 ```
 
 - `seq`：单连接递增序号。
-- `reason`：`"periodic"`（定时上报）或 `"delta"`（变更上报）。
-- `done` 中 `status` 取值为 `completed` / `failed` / `cancelled` / `timeout` / `skipped`；失败时附带简短 `reason`。注意：模组本地触发的**低血量保命反射**（如 `seal_entrance` / `pillar_up` / `bury_shelter`）也会记录在 `done` 中上报，让 LLM 知道“我刚才自动躲避了危险”。
+- `reason`：`"periodic"`（定时上报）或 `"change"`（变更上报）。
+- 任务结束只走 [task_finished 与 task_ack](网络层接口契约.md)。运行态按变化整体覆盖，目标位置通过 target_uuid 关联 entities。
 
 各 `kind` 的 `data` 结构一览：
 
 | `kind` | `data` 字段说明 |
 |---|---|
 | `capabilities` | `player_id`, `task_queue_format`, `capabilities[]` |
-| `runtime` | `player_id`, `tick`, `running[]`, `queued[]`, 可选 `done[]`, 可选 `cooldowns{}` |
+| `runtime` | `player_id`, `tick`, `running[]`, `queued[]`, 可选 `cooldowns{}` |
 | `pose` | `x`, `y`, `z`, `yaw`, `pitch`, `dim`（如 `"minecraft:overworld"`） |
 | `vitals` | `hp`, `max_hp`, `food`, `armor`，水下/缺氧时附带 `air`, `max_air` |
 | `hands` | `main_hand`: `{item, count}`, `off_hand`: `{item, count}` |

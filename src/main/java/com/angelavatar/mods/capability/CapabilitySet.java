@@ -32,7 +32,7 @@ public final class CapabilitySet {
         this.registry = registry;
         this.commandSet = registry.createDefaultCommandSet();
         for (Capability cap : registry.all()) {
-            entries.put(cap.id(), new CapabilityEntry(cap.id(), cap.defaultEnabled()));
+            entries.put(cap.id(), new CapabilityEntry(cap.id(), cap.defaultEnabled(), runtime::changed));
         }
     }
 
@@ -189,7 +189,7 @@ public final class CapabilitySet {
             return CapabilityResult.rejected("未找到能力条目: " + action);
         }
         if (!enabled) {
-            runtime.stopByCapability(id, this, ctx);
+            runtime.stopByCapability(id, this, ctx, "能力被禁用");
         }
         entry.setEnabled(enabled);
         return CapabilityResult.success("已" + (enabled ? "启用" : "禁用") + "假人 " + ownerPlayerId + " 的能力 " + action + "。");
@@ -201,7 +201,7 @@ public final class CapabilitySet {
         for (CapabilityEntry entry : entries.values()) {
             if (CapabilityId.moduleId(entry.capabilityId()) == moduleId) {
                 if (!enabled) {
-                    runtime.stopByCapability(entry.capabilityId(), this, ctx);
+                    runtime.stopByCapability(entry.capabilityId(), this, ctx, "能力模块被禁用");
                 }
                 entry.setEnabled(enabled);
                 count++;
@@ -285,20 +285,11 @@ public final class CapabilitySet {
         return COMPACT_GSON.toJson(exportEnabledJsonSchema());
     }
 
-    /**
-     * 导出面向 LLM 的运行时状态（任务队列能力名与时序 + 完成态队列 + 仅在存在时附带冷却信息，不重复能力定义）。
-     */
+    /** 可覆盖快照，不读取或消费任何任务终态。 */
     public Map<String, Object> exportRuntimeStateForModel(long currentTick) {
-        return exportRuntimeStateForModel(currentTick, false);
-    }
-
-    /**
-     * 导出面向 LLM 的运行时状态；{@code drainDone=true} 时消费清空完成态任务队列，避免重复上报。
-     */
-    public Map<String, Object> exportRuntimeStateForModel(long currentTick, boolean drainDone) {
         Map<String, Object> state = new LinkedHashMap<>();
         state.put("player_id", ownerPlayerId);
-        state.putAll(runtime.exportStateForModel(registry, currentTick, drainDone));
+        state.putAll(runtime.exportStateForModel(registry, currentTick));
 
         Map<String, Long> cooldowns = new LinkedHashMap<>();
         for (Capability cap : registry.all()) {
@@ -323,14 +314,8 @@ public final class CapabilitySet {
         return state;
     }
 
-    /** 生成面向 LLM 的运行时状态紧凑单行 JSON 字符串（默认不清空完成态队列）。 */
     public String formatRuntimeStateForModel(long currentTick) {
-        return formatRuntimeStateForModel(currentTick, false);
-    }
-
-    /** 生成面向 LLM 的运行时状态紧凑单行 JSON；{@code drainDone=true} 时同时清空完成态队列。 */
-    public String formatRuntimeStateForModel(long currentTick, boolean drainDone) {
-        return COMPACT_GSON.toJson(exportRuntimeStateForModel(currentTick, drainDone));
+        return COMPACT_GSON.toJson(exportRuntimeStateForModel(currentTick));
     }
 
     /** 在假人主线程 tick 中调用，推进任务并刷新冷却。 */

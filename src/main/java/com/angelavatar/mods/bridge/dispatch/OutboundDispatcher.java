@@ -43,7 +43,7 @@ public final class OutboundDispatcher {
     public synchronized SendResult state(String kind, String reason, Map<String,Object> data) {
         if (closed) return SendResult.OFFLINE;
         if (kind == null || kind.isBlank() || reason == null || data == null) return SendResult.INVALID;
-        if (("runtime".equals(kind) && pending(kind)) || (!pending(kind) && pending.size()+ready.size() >= 64))
+        if (!pending(kind) && pending.size()+ready.size() >= 64)
             return SendResult.BACKPRESSURE;
         pending.put(kind, Map.of("kind", kind, "seq", ++seq, "reason", reason, "data", data));
         return SendResult.ACCEPTED;

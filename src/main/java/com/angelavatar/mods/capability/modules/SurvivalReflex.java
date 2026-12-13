@@ -74,7 +74,7 @@ public final class SurvivalReflex {
 
         lastTriggerTick.put(playerId, now);
         AvatarRuntimeContext ctx = fake.createRuntimeContext();
-        capSet.runtime().stopAll(capSet, ctx);
+        capSet.runtime().stopAll(capSet, ctx, "低血量生存反射中断");
 
         Map<String, Object> args = switch (chosenAction) {
             case "pillar_up" -> Map.of("height", 3);
@@ -149,7 +149,7 @@ public final class SurvivalReflex {
             boolean defending = capSet.runtime().currentTasks().stream()
                     .anyMatch(t -> t.capabilityId() == SurvivalCapabilities.SHIELD_CREEPER);
             if (defending) {
-                capSet.runtime().stopByCapability(SurvivalCapabilities.SHIELD_CREEPER, capSet, fake.createRuntimeContext());
+                capSet.runtime().stopByCapability(SurvivalCapabilities.SHIELD_CREEPER, capSet, fake.createRuntimeContext(), "威胁解除");
                 AngelAvatarMod.LOGGER.debug("假人 {} 苦力怕已远离，释放举盾反射占用的 HAND 通道。", fake.getPlayerId());
             }
             return;
@@ -165,7 +165,7 @@ public final class SurvivalReflex {
         for (var running : new java.util.ArrayList<>(capSet.runtime().currentTasks())) {
             var capOpt = capSet.registry().findById(running.capabilityId());
             if (capOpt.isPresent() && capOpt.get().channel() == com.angelavatar.mods.capability.CapabilityChannel.HAND) {
-                capSet.runtime().stopByCapability(running.capabilityId(), capSet, ctx);
+                capSet.runtime().stopByCapability(running.capabilityId(), capSet, ctx, "生存反射中断");
             }
         }
         CapabilityResult res = capSet.execute(SurvivalCapabilities.SHIELD_CREEPER, Map.of(), ctx, 0L, 0L);

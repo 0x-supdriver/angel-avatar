@@ -48,7 +48,7 @@ public final class TelemetryCollectors {
             resp.put("error", "avatar_offline");
             return resp;
         }
-        Map<String, Object> data = collect(fake, target, params, false);
+        Map<String, Object> data = collect(fake, target, params);
         if (data == null) {
             resp.put("ok", false);
             resp.put("error", "unknown_target");
@@ -66,13 +66,12 @@ public final class TelemetryCollectors {
     public static Map<String, Object> collect(
             AngelFakePlayer fake,
             String target,
-            Map<String, Object> params,
-            boolean consumeDoneTasks
+            Map<String, Object> params
     ) {
         return switch (target) {
             case "pose" -> collectPose(fake);
             case "vitals" -> collectVitals(fake);
-            case "runtime" -> collectRuntime(fake, consumeDoneTasks);
+            case "runtime" -> fake.getCapabilitySet().exportRuntimeStateForModel(fake.level().getGameTime());
             case "hands" -> collectHands(fake);
             case "hotbar" -> collectHotbar(fake);
             case "inventory" -> collectInventory(fake);
@@ -81,45 +80,6 @@ public final class TelemetryCollectors {
             case "sight_player" -> SightPlayerEvent.collect(fake);
             default -> null;
         };
-    }
-
-    public static Map<String, Object> collectRuntime(AngelFakePlayer fake, boolean consumeDoneTasks) {
-        Map<String, Object> state = new LinkedHashMap<>(
-                fake.getCapabilitySet().exportRuntimeStateForModel(fake.level().getGameTime(), consumeDoneTasks));
-        // 若当前运行中的动作原语带有 target（玩家或生物），随高频 runtime 上报同步刷新目标实时坐标、距离、高度差与视线状态
-        List<Map<String, Object>> activeTargets = new ArrayList<>();
-        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
-        for (var task : fake.getCapabilitySet().runtime().currentTasks()) {
-            Object rawTarget = task.args().get("target");
-            if (rawTarget == null) {
-                rawTarget = task.args().get("target_player");
-            }
-            if (rawTarget == null) {
-                continue;
-            }
-            String targetKey = String.valueOf(rawTarget).trim();
-            if (targetKey.isEmpty() || !seen.add(targetKey.toLowerCase())) {
-                continue;
-            }
-            // P18：只上报 64 格内目标，且不再下发绝对坐标（pos 等于跨墙透视/远程雷达）
-            var entityOpt = com.angelavatar.mods.capability.modules.GameInteractionHelper.findEntity(fake, targetKey, 64.0D);
-            if (entityOpt.isPresent()) {
-                Entity e = entityOpt.get();
-                if (e.isAlive() && e.level() == fake.level() && e.distanceTo(fake) <= 64.0D) {
-                    Map<String, Object> info = new LinkedHashMap<>();
-                    info.put("name", e.getName().getString());
-                    info.put("pos", List.of(roundHalf(e.getX()), roundHalf(e.getY()), roundHalf(e.getZ())));
-                    info.put("dist", roundHalf(e.distanceTo(fake)));
-                    info.put("dy", roundHalf(e.getY() - fake.getY()));
-                    info.put("los", fake.hasLineOfSight(e));
-                    activeTargets.add(info);
-                }
-            }
-        }
-        if (!activeTargets.isEmpty()) {
-            state.put("active_targets", activeTargets);
-        }
-        return state;
     }
 
     public static Map<String, Object> collectPose(AngelFakePlayer fake) {
@@ -336,7 +296,4 @@ public final class TelemetryCollectors {
         return Math.round(val * 10.0D) / 10.0D;
     }
 
-    private static double roundHalf(double val) {
-        return Math.round(val * 2.0D) / 2.0D;
-    }
 }

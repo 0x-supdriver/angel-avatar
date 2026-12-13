@@ -94,7 +94,7 @@ public final class FakeAvatarSpawner {
         }
         AngelFakePlayer player = opt.get();
         AvatarStateStore.savePose(server, player);
-        player.getCapabilitySet().runtime().stopAll(player.getCapabilitySet(), player.createRuntimeContext());
+        player.getCapabilitySet().runtime().stopAll(player.getCapabilitySet(), player.createRuntimeContext(), "假人下线");
         com.angelavatar.mods.bridge.BridgeManager.stopOne(playerId);
         AvatarManager.unregister(playerId);
         server.getPlayerList().remove(player);
@@ -134,7 +134,7 @@ public final class FakeAvatarSpawner {
             savedInv.add(oldInv.getItem(i).copy());
         }
 
-        old.getCapabilitySet().runtime().stopAll(old.getCapabilitySet(), old.createRuntimeContext());
+        old.getCapabilitySet().runtime().stopAll(old.getCapabilitySet(), old.createRuntimeContext(), "假人模型刷新");
         AvatarManager.unregister(playerId);
         server.getPlayerList().remove(old);
 

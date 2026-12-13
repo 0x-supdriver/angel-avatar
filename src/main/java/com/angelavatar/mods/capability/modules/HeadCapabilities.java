@@ -157,7 +157,7 @@ public final class HeadCapabilities {
                         : CapabilityResult.success("已看向目标。");
             }
 
-            Optional<Vec3> pointOpt = resolvePoint(player, targetName, targetPos);
+            Optional<Vec3> pointOpt = resolvePoint(task, player, targetName, targetPos);
             if (pointOpt.isEmpty()) {
                 return CapabilityResult.rejected("未找到注视目标: " + targetName);
             }
@@ -188,7 +188,7 @@ public final class HeadCapabilities {
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
             Vec3 targetPos = task.getState(KEY_TARGET_POS, Vec3.class);
-            Optional<Vec3> pointOpt = resolvePoint(player, targetName, targetPos);
+            Optional<Vec3> pointOpt = resolvePoint(task, player, targetName, targetPos);
             if (pointOpt.isEmpty()) {
                 return !track;
             }
@@ -203,10 +203,11 @@ public final class HeadCapabilities {
             return false;
         }
 
-        private static Optional<Vec3> resolvePoint(AngelFakePlayer player, String targetName, Vec3 fallbackPos) {
+        private static Optional<Vec3> resolvePoint(Task task, AngelFakePlayer player, String targetName, Vec3 fallbackPos) {
             if (targetName != null && !targetName.isEmpty()) {
                 Optional<Entity> entityOpt = GameInteractionHelper.findEntity(player, targetName,
                         com.angelavatar.mods.config.AvatarConfig.limits.lookAtMaxDistanceBlocks());
+                task.bindTarget(entityOpt.map(Entity::getUUID).orElse(null), player.getCapabilitySet().runtime());
                 if (entityOpt.isPresent()) {
                     return Optional.of(entityOpt.get().getEyePosition());
                 }

@@ -54,7 +54,7 @@ public class AngelFakePlayer extends ServerPlayer {
         this.displayName = (displayName == null || displayName.isBlank()) ? playerId : displayName;
         this.capabilitySet = new CapabilitySet(playerId, CapabilityRegistry.global());
         this.capabilitySet.setTaskFinishListener((pid, capability, task, completed, eventData) ->
-                com.angelavatar.mods.bridge.BridgeManager.sendGameEvent(pid, "task_finished", eventData));
+                com.angelavatar.mods.bridge.BridgeManager.recordTaskResult(pid, eventData));
         this.seenCredits = true;
     }
 
@@ -309,7 +309,7 @@ public class AngelFakePlayer extends ServerPlayer {
 
     @Override
     public void die(DamageSource source) {
-        this.capabilitySet.runtime().stopAll(this.capabilitySet, createRuntimeContext());
+        this.capabilitySet.runtime().stopAll(this.capabilitySet, createRuntimeContext(), "假人死亡");
         boolean keepInv = com.angelavatar.mods.config.AvatarConfig.effectiveKeepInventoryOnDeath(this.playerId);
         java.util.List<net.minecraft.world.item.ItemStack> savedSlots = null;
         if (keepInv) {

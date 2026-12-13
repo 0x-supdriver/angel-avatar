@@ -729,7 +729,6 @@ public final class SurvivalCapabilities {
         private static final String KEY_END_TICK = "sb_end_tick";
         private static final String KEY_START_TICK = "sb_start_tick";
         private static final String KEY_TARGET_NAME = "sb_target_name";
-        private static final String KEY_TARGET_UUID = "sb_target_uuid";
         private static final String KEY_STOP_ON_HIT = "sb_stop_on_hit";
         private static final String KEY_SHIELD_DAMAGE = "sb_shield_damage";
         private static final double TARGET_SEARCH_RADIUS = 24.0D;
@@ -761,7 +760,7 @@ public final class SurvivalCapabilities {
             if (target != null) {
                 float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), target.getEyePosition());
                 GameInteractionHelper.applyLook(player, angles[0], angles[1]);
-                task.putState(KEY_TARGET_UUID, target.getUUID());
+                task.bindTarget(target.getUUID(), ctx.capabilitySet().runtime());
             }
 
             player.setSprinting(false);
@@ -818,13 +817,13 @@ public final class SurvivalCapabilities {
 
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
             if (targetName != null && !targetName.isEmpty()) {
-                java.util.UUID targetUuid = task.getState(KEY_TARGET_UUID, java.util.UUID.class);
+                java.util.UUID targetUuid = task.targetUuid();
                 var target = findDefensiveTarget(player, TARGET_SEARCH_RADIUS, targetName, targetUuid);
                 if (target == null) {
                     stopShield(player);
                     return true;
                 }
-                task.putState(KEY_TARGET_UUID, target.getUUID());
+                task.bindTarget(target.getUUID(), ctx.capabilitySet().runtime());
                 float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), target.getEyePosition());
                 GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 75.0F, 50.0F);
             }

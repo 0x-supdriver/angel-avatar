@@ -29,6 +29,7 @@ import com.angelavatar.mods.entity.AvatarManager;
 public final class BridgeManager {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<String, BridgeSession> sessions = new ConcurrentHashMap<>();
+    private static final Map<String, TaskResultOutbox> results = new java.util.HashMap<>();
     private static final Map<String, TelemetryAdapter> adapters = new java.util.HashMap<>();
     private static final List<SessionListener> listeners = new CopyOnWriteArrayList<>();
     private static ActionHandler actionHandler = BridgeManager::executeIncomingTasks;
@@ -88,11 +89,17 @@ public final class BridgeManager {
                 adapters.put(id, new TelemetryAdapter(view.generation()));
                 listeners.forEach(l -> l.onOnline(view));
             }
+            @Override public void onTaskAck(SessionView view, String taskId) {
+                var outbox = results.get(id);
+                if (outbox != null && outbox.acknowledge(taskId, view.generation()) && outbox.size() == 0) {
+                    results.remove(id);
+                }
+            }
             @Override public void onOffline(SessionView view) {
                 var adapter = adapters.get(id);
                 if (adapter == null || adapter.generation != view.generation()) return;
                 adapters.remove(id);
-                AvatarManager.findByPlayerId(id).ifPresent(p -> p.getCapabilitySet().runtime().clearQueuedTasks());
+                AvatarManager.findByPlayerId(id).ifPresent(p -> p.getCapabilitySet().runtime().clearQueuedTasks(p.getCapabilitySet(), p.createRuntimeContext()));
                 listeners.forEach(l -> l.onOffline(view));
             }
         };
@@ -110,6 +117,8 @@ public final class BridgeManager {
         if (s != null && adapter != null && s.state() == SessionState.ONLINE && adapter.generation == s.view().generation()) {
             adapter.tick(fake, tick);
             s.flushStateReports(tick);
+            var outbox = results.get(id);
+            if (outbox != null) outbox.flush(tick, adapter.generation, data -> s.sendGameEvent("task_finished", data));
         }
     }
 
@@ -128,6 +137,7 @@ public final class BridgeManager {
         listener = null;
         for (String id : List.copyOf(sessions.keySet())) stopOne(id);
         adapters.clear();
+        results.clear();
         if (http != null) http.shutdownNow();
         if (workers != null) workers.shutdownNow();
         workers = null;
@@ -165,6 +175,11 @@ public final class BridgeManager {
     }
 
     /** 在 MC 服务端主线程将插件下发的 {@code tasks} 依次路由至目标假人 {@link CapabilitySet}。 */
+    /** 主线程记录任务终态，ACK 前保留，跨物理连接和假人重生。 */
+    public static void recordTaskResult(String id, Map<String, Object> data) {
+        results.computeIfAbsent(id, ignored -> new TaskResultOutbox()).add(data);
+    }
+
     public static void executeIncomingTasks(String playerId, List<IncomingTask> tasks) {
         AngelFakePlayer player = AvatarManager.findByPlayerId(playerId).orElse(null);
         if (player == null) {
