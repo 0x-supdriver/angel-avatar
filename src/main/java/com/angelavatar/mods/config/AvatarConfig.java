@@ -57,8 +57,7 @@ public final class AvatarConfig {
                     + "invulnerable: " + next.invulnerable() + "\n"
                     + "keep_inventory_on_death: " + next.keepInventoryOnDeath() + "\n"
                     + "compat_teleport_enabled: " + next.compatTeleportEnabled() + "\n"
-                    + "idle_dura_minu: " + next.idleDuraMinu() + "\n"
-                    + "astrbot_token: " + yamlQuote(next.astrbotToken()) + "\n";
+                    + "idle_dura_minu: " + next.idleDuraMinu() + "\n";
             try {
                 Files.createDirectories(file.getParent());
                 Files.writeString(file, text, java.nio.charset.StandardCharsets.UTF_8);
@@ -123,6 +122,9 @@ public final class AvatarConfig {
                 sb.append("    2d_skin_id: ").append(yamlQuote(m.skinId())).append('\n');
                 sb.append("    astrbot_url: ").append(yamlQuote(m.astrbotUrl())).append('\n');
                 sb.append("    astrbot_id: ").append(yamlQuote(m.astrbotId())).append('\n');
+                sb.append("    connection_mode: ").append(m.connectionMode().name()).append('\n');
+                sb.append("    listen_host: ").append(yamlQuote(m.listenHost())).append('\n');
+                sb.append("    server_token: ").append(yamlQuote(m.serverToken())).append('\n');
                 sb.append("    astrbot_token: ").append(yamlQuote(m.astrbotToken())).append('\n');
             }
         }
@@ -218,13 +220,7 @@ public final class AvatarConfig {
         return null;
     }
 
-    /** 解析指定假人的生效鉴权 Token：实例级 {@code models.yml} 优先，未填则回退 {@code common.yml} 全局默认。 */
-    public static String resolveToken(ModelEntry model) {
-        if (model != null && !model.astrbotToken().isEmpty()) {
-            return model.astrbotToken();
-        }
-        return settings.astrbotToken();
-    }
+
 
     /** 解析指定假人的生效死亡不掉落策略：单实例覆盖优先，未覆写则继承全局 {@code common.yml}。 */
     public static boolean effectiveKeepInventoryOnDeath(String playerId) {
@@ -269,7 +265,15 @@ public final class AvatarConfig {
             LOGGER.warn("跳过非法模型条目：2d_skin_id 不是合法 Minecraft ID：{}", skinId);
             return null;
         }
-        return new ModelEntry(displayName, playerId, ysmModelName, skinId, astrbotUrl, astrbotId, astrbotToken);
+        String mode = str(entry.get("connection_mode"));
+        try {
+            return new ModelEntry(displayName, playerId, ysmModelName, skinId, astrbotUrl, astrbotId, astrbotToken,
+                    mode.isBlank() ? null : ModelEntry.Mode.parse(mode),
+                    str(entry.get("server_token")), str(entry.get("listen_host")));
+        } catch (IllegalArgumentException invalid) {
+            LOGGER.warn("假人 {} 的 connection_mode 无效，跳过此项", playerId);
+            return null;
+        }
     }
 
     /** player_id 用于派生 UUID 并作为名字，规则与离线用户名一致。 */
@@ -322,11 +326,10 @@ public final class AvatarConfig {
         boolean enablePvp = boolValue(root.get("enable_pvp"), ModSettings.DEFAULTS.enablePvp());
         boolean invulnerable = boolValue(root.get("invulnerable"), ModSettings.DEFAULTS.invulnerable());
         int idleDuraMinu = Math.max(0, intValue(root.get("idle_dura_minu"), ModSettings.DEFAULTS.idleDuraMinu()));
-        String astrbotToken = str(root.get("astrbot_token"));
         boolean keepInventoryOnDeath = boolValue(root.get("keep_inventory_on_death"), ModSettings.DEFAULTS.keepInventoryOnDeath());
         boolean compatTeleportEnabled = boolValue(root.get("compat_teleport_enabled"),
                 ModSettings.DEFAULTS.compatTeleportEnabled());
-        return new SettingsRead(new ModSettings(healthLimit, enablePvp, invulnerable, idleDuraMinu, astrbotToken,
+        return new SettingsRead(new ModSettings(healthLimit, enablePvp, invulnerable, idleDuraMinu,
                 keepInventoryOnDeath, compatTeleportEnabled));
     }
 

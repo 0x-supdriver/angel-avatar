@@ -78,7 +78,7 @@ public final class CapabilityFrameworkTest {
         testJsonSchemaExportForLlm();
         testRuntimeStateCompactJsonExport();
         testCompletedTaskQueueAndDrain();
-        testAstrbotTokenFallbackResolution();
+        testInstanceConnectionMode();
         testLocalAStarPathfinderAroundWall();
         testLocalAStarBridgeOverGap();
         testLocalAStarClimbLadder();
@@ -616,23 +616,25 @@ public final class CapabilityFrameworkTest {
         assertTrue(!secondJson.contains("\"done\""), "消费后不应重复上报已清空的 done 队列");
     }
 
-    private static void testAstrbotTokenFallbackResolution() {
-        var prev = com.angelavatar.mods.config.AvatarConfig.settings;
-        try {
-            com.angelavatar.mods.config.AvatarConfig.settings =
-                    new com.angelavatar.mods.config.ModSettings(20, true, false, 10, "global-secret");
-            var withInstanceToken = new com.angelavatar.mods.config.ModelEntry(
-                    "一号", "a1", "default", "", "ws://127.0.0.1:6199", "bot_1", "instance-secret");
-            var withoutInstanceToken = new com.angelavatar.mods.config.ModelEntry(
-                    "二号", "a2", "default", "", "ws://127.0.0.1:6199", "bot_2", "");
-
-            assertEq("instance-secret", com.angelavatar.mods.config.AvatarConfig.resolveToken(withInstanceToken),
-                    "实例级 astrbot_token 应优先");
-            assertEq("global-secret", com.angelavatar.mods.config.AvatarConfig.resolveToken(withoutInstanceToken),
-                    "实例未配置时应回退 common.yml 全局默认 token");
-        } finally {
-            com.angelavatar.mods.config.AvatarConfig.settings = prev;
+    private static void testInstanceConnectionMode() {
+        var legacy = new com.angelavatar.mods.config.ModelEntry(
+                "二号", "a2", "default", "", "wss://example.org/path", "bot_2", "");
+        assertEq("", legacy.astrbotToken(), "未配置时不回退全局 Token");
+        assertEq("MOD_TO_BOT_WSS", legacy.connectionMode().name(), "旧地址保留 WSS");
+        assertEq("127.0.0.1", legacy.listenHost(), "旧配置仅监听回环");
+        var ws = com.angelavatar.mods.config.ModelEntry.Mode.MOD_TO_BOT_WS;
+        var wss = legacy.connectionMode();
+        assertEq("ws://", ws.editorAddress(""), "空白预填 WS");
+        assertEq("wss://", wss.editorAddress("ws://"), "切换空白协议");
+        assertEq("", wss.address("wss://"), "裸协议不能作为连接目标");
+        assertEq("wss://host:6199/path", com.angelavatar.mods.config.ModelEntry.Mode.normalizePaste(
+                "ws://wss://host:6199/path"), "粘贴协议优先");
+        assertEq("wss://host:6199/path", wss.address("wss://wss://host:6199/path"), "重复前缀归一化");
+        for (String old : java.util.List.of("BOT_TO_MOD_WS", "BOT_TO_MOD_WSS")) {
+            assertEq("BOT_TO_MOD", com.angelavatar.mods.config.ModelEntry.Mode.parse(old).name(), "旧监听模式迁移");
         }
+        assertEq("ws://example.org/path", com.angelavatar.mods.config.ModelEntry.Mode.MOD_TO_BOT_WS
+                .address(legacy.astrbotUrl()), "切换协议保留路径");
     }
 
     private static void testIdleChannelPreemptedByNormalTask() {
@@ -738,7 +740,7 @@ public final class CapabilityFrameworkTest {
                 assertEq(0, com.angelavatar.mods.config.AvatarConfig.models.size(), "首次加载默认 models 应为空列表");
 
                 // 2. 保存并重载 common.yml
-                var common = new com.angelavatar.mods.config.ModSettings(40, false, true, 15, "tok_xyz", true);
+                var common = new com.angelavatar.mods.config.ModSettings(40, false, true, 15, true, true);
                 com.angelavatar.mods.config.AvatarConfig.saveCommon(common);
 
                 // 3. 保存并重载 behavior.yml（覆盖全部 19 项含权限、睡觉豁免、3 项待机子开关）
@@ -760,7 +762,7 @@ public final class CapabilityFrameworkTest {
                 com.angelavatar.mods.config.AvatarConfig.saveTelemetry(tel);
 
                 // 5. 保存并重载 models.yml
-                var m1 = new com.angelavatar.mods.config.ModelEntry("测试机", "bot_001", "default", "Notch", "ws://127.0.0.1:6199", "b1", "t1");
+                var m1 = new com.angelavatar.mods.config.ModelEntry("测试机", "bot_001", "default", "Notch", "ws://127.0.0.1:6199", "b1", "t1", com.angelavatar.mods.config.ModelEntry.Mode.BOT_TO_MOD, "t2", "0.0.0.0");
                 com.angelavatar.mods.config.AvatarConfig.saveModels(List.of(m1));
 
                 // 6. 保存单实例稀疏覆盖（覆写权限、翻箱开关、A* 扩展数与待机最小间隔）
@@ -780,7 +782,7 @@ public final class CapabilityFrameworkTest {
                 com.angelavatar.mods.config.AvatarConfig.load(tmp);
                 assertEq(40, com.angelavatar.mods.config.AvatarConfig.settings.healthLimit(), "common healthLimit 往返");
                 assertEq(false, com.angelavatar.mods.config.AvatarConfig.settings.enablePvp(), "common enablePvp 往返");
-                assertEq("tok_xyz", com.angelavatar.mods.config.AvatarConfig.settings.astrbotToken(), "common token 往返");
+                assertEq(m1, com.angelavatar.mods.config.AvatarConfig.models.get(0), "模式和两个独立 Token 往返");
 
                 assertEq(com.angelavatar.mods.config.BehaviorConfig.INV_READ_ONLY,
                         com.angelavatar.mods.config.AvatarConfig.behavior.playerInventoryAccess(), "behavior 背包权限往返");

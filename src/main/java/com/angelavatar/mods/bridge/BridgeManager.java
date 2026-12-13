@@ -59,11 +59,15 @@ public final class BridgeManager {
 
     /** 为单个假人建立并启动 WS 客户端（不触碰其它假人的连接）。 */
     private static void startOne(MinecraftServer server, ModelEntry model, String modVersion) {
+        if (model.connectionMode().inbound()) {
+            LOGGER.warn("假人 {} 已配置 Bot → Mod，当前版本暂未开放监听", model.playerId());
+            return;
+        }
         if (model.astrbotUrl().isEmpty() || model.astrbotId().isEmpty()) {
             return;
         }
         String mcVersion = server.getServerVersion();
-        String token = AvatarConfig.resolveToken(model);
+        String token = model.astrbotToken();
         String playerId = model.playerId();
 
         AvatarBridgeClient client = new AvatarBridgeClient(

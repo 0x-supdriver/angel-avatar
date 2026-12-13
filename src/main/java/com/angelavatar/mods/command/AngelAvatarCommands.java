@@ -411,17 +411,17 @@ public final class AngelAvatarCommands {
                     return 0;
                 }
                 AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
-                        val, s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(), s.keepInventoryOnDeath(), s.compatTeleportEnabled());
+                        val, s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), s.keepInventoryOnDeath(), s.compatTeleportEnabled());
             }
             case "enable_pvp" -> {
                 boolean b = parseBool(raw);
                 AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
-                        s.healthLimit(), b, s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(), s.keepInventoryOnDeath(), s.compatTeleportEnabled());
+                        s.healthLimit(), b, s.invulnerable(), s.idleDuraMinu(), s.keepInventoryOnDeath(), s.compatTeleportEnabled());
             }
             case "invulnerable" -> {
                 boolean b = parseBool(raw);
                 AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
-                        s.healthLimit(), s.enablePvp(), b, s.idleDuraMinu(), s.astrbotToken(), s.keepInventoryOnDeath(), s.compatTeleportEnabled());
+                        s.healthLimit(), s.enablePvp(), b, s.idleDuraMinu(), s.keepInventoryOnDeath(), s.compatTeleportEnabled());
             }
             case "idle_dura_minu" -> {
                 int val;
@@ -432,18 +432,18 @@ public final class AngelAvatarCommands {
                     return 0;
                 }
                 AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
-                        s.healthLimit(), s.enablePvp(), s.invulnerable(), val, s.astrbotToken(), s.keepInventoryOnDeath(), s.compatTeleportEnabled());
+                        s.healthLimit(), s.enablePvp(), s.invulnerable(), val, s.keepInventoryOnDeath(), s.compatTeleportEnabled());
             }
             case "keep_inventory_on_death" -> {
                 boolean b = parseBool(raw);
                 AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
-                        s.healthLimit(), s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(), b,
+                        s.healthLimit(), s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), b,
                         s.compatTeleportEnabled());
             }
             case "compat_teleport_enabled" -> {
                 boolean b = parseBool(raw);
                 AvatarConfig.settings = new com.angelavatar.mods.config.ModSettings(
-                        s.healthLimit(), s.enablePvp(), s.invulnerable(), s.idleDuraMinu(), s.astrbotToken(),
+                        s.healthLimit(), s.enablePvp(), s.invulnerable(), s.idleDuraMinu(),
                         s.keepInventoryOnDeath(), b);
             }
             case "telemetry.debug", "debug" -> {

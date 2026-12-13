@@ -6,6 +6,9 @@ models:
     2d_skin_id: Notch
     astrbot_url: ws://127.0.0.1:6199
     astrbot_id: bot_001
+    connection_mode: MOD_TO_BOT_WS
+    listen_host: "127.0.0.1"
+    server_token: ""
     astrbot_token: dev_test_token
 
   # 模型不存在的情况：填写不存在的模型名，运行时会降级到 2D 皮肤。
@@ -15,4 +18,7 @@ models:
     2d_skin_id:
     astrbot_url: ws://127.0.0.1:6199
     astrbot_id: bot_002
+    connection_mode: MOD_TO_BOT_WS
+    listen_host: "127.0.0.1"
+    server_token: ""
     astrbot_token: dev_test_token

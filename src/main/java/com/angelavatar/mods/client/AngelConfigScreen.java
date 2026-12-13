@@ -68,8 +68,11 @@ public final class AngelConfigScreen extends Screen {
     private final List<ScrollWidget> scrollWidgets = new ArrayList<>();
     private final List<ScrollText> scrollTexts = new ArrayList<>();
 
-    // common.yml Token 输入框
-    private EditBox boxGlobalToken;
+    private ModelEntry.Mode mode = ModelEntry.Mode.MOD_TO_BOT_WS;
+    private final Button[] modeButtons = new Button[ModelEntry.Mode.values().length];
+    private Button localHostButton, allHostsButton;
+    private String listenHost = ModelEntry.LOCAL;
+    private String botToken = "", serverToken = "";
 
     // models.yml 表单输入框
     private int selectedModelIdx = -1;
@@ -186,7 +189,6 @@ public final class AngelConfigScreen extends Screen {
         super.init();
         scrollWidgets.clear();
         scrollTexts.clear();
-        boxGlobalToken = null;
         boxDisplayName = null;
 
         panelWidth = Math.min(400, this.width - 24);
@@ -429,60 +431,49 @@ public final class AngelConfigScreen extends Screen {
         y = addSectionHeader(left, y, w, "── 基础规则 (common.yml) ──");
         addScrollToggle(left, y, half, "允许假人 PVP", commonDraft.enablePvp(),
                 v -> commonDraft = new ModSettings(commonDraft.healthLimit(), v, commonDraft.invulnerable(),
-                        commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()));
+                        commonDraft.idleDuraMinu(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()));
         addScrollToggle(left + half + 8, y, half, "假人无敌模式", commonDraft.invulnerable(),
                 v -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(), v,
-                        commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()));
+                        commonDraft.idleDuraMinu(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()));
         y += row;
 
         addScrollToggle(left, y, w, "死亡不掉落", commonDraft.keepInventoryOnDeath(),
                 v -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
-                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), v,
+                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), v,
                         commonDraft.compatTeleportEnabled()));
         y += row;
 
         addScrollToggle(left, y, w, "允许第三方传送兼容 (tpa/warp)", commonDraft.compatTeleportEnabled(),
                 v -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
-                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(),
+                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(),
                         commonDraft.keepInventoryOnDeath(), v));
         y += row;
 
         addScrollNumeric(left, y, w, "血量上限 (health_limit)", commonDraft.healthLimit() + " HP",
                 () -> commonDraft = new ModSettings(Math.max(2, commonDraft.healthLimit() - 2), commonDraft.enablePvp(),
-                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()),
+                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()),
                 () -> commonDraft = new ModSettings(Math.min(200, commonDraft.healthLimit() + 2), commonDraft.enablePvp(),
-                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()));
+                        commonDraft.invulnerable(), commonDraft.idleDuraMinu(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()));
         y += row;
 
         addScrollNumeric(left, y, w, "无人自动离线 (idle_dura_minu)",
                 commonDraft.idleDuraMinu() == 0 ? "0（不自动离线）" : (commonDraft.idleDuraMinu() + " 分钟"),
                 () -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
-                        commonDraft.invulnerable(), Math.max(0, commonDraft.idleDuraMinu() - 5), currentToken(), commonDraft.keepInventoryOnDeath()),
+                        commonDraft.invulnerable(), Math.max(0, commonDraft.idleDuraMinu() - 5), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()),
                 () -> commonDraft = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
-                        commonDraft.invulnerable(), Math.min(720, commonDraft.idleDuraMinu() + 5), currentToken(), commonDraft.keepInventoryOnDeath()));
+                        commonDraft.invulnerable(), Math.min(720, commonDraft.idleDuraMinu() + 5), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled()));
         y += row + 4;
 
-        y = addSectionHeader(left, y, w, "── 默认桥接鉴权 ──");
-        scrollTexts.add(new ScrollText(left + 2, y + 5, "全局默认 Token:", 0xFFE8E8E8, false));
-        boxGlobalToken = new EditBox(this.font, left + 96, y, w - 96, 18, Component.literal("astrbot_token"));
-        boxGlobalToken.setMaxLength(128);
-        boxGlobalToken.setValue(commonDraft.astrbotToken());
-        addScrollWidget(boxGlobalToken, y);
-        y += row + 6;
         contentHeight = y;
 
         this.addRenderableWidget(Button.builder(Component.literal("§a保存 common.yml"), b -> {
             ModSettings toSave = new ModSettings(commonDraft.healthLimit(), commonDraft.enablePvp(),
-                    commonDraft.invulnerable(), commonDraft.idleDuraMinu(), currentToken(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled());
+                    commonDraft.invulnerable(), commonDraft.idleDuraMinu(), commonDraft.keepInventoryOnDeath(), commonDraft.compatTeleportEnabled());
             commonDraft = toSave;
             ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
                     AngelNetwork.SaveConfigPayload.KIND_COMMON, "", AngelNetwork.GSON.toJson(toSave)));
             statusBanner = "§e正在保存 common.yml...";
         }).bounds(left, this.height - 26, 130, 20).build());
-    }
-
-    private String currentToken() {
-        return boxGlobalToken != null ? boxGlobalToken.getValue().trim() : commonDraft.astrbotToken();
     }
 
     // ==================== 滚动列表：全局 behavior.yml（全量 19 项） ====================
@@ -691,7 +682,7 @@ public final class AngelConfigScreen extends Screen {
                 v -> telemetryDraft = withTelemetry(null, null, v, null, null, null));
         y += row;
 
-        addScrollNumeric(left, y, w, "最小上报间隔",
+        addScrollNumeric(left, y, w, "专有采集与视野事件最小间隔",
                 String.format(Locale.ROOT, "%.2f 秒", telemetryDraft.minReportIntervalSeconds()),
                 () -> telemetryDraft = withTelemetry(null, Math.max(0.0D, round2(telemetryDraft.minReportIntervalSeconds() - 0.1D)), null, null, null, null),
                 () -> telemetryDraft = withTelemetry(null, Math.min(10.0D, round2(telemetryDraft.minReportIntervalSeconds() + 0.1D)), null, null, null, null));
@@ -710,7 +701,7 @@ public final class AngelConfigScreen extends Screen {
         y += row + 4;
 
         for (String name : COLLECTOR_NAMES) {
-            y = addSectionHeader(left, y, w, "── 采集器: " + name + " ──");
+            y = addSectionHeader(left, y, w, ("sight_player".equals(name) ? "── 事件: " : "── 采集器: ") + name + " ──");
             CollectorPolicy pol = telemetryDraft.collectors().getOrDefault(
                     name, new CollectorPolicy(false, false, true, 5.0D, 0.5D));
             addScrollToggle(left, y, half, "定期上报", pol.periodic(),
@@ -724,9 +715,9 @@ public final class AngelConfigScreen extends Screen {
             y += row;
 
             addScrollNumeric(left, y, w, "上报周期 (interval)",
-                    String.format(Locale.ROOT, "%.1f 秒", pol.intervalSeconds()),
-                    () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), Math.max(0.5D, round2(pol.intervalSeconds() - 1.0D)), pol.debounceSeconds())),
-                    () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), Math.min(120.0D, round2(pol.intervalSeconds() + 1.0D)), pol.debounceSeconds())));
+                    String.format(Locale.ROOT, "%.2f 秒", pol.intervalSeconds()),
+                    () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), Math.max(0.05D, round2(pol.intervalSeconds() - (pol.intervalSeconds() <= 1 ? 0.05D : 1.0D))), pol.debounceSeconds())),
+                    () -> updateCollector(name, new CollectorPolicy(pol.periodic(), pol.onChange(), pol.queryable(), Math.min(120.0D, round2(pol.intervalSeconds() + (pol.intervalSeconds() < 1 ? 0.05D : 1.0D))), pol.debounceSeconds())));
             y += row;
 
             addScrollNumeric(left, y, w, "防抖窗口 (debounce)",
@@ -783,12 +774,50 @@ public final class AngelConfigScreen extends Screen {
         int boxX = formX + labelW;
         int boxW = formW - labelW;
         boxDisplayName = addLabeledBox(boxX, y, boxW, "显示名");
-        boxPlayerId = addLabeledBox(boxX, y + 20, boxW, "PlayerID");
-        boxYsmModel = addLabeledBox(boxX, y + 40, boxW, "3D模型名");
-        boxSkin2d = addLabeledBox(boxX, y + 60, boxW, "2D皮肤名");
-        boxAstrbotUrl = addLabeledBox(boxX, y + 80, boxW, "WS地址");
-        boxAstrbotId = addLabeledBox(boxX, y + 100, boxW, "BotID");
-        boxAstrbotToken = addLabeledBox(boxX, y + 120, boxW, "Token");
+        boxPlayerId = addLabeledBox(boxX, y + 18, boxW, "PlayerID");
+        boxYsmModel = addLabeledBox(boxX, y + 36, boxW, "3D模型名");
+        boxSkin2d = addLabeledBox(boxX, y + 54, boxW, "2D皮肤名");
+        boxAstrbotUrl = addLabeledBox(boxX, y + 72, boxW, "WS地址");
+        boxAstrbotId = addLabeledBox(boxX, y + 90, boxW, "BotID");
+        boxAstrbotToken = addLabeledBox(boxX, y + 108, boxW, "Token");
+
+        // 监听范围与出站地址共用一行，切换时保留隐藏的地址草稿。
+        int half = formW / 2;
+        localHostButton = this.addRenderableWidget(Button.builder(Component.empty(),
+                button -> selectHost(ModelEntry.LOCAL))
+                .tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
+                        "仅限本机连接，适合同机反向代理。")))
+                .bounds(formX, y + 72, half - 1, 16).build());
+        allHostsButton = this.addRenderableWidget(Button.builder(Component.empty(),
+                button -> selectHost(ModelEntry.ALL_INTERFACES))
+                .tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
+                        "监听全部 IPv4 接口，适合局域网直连或软路由、NAS 反代。请勿把明文 WS 端口直接映射到公网。")))
+                .bounds(formX + half, y + 72, formW - half, 16).build());
+
+        boxAstrbotUrl.setMaxLength(2048);
+        boxAstrbotUrl.setResponder(value -> {
+            if (mode.inbound()) return;
+            String url = ModelEntry.Mode.normalizePaste(value);
+            if (!url.equals(value.trim())) {
+                boxAstrbotUrl.setValue(url);
+                return;
+            }
+            if (url.regionMatches(true, 0, "wss://", 0, 6)) selectProtocol(ModelEntry.Mode.MOD_TO_BOT_WSS);
+            else if (url.regionMatches(true, 0, "ws://", 0, 5)) selectProtocol(ModelEntry.Mode.MOD_TO_BOT_WS);
+        });
+        int buttonW = formW / modeButtons.length;
+        for (var choice : ModelEntry.Mode.values()) {
+            String hint = switch (choice) {
+                case MOD_TO_BOT_WS -> "Mod → Bot WS · 适合局域网或内网直连。";
+                case MOD_TO_BOT_WSS -> "Mod → Bot WSS · Bot 部署在公网时，模组通过 TLS 直连。";
+                case BOT_TO_MOD -> "Bot → Mod · 仅提供本地或内网明文 WS，公网 WSS 需由外部反代终止 TLS。当前仅保存配置。";
+            };
+            modeButtons[choice.ordinal()] = this.addRenderableWidget(Button.builder(Component.empty(), button -> {
+                rememberToken();
+                showMode(choice);
+            }).tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(hint)))
+                    .bounds(formX + buttonW * choice.ordinal(), y + 127, buttonW - 1, 17).build());
+        }
 
         if (selectedModelIdx >= 0 && selectedModelIdx < modelsList.size()) {
             fillModelBoxes(modelsList.get(selectedModelIdx));
@@ -802,10 +831,11 @@ public final class AngelConfigScreen extends Screen {
                 statusBanner = "§cPlayerID 不能为空！";
                 return;
             }
+            rememberToken();
             ModelEntry entry = new ModelEntry(
                     boxDisplayName.getValue().trim().isEmpty() ? pid : boxDisplayName.getValue().trim(),
                     pid, boxYsmModel.getValue().trim(), boxSkin2d.getValue().trim(),
-                    boxAstrbotUrl.getValue().trim(), boxAstrbotId.getValue().trim(), boxAstrbotToken.getValue().trim()
+                    boxAstrbotUrl.getValue().trim(), boxAstrbotId.getValue().trim(), botToken, mode, serverToken, listenHost
             );
             focusPlayerId = pid;
             ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
@@ -840,10 +870,11 @@ public final class AngelConfigScreen extends Screen {
                 statusBanner = "§cPlayerID 不能为空！";
                 return;
             }
+            rememberToken();
             ModelEntry entry = new ModelEntry(
                     boxDisplayName.getValue().trim().isEmpty() ? pid : boxDisplayName.getValue().trim(),
                     pid, boxYsmModel.getValue().trim(), boxSkin2d.getValue().trim(),
-                    boxAstrbotUrl.getValue().trim(), boxAstrbotId.getValue().trim(), boxAstrbotToken.getValue().trim()
+                    boxAstrbotUrl.getValue().trim(), boxAstrbotId.getValue().trim(), botToken, mode, serverToken, listenHost
             );
             focusPlayerId = pid;
             ClientPacketDistributor.sendToServer(new AngelNetwork.SaveConfigPayload(
@@ -979,9 +1010,46 @@ public final class AngelConfigScreen extends Screen {
         boxPlayerId.setValue(m.playerId());
         boxYsmModel.setValue(m.ysmModelName());
         boxSkin2d.setValue(m.skinId());
+        selectHost(m.listenHost());
+        mode = m.connectionMode();
         boxAstrbotUrl.setValue(m.astrbotUrl());
         boxAstrbotId.setValue(m.astrbotId());
-        boxAstrbotToken.setValue(m.astrbotToken());
+        botToken = m.astrbotToken();
+        serverToken = m.serverToken();
+        showMode(m.connectionMode());
+    }
+
+    private void rememberToken() {
+        if (mode.inbound()) serverToken = boxAstrbotToken.getValue().trim();
+        else botToken = boxAstrbotToken.getValue().trim();
+    }
+
+    private void selectHost(String host) {
+        listenHost = host;
+        boolean local = ModelEntry.LOCAL.equals(host);
+        localHostButton.setMessage(Component.literal((local ? "§a● " : "○ ") + "本地 (127.0.0.1)"));
+        allHostsButton.setMessage(Component.literal((local ? "○ " : "§a● ") + "无限制 (0.0.0.0)"));
+    }
+
+    private void selectProtocol(ModelEntry.Mode choice) {
+        mode = choice;
+        for (var option : ModelEntry.Mode.values()) {
+            String label = switch (option) {
+                case MOD_TO_BOT_WS -> "Mod→Bot WS";
+                case MOD_TO_BOT_WSS -> "Mod→Bot WSS";
+                case BOT_TO_MOD -> "Bot→Mod";
+            };
+            modeButtons[option.ordinal()].setMessage(Component.literal((choice == option ? "§a" : "") + label));
+        }
+    }
+
+    private void showMode(ModelEntry.Mode choice) {
+        selectProtocol(choice);
+        boxAstrbotToken.setValue(mode.inbound() ? serverToken : botToken);
+        boxAstrbotUrl.visible = !mode.inbound();
+        localHostButton.visible = allHostsButton.visible = mode.inbound();
+        if (!mode.inbound()) boxAstrbotUrl.setValue(mode.editorAddress(boxAstrbotUrl.getValue()));
+        statusBanner = mode.inbound() ? "§eBot → Mod 仅保存配置，暂未开放监听" : "";
     }
 
     private static String accessLabel(String access) {
@@ -1148,9 +1216,9 @@ public final class AngelConfigScreen extends Screen {
             }
         } else if (!perAvatarMode && globalTab == 3) {
             int formX = panelLeft + 124;
-            String[] labels = {"显示名", "PlayerID", "3D模型名", "2D皮肤名", "WS地址", "BotID", "Token"};
+            String[] labels = {"显示名", "PlayerID", "3D模型名", "2D皮肤名", mode.inbound() ? "" : "Bot 地址", "BotID", mode.inbound() ? "Server Token" : "Bot Token"};
             for (int i = 0; i < labels.length; i++) {
-                graphics.text(this.font, labels[i], formX, listTop + 6 + i * 20, 0xFFE0E0E0, false);
+                graphics.text(this.font, labels[i], formX, listTop + 6 + i * 18, 0xFFE0E0E0, false);
             }
         }
 
