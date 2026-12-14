@@ -86,7 +86,12 @@ class TerrainSearchTest {
             assertEquals(Action.BRIDGE, s.action());
             fill((int)s.point().x,(int)s.point().z,4,4,0);
         }
-        var last = new TerrainSearch(costs,1,first.steps().getLast().point()).plan(grid,new GridPoint(15,5,2),3);
+        Vec3 landing = first.steps().getLast().point();
+        Vec3 farBank = new Vec3(6.5,5,2.5);
+        assertEquals(4.0, landing.distanceToSqr(farBank));
+        assertTrue(new TerrainFallback().needsContinuation(landing, farBank));
+        assertTrue(findGridPathBounded(grid,4,5,2,6,5,2,3,false,2500).isEmpty());
+        var last = new TerrainSearch(costs,1,landing).plan(grid,new GridPoint(6,5,2),3);
         assertTrue(last.complete());
         assertEquals(List.of(Action.BRIDGE), edits(last));
     }

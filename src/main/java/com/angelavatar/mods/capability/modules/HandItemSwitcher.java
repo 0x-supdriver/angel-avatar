@@ -2,6 +2,9 @@ package com.angelavatar.mods.capability.modules;
 
 import com.angelavatar.mods.entity.AngelFakePlayer;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -171,27 +174,48 @@ public final class HandItemSwitcher {
         return Session.rolling(seq);
     }
 
-    /** 按对目标方块挖掘速度最快的工具开启一次主手轮询切换（覆盖 0..35 全部格子）。 */
+    /** 先满足采收要求，再比较挖速。不能用金镐的高速度掩盖其采收等级不足。 */
     public static Session beginBestTool(AngelFakePlayer player, BlockState targetBlock) {
-        if (player == null || targetBlock == null) {
-            return Session.ready();
-        }
-        Inventory inv = player.getInventory();
-        inv.setSelectedSlot(MAIN_HAND_SLOT);
-        int bestSlot = MAIN_HAND_SLOT;
-        float bestSpeed = inv.getItem(MAIN_HAND_SLOT).getDestroySpeed(targetBlock);
-        for (int i = 1; i < 36; i++) {
-            ItemStack stack = inv.getItem(i);
-            if (stack.isEmpty()) {
-                continue;
+        if (player == null || targetBlock == null) return Session.ready();
+        return beginBySlot(player, bestToolSlot(player.getInventory(), targetBlock, MAIN_HAND_SLOT, 36));
+    }
+
+    static int bestToolSlot(Inventory inv, BlockState state, int initial, int slots) {
+        int best = initial;
+        boolean harvest = canHarvest(inv.getItem(best), state);
+        double speed = toolSpeed(inv.getItem(best), state);
+        for (int i = 0; i < slots; i++) {
+            ItemStack candidate = inv.getItem(i);
+            if (i == initial || candidate.isEmpty()) continue;
+            boolean eligible = canHarvest(candidate, state);
+            double candidateSpeed = toolSpeed(candidate, state);
+            if (preferTool(eligible, candidateSpeed, harvest, speed)) {
+                best = i;
+                harvest = eligible;
+                speed = candidateSpeed;
             }
-            float spd = stack.getDestroySpeed(targetBlock);
-            if (spd > bestSpeed + 0.01F) {
-                bestSpeed = spd;
-                bestSlot = i;
-            }
         }
-        return beginBySlot(player, bestSlot);
+        return best;
+    }
+
+    static boolean preferTool(boolean eligible, double speed, boolean currentEligible, double currentSpeed) {
+        return eligible != currentEligible ? eligible : speed > currentSpeed;
+    }
+
+    private static boolean canHarvest(ItemStack stack, BlockState state) {
+        return !state.requiresCorrectToolForDrops() || stack.isCorrectToolForDrops(state);
+    }
+
+    // 背包候选只估算主手效率加成。实际进度由落位后的原版 getDestroyProgress 决定。
+    private static double toolSpeed(ItemStack stack, BlockState state) {
+        float base = stack.getDestroySpeed(state);
+        if (base <= 1) return base;
+        double[] bonus = {0};
+        stack.forEachModifier(EquipmentSlot.MAINHAND, (attribute, modifier) -> {
+            if (attribute.equals(Attributes.MINING_EFFICIENCY)
+                    && modifier.operation() == AttributeModifier.Operation.ADD_VALUE) bonus[0] += modifier.amount();
+        });
+        return base + bonus[0];
     }
 
     /**

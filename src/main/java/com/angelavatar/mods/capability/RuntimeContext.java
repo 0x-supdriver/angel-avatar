@@ -334,7 +334,7 @@ public final class RuntimeContext {
         }
         for (Task running : curTaskQ) {
             Optional<Capability> cap = registry.findById(running.capabilityId());
-            if (channel == CapabilityChannel.HAND && running.terrainStep()) return running;
+            if ((channel == CapabilityChannel.HAND || channel == CapabilityChannel.HEAD) && running.terrainStep()) return running;
             if (cap.isPresent() && cap.get().channel() == channel) {
                 return running;
             }

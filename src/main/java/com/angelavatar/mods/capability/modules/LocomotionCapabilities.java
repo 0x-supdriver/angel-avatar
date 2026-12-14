@@ -379,6 +379,19 @@ public final class LocomotionCapabilities {
 
             // 接收后台线程池异步计算完成的 A* 路点（局部拼接返回空时按需退化为全图重算）
             var future = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
+            // 分段续路时守住实际落脚点。否则预移动会让脚底坐标进入下一格空气，
+            // 新快照误以为已经跨过缺口，且重算可能错过增强规划冷却结束的时刻。
+            if (terrain != null && terrain.resuming()) {
+                player.setDeltaMovement(0, player.getDeltaMovement().y, 0);
+                if (future == null) {
+                    if (terrain.ready(ctx, resolvePathfindGoal(player.level(), target))) {
+                        startAsyncPathfind(player, target, task, true);
+                    }
+                    return false;
+                }
+                if (!future.isDone()) return false;
+                terrain.resumed();
+            }
             if (future != null && future.isDone()) {
                 boolean wasLocal = Boolean.TRUE.equals(task.getState(KEY_PATH_IS_LOCAL, Boolean.class));
                 task.putState(KEY_PATH_FUTURE, null);
@@ -403,6 +416,10 @@ public final class LocomotionCapabilities {
                                 terrain.begin(ctx, goal, maxDrop(player), buildingBlocks(player));
                                 return false;
                             }
+                            if (terrain.successfulCooldown()) {
+                                terrain.resume();
+                                return false;
+                            }
                         }
                     }
                 } catch (java.util.concurrent.CompletionException ignored) {
@@ -423,7 +440,8 @@ public final class LocomotionCapabilities {
                     double wpDist = Math.hypot(wp.x - player.getX(), wp.z - player.getZ());
                     // 拐角路点（前后方向发生变化）收紧至 0.35 格才推进，避免提前切角擦碰仙人掌或卡墙角
                     double advanceRadius = 0.65D;
-                    if (LocalAStarPathfinder.beforeGap(waypoints, idx)) {
+                    if (LocalAStarPathfinder.beforeGap(waypoints, idx)
+                            || (terrain != null && idx + 1 == waypoints.size() && terrain.needsContinuation(wp, target))) {
                         advanceRadius = 0.15D;
                     } else if (idx + 1 < waypoints.size()) {
                         Vec3 nextWp = waypoints.get(idx + 1);
@@ -446,10 +464,17 @@ public final class LocomotionCapabilities {
                 task.putState(KEY_WAYPOINT_IDX, idx);
                 // 长路线只拿到了快照内的部分路径。用当前位置续算，避免直走到下一面墙才重算。
                 if (idx == waypoints.size() && (player.onGround() || player.onClimbable())
-                        && waypoints.getLast().distanceToSqr(target) > 4.0D
+                        && (terrain != null ? terrain.needsContinuation(waypoints.getLast(), target)
+                                : waypoints.getLast().distanceToSqr(target) > 4.0D)
                         && task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class) == null) {
                     task.putState(KEY_WAYPOINTS, null);
                     startAsyncPathfind(player, target, task, true);
+                    if (terrain != null && player.onGround()) {
+                        terrain.resume();
+                        player.setDeltaMovement(0, player.getDeltaMovement().y, 0);
+                        task.putState(KEY_STUCK, 0);
+                        return false;
+                    }
                 }
                 if (idx < waypoints.size()) {
                     stepTarget = waypoints.get(idx);

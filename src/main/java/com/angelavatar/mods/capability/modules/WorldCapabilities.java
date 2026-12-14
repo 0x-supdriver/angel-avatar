@@ -162,6 +162,7 @@ public final class WorldCapabilities {
         private static final String KEY_POS = "mine_pos";
         private static final String KEY_PROGRESS = "mine_progress";
         private static final String KEY_SWITCH = "mine_switch";
+        private static final String KEY_BLOCK = "mine_block";
 
         @Override
         public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
@@ -185,7 +186,8 @@ public final class WorldCapabilities {
                 return CapabilityResult.failed("目标位置为空气或不可破坏方块。");
             }
             task.putState(KEY_POS, pos);
-            task.putState(KEY_PROGRESS, 0.0F);
+            task.putState(KEY_BLOCK, state.getBlock());
+            task.putState(KEY_PROGRESS, new MiningProgress());
             task.putState(KEY_SWITCH, HandItemSwitcher.beginBestTool(player, state));
             return CapabilityResult.accepted(task.uuid(), "开始拟真挖掘方块 (" + x + ", " + y + ", " + z + ")。");
         }
@@ -195,20 +197,22 @@ public final class WorldCapabilities {
             AngelFakePlayer player = ctx.fakePlayer();
             BlockPos pos = task.getState(KEY_POS, BlockPos.class);
             if (player == null || !player.isAlive() || pos == null) {
+                onCancel(ctx, task);
+                task.markFailed("挖掘中断：假人或目标不可用");
                 return true;
             }
             Level level = player.level();
-            if (!GameInteractionHelper.isWithinBlockReach(player, pos)) {
-                level.destroyBlockProgress(player.getId(), pos, -1);
-                // P14：中途超距不是"完成"
-                task.markFailed("out_of_reach: 目标方块已超出 4.5 格触及距离");
+            boolean allowed = worldModifyAllowed(player);
+            if (!allowed || !GameInteractionHelper.isWithinBlockReach(player, pos)) {
+                onCancel(ctx, task);
+                task.markFailed(!allowed ? "denied: 已禁止修改地形" : "out_of_reach: 目标方块超出触及距离");
                 return true;
             }
             BlockState state = level.getBlockState(pos);
-            if (state.isAir() || state.getDestroySpeed(level, pos) < 0.0F) {
-                level.destroyBlockProgress(player.getId(), pos, -1);
-                // P14：方块在中途被别人挖掉/变成不可破坏，不能记 completed
-                task.markFailed("block_lost: 目标方块已被移除或变为不可破坏");
+            float hardness = state.getDestroySpeed(level, pos);
+            if (state.getBlock() != task.getState(KEY_BLOCK, Block.class) || hardness < 0) {
+                onCancel(ctx, task);
+                task.markFailed("block_lost: 目标方块已变化或不可破坏");
                 return true;
             }
             HandItemSwitcher.Session switcher = task.getState(KEY_SWITCH, HandItemSwitcher.Session.class);
@@ -222,24 +226,32 @@ public final class WorldCapabilities {
             if (ctx.gameTime() % 4L == 0L) {
                 player.swing(InteractionHand.MAIN_HAND, true);
             }
-            float step = Math.max(0.015F, state.getDestroyProgress(player, level, pos));
-            Float prev = task.getState(KEY_PROGRESS, Float.class);
-            float next = (prev == null ? 0.0F : prev) + step;
+            float step = state.getDestroyProgress(player, level, pos);
+            if (!(step > 0)) {
+                onCancel(ctx, task);
+                task.markFailed("denied: 当前挖掘进度为零");
+                return true;
+            }
+            float next = task.getState(KEY_PROGRESS, MiningProgress.class).advance(state.getBlock(), step);
             if (next >= 1.0F) {
                 level.destroyBlockProgress(player.getId(), pos, -1);
                 if (task.terrainStep() && !TerrainSnapshot.mayDig(level, pos)) {
                     task.markFailed("越障挖掘区域已受保护");
                     return true;
                 }
+                boolean harvestable = state.canHarvestBlock(level, pos, player);
                 boolean destroyed = player.gameMode.destroyBlock(pos);
-                if (!destroyed) {
+                if (!destroyed || level.getBlockState(pos).is(state.getBlock())) {
                     // 破坏返回 false（不可破坏方块/无权限/被其他机制拦截）不能算"完成"
                     task.markFailed("denied: 方块无法破坏 (" + pos.getX() + "," + pos.getY() + "," + pos.getZ() + ")");
+                } else if (!task.terrainStep()) {
+                    return task.finishWith(CapabilityResult.success(
+                            harvestable ? "已破坏方块" : "已破坏方块，工具不符合采收要求",
+                            Map.of("hardness", hardness, "harvestable", harvestable)));
                 }
                 return true;
             }
             level.destroyBlockProgress(player.getId(), pos, Math.min(9, (int) (next * 10.0F)));
-            task.putState(KEY_PROGRESS, next);
             return false;
         }
 

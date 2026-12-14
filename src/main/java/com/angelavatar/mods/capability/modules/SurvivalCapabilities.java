@@ -162,7 +162,7 @@ public final class SurvivalCapabilities {
             player.setDeltaMovement(Vec3.ZERO);
             task.putState(KEY_TARGETS, List.of(p1, p2, p3));
             task.putState(KEY_STAGE, 0);
-            task.putState(KEY_PROGRESS, 0.0F);
+            task.putState(KEY_PROGRESS, new MiningProgress());
             task.putState(KEY_WAIT_TICKS, 0);
             return CapabilityResult.accepted(task.uuid(), "开始拟真挖三填一保命掩体。");
         }
@@ -208,7 +208,7 @@ public final class SurvivalCapabilities {
                 if (state.isAir() || state.canBeReplaced()) {
                     level.destroyBlockProgress(player.getId(), digPos, -1);
                     task.putState(KEY_STAGE, stage + 1);
-                    task.putState(KEY_PROGRESS, 0.0F);
+                    task.putState(KEY_PROGRESS, new MiningProgress());
                     task.putState(KEY_WAIT_TICKS, 0);
                     return false;
                 }
@@ -220,19 +220,25 @@ public final class SurvivalCapabilities {
                 if (ctx.gameTime() % 4L == 0L) {
                     player.swing(InteractionHand.MAIN_HAND, true);
                 }
-                float step = Math.max(0.025F, state.getDestroyProgress(player, level, digPos));
-                Float prev = task.getState(KEY_PROGRESS, Float.class);
-                float next = (prev == null ? 0.0F : prev) + step;
+                float step = state.getDestroyProgress(player, level, digPos);
+                if (!(step > 0)) {
+                    onCancel(ctx, task);
+                    task.markFailed("denied: 自救挖掘进度为零");
+                    return true;
+                }
+                float next = task.getState(KEY_PROGRESS, MiningProgress.class).advance(state.getBlock(), step);
                 if (next >= 1.0F) {
                     level.destroyBlockProgress(player.getId(), digPos, -1);
-                    player.gameMode.destroyBlock(digPos);
+                    if (!player.gameMode.destroyBlock(digPos) || level.getBlockState(digPos).is(state.getBlock())) {
+                        task.markFailed("denied: 自救挖掘失败");
+                        return true;
+                    }
                     task.putState(KEY_STAGE, stage + 1);
-                    task.putState(KEY_PROGRESS, 0.0F);
+                    task.putState(KEY_PROGRESS, new MiningProgress());
                     task.putState(KEY_WAIT_TICKS, 0);
                 } else {
                     int crackStage = Math.min(9, (int) (next * 10.0F));
                     level.destroyBlockProgress(player.getId(), digPos, crackStage);
-                    task.putState(KEY_PROGRESS, next);
                 }
                 return false;
             }
@@ -520,16 +526,7 @@ public final class SurvivalCapabilities {
 
     static void selectBestToolInHotbar(AngelFakePlayer player, BlockState state) {
         Inventory inv = player.getInventory();
-        int bestSlot = inv.getSelectedSlot();
-        float bestSpeed = inv.getItem(bestSlot).getDestroySpeed(state);
-        for (int i = 0; i < 9; i++) {
-            float speed = inv.getItem(i).getDestroySpeed(state);
-            if (speed > bestSpeed) {
-                bestSpeed = speed;
-                bestSlot = i;
-            }
-        }
-        inv.setSelectedSlot(bestSlot);
+        inv.setSelectedSlot(HandItemSwitcher.bestToolSlot(inv, state, inv.getSelectedSlot(), 9));
     }
 
     private static boolean isPassableCell(Level level, BlockPos pos) {

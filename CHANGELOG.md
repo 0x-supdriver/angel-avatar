@@ -21,6 +21,7 @@
 
 #### Navigation
 
+- Bridge building now requires crouching, backing up to the edge and aiming at the exposed side of the supporting block for three consecutive ticks. Avatars step onto the new block before planning the next segment, including gaps wider than the four-edit budget.
 - Avatars can take wider detours around fences, jump short gaps, climb ladders more reliably and plan a landing in water followed by a route ashore. Dry landings keep their fall limit.
 - Avatars try nearby pressure plates before opening fence gates manually and try to close wooden doors and gates they opened after passing through.
 - `move` and `sneak_move` try ordinary paths first. If no route is found and terrain edits are allowed, each plan can use up to four edits. A two-block-high opening counts as one edit. Building is limited by available materials. Automatic digging avoids nearby lights and decorations. Wandering and following never trigger this fallback.
@@ -54,6 +55,7 @@
 
 #### Tasks and primitive results
 
+- Removed the minimum mining speed for `mine`, automatic digging and emergency shelters. Tool selection prioritizes harvest eligibility, then speed. Successful `mine` results include `hardness` and `harvestable`. Harvest eligibility does not guarantee drops.
 - A targeted `attack` pauses `follow` and its timer. The same task resumes after combat unless stopped or replaced. Paused entries carry `suspended=true` in `runtime.running`.
 - **Breaking change**. Schedule delayed actions in the plugin. Remove `start_time`, `end_time` and `timeout_ticks` from tasks and arguments, even when set to zero. `queue`, `preempt`, primitive durations and cooldowns still apply.
 - `runtime` snapshots refresh when tasks or cooldowns change. Resolve `target_uuid` against `entities`. Read completed tasks from `task_finished` events. Removed `runtime.done` and `active_targets`.
@@ -82,6 +84,7 @@
 
 #### 寻路
 
+- 假人搭桥时潜行倒退到边缘，低头连续 3 tick 瞄准脚下支撑块的外侧面才放置。遇到超过 4 步预算的断桥，站稳在新桥面中心后再续算，等待期间停止预移动。
 - 扩大绕行栅栏的搜索范围，支持跳过短沟，减少爬梯时在梯脚反复折返。高台落水时可规划入水和上岸路线，干地落差限制保持不变。
 - 通过栅栏门时优先尝试踩附近的压力板，未开门再手动交互。穿过自己打开的木门或栅栏门后，假人会尝试回身关门。
 - `move` 和 `sneak_move` 优先走普通路线。允许修改地形且普通寻路无解时，每次规划最多改动 4 步，挖出两格高的通道算 1 步。搭桥和垫高受背包可用材料限制。自动挖掘避开附近光源和装饰，漫步、跟随不会触发。
@@ -115,6 +118,7 @@
 
 #### 任务与原语返回值
 
+- 移除 `mine`、自动破墙和自救挖掘的进度下限，修复徒手约 3.4 秒即可挖掉黑曜石的问题。优先选择符合采收要求的工具，再比较挖速。`mine` 成功时返回方块硬度 `hardness` 和采收资格 `harvestable`，采收资格不保证物品掉落。
 - `attack` 锁定目标时暂停 `follow` 和跟随计时，`runtime.running` 标记 `suspended=true`。攻击结束后沿用原任务和目标恢复跟随，已停止或被替换的任务不会恢复。
 - **破坏性变更**。延迟投递交给插件。任务和参数中需移除 `start_time`、`end_time`、`timeout_ticks`，即便传 0 也会被拒绝。保留 `queue`、`preempt`、原语自身的持续时间和冷却。
 - `runtime` 在任务或冷却变化时同步，通过 `target_uuid` 关联 `entities`。移除 `runtime.done` 和 `active_targets`，完成记录改从 `task_finished` 事件读取。

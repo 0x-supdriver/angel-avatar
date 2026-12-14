@@ -42,6 +42,18 @@ final class TerrainFallback {
     private int finished = -1;
     private long deadline;
     private boolean jumped;
+    private BridgeStep bridge;
+    private boolean partial;
+    private boolean resuming;
+
+    boolean needsContinuation(Vec3 last, Vec3 target) {
+        return partial || last.distanceToSqr(target) > 1.5D;
+    }
+    boolean successfulCooldown() { return cooldown.failures == 0; }
+    boolean resuming() { return resuming; }
+    void resume() { resuming = true; }
+    void resumed() { resuming = false; }
+
     private BlockPos mining;
     private final WorldCapabilities.MineHandler mine = new WorldCapabilities.MineHandler();
 
@@ -87,6 +99,7 @@ final class TerrainFallback {
             Plan plan = pending.join();
             if (level == player.level() && start.equals(player.blockPosition()) && allowed(player)) {
                 steps = plan.steps();
+                partial = !plan.complete() && !steps.isEmpty();
                 finished = -1;
             }
             return steps.stream().map(Step::point).toList();
@@ -98,6 +111,8 @@ final class TerrainFallback {
 
     void discard() {
         steps = List.of();
+        bridge = null;
+        partial = false;
         finished = -1;
         deadline = 0;
     }
@@ -114,6 +129,7 @@ final class TerrainFallback {
 
     private boolean fail(AvatarRuntimeContext ctx, Task task, String reason) {
         cancel(ctx, task);
+        ctx.fakePlayer().setShiftKeyDown(false);
         task.markFailed(reason);
         return true;
     }
@@ -122,9 +138,14 @@ final class TerrainFallback {
     boolean tick(AvatarRuntimeContext ctx, Task task, int index) {
         var player = ctx.fakePlayer();
         if (!player.isAlive() || level != player.level() || !allowed(player)) return fail(ctx, task, "改地形权限或维度已变化");
-        if (deadline == 0) deadline = ctx.gameTime() + 200;
-        if (ctx.gameTime() >= deadline) return fail(ctx, task, "越障动作超时");
+        // 徒手挖两块石头约需 300 tick，两块深板岩约需 600 tick。超时不能反过来加速挖掘。
         Step step = steps.get(index);
+        if (deadline == 0) deadline = ctx.gameTime() + switch (step.action()) {
+            case DIG_BOTH -> 680;
+            case DIG_HEAD, DIG_FEET -> 380;
+            default -> 200;
+        };
+        if (ctx.gameTime() >= deadline) return fail(ctx, task, "越障动作超时");
         BlockPos to = BlockPos.containing(step.point());
         BlockPos from = index == 0 ? start : BlockPos.containing(steps.get(index - 1).point());
         if (!task.terrainStep()) {
@@ -135,31 +156,36 @@ final class TerrainFallback {
             }
             for (var running : ctx.capabilitySet().runtime().currentTasks()) {
                 if (ctx.capabilitySet().registry().findById(running.capabilityId())
-                        .map(c -> c.channel() == CapabilityChannel.HAND).orElse(false)) return false;
+                        .map(c -> c.channel() == CapabilityChannel.HAND || c.channel() == CapabilityChannel.HEAD).orElse(false)) return false;
             }
             task.setTerrainStep(true);
         }
         player.setSprinting(false);
         player.setDeltaMovement(0, player.getDeltaMovement().y, 0);
         if (!level.isLoaded(to) || !GameInteractionHelper.isWithinBlockReach(player, to)
-                || Math.hypot(player.getX() - from.getX() - 0.5, player.getZ() - from.getZ() - 0.5) > 0.45)
+                || (step.action() != Action.BRIDGE && Math.hypot(player.getX() - from.getX() - 0.5, player.getZ() - from.getZ() - 0.5) > 0.45))
             return fail(ctx, task, "越障位置不可达");
 
-        if (step.action() == Action.PILLAR || step.action() == Action.BRIDGE) {
+        if (step.action() == Action.BRIDGE) {
+            if (!enabled(ctx, WorldCapabilities.PLACE)) return fail(ctx, task, "放置能力已禁用");
+            if (bridge == null) bridge = new BridgeStep(from, to);
+            var result = bridge.tick(player);
+            if (result == BridgeStep.Result.WAIT) return false;
+            if (result == BridgeStep.Result.FAILED) return fail(ctx, task, "搭桥支撑、站位或材料已失效");
+            bridge = null;
+        } else if (step.action() == Action.PILLAR) {
             BlockPos support = to.below();
             if (!enabled(ctx, WorldCapabilities.PLACE) || !level.getBlockState(support).isAir())
                 return fail(ctx, task, "越障放置点已失效");
-            if (step.action() == Action.PILLAR) {
-                if (!jumped) {
-                    if (!level.getBlockState(to.above()).isAir()) return fail(ctx, task, "垫高净空不足");
-                    player.setShiftKeyDown(false);
-                    player.setDeltaMovement(0, 0.42, 0);
-                    player.setOnGround(false);
-                    jumped = true;
-                    return false;
-                }
-                if (player.getY() < support.getY() + 1.02) return false;
+            if (!jumped) {
+                if (!level.getBlockState(to.above()).isAir()) return fail(ctx, task, "垫高净空不足");
+                player.setShiftKeyDown(false);
+                player.setDeltaMovement(0, 0.42, 0);
+                player.setOnGround(false);
+                jumped = true;
+                return false;
             }
+            if (player.getY() < support.getY() + 1.02) return false;
             if (!RealisticBlockHelper.placeBlockRealistically(player, support, LocomotionCapabilities::isLowValueBlockItem)
                     || level.getBlockState(support).isAir()) return fail(ctx, task, "越障方块放置失败");
         } else {
