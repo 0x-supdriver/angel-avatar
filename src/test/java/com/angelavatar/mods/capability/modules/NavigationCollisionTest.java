@@ -11,6 +11,92 @@ class NavigationCollisionTest {
     private static final AABB PLAYER = new AABB(0.1, 0, 0.2, 0.7, 1.8, 0.8);
     private static final AABB STEP = new AABB(1, 0, 0, 2, 1, 1);
 
+    private static LocalAStarPathfinder.VoxelGrid heightSnapshot(boolean ladder, boolean cliff) {
+        byte[] cells = new byte[21 * 11 * 21];
+        var grid = new LocalAStarPathfinder.VoxelGrid(-10, -5, -10, 21, 11, 21, cells);
+        for (int x = -10; x <= 10; x++) {
+            for (int z = -10; z <= 10; z++) {
+                if (cliff && x > 0) continue;
+                for (int y = -5; y < 0; y++) {
+                    cells[grid.indexOf(x, y, z)] = LocalAStarPathfinder.CELL_SOLID;
+                }
+            }
+        }
+        if (ladder) {
+            for (int y = 0; y <= 5; y++) {
+                cells[grid.indexOf(0, y, 0)] = LocalAStarPathfinder.CELL_CLIMBABLE;
+            }
+        }
+        return grid;
+    }
+
+    @Test
+    void flatGroundKeepsSnapshotWithoutReadingMoreCells() {
+        var flat = heightSnapshot(false, false);
+        assertSame(flat, LocalAStarPathfinder.expandHeight(flat, 0, 0, 0, -64, 319,
+                (x, y, z) -> fail("平地无需补采")));
+    }
+
+    @Test
+    void ladderExtendsOnlyLocalSquareAndIncludesHeadroom() {
+        var grid = LocalAStarPathfinder.expandHeight(heightSnapshot(true, false), 0, 0, 0, -64, 319,
+                (x, y, z) -> {
+                    assertTrue(Math.abs(x) <= 8 && Math.abs(z) <= 8);
+                    assertTrue(y >= -8 && y <= 9 && Math.abs(y) > 5);
+                    return x == 0 && z == 0 && y > 0 && y <= 8
+                            ? LocalAStarPathfinder.CELL_CLIMBABLE : LocalAStarPathfinder.CELL_OPEN;
+                });
+        assertEquals(LocalAStarPathfinder.CELL_CLIMBABLE, grid.get(0, 5, 0));
+        assertTrue(grid.isStandable(0, 8, 0));
+        assertTrue(grid.isPassable(-8, 9, 8));
+        assertFalse(grid.isPassable(9, 6, 0));
+        assertFalse(grid.isPassable(0, -6, -9));
+        assertTrue(grid.isPassable(9, 5, 0));
+    }
+
+    @Test
+    void sixBlockLadderNeedsTheExtraHeadroomToCross() {
+        // 05 关剖面：脚部 Y65，铜墙顶面 Y71，初始快照恰好缺少 Y72。
+        byte[] cells = new byte[10 * 12];
+        var grid = new LocalAStarPathfinder.VoxelGrid(0, 60, 0, 10, 12, 1, cells);
+        for (int x = 0; x < 10; x++) {
+            for (int y = 60; y <= 64; y++) {
+                cells[grid.indexOf(x, y, 0)] = LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        for (int y = 65; y < 71; y++) {
+            cells[grid.indexOf(2, y, 0)] = LocalAStarPathfinder.CELL_CLIMBABLE;
+            cells[grid.indexOf(3, y, 0)] = LocalAStarPathfinder.CELL_SOLID;
+            cells[grid.indexOf(4, y, 0)] = LocalAStarPathfinder.CELL_CLIMBABLE;
+        }
+        var initial = LocalAStarPathfinder.findGridPathBounded(grid, 1, 65, 0, 9, 65, 0, 3, false, 2500);
+        assertTrue(initial.stream().noneMatch(p -> p.x() >= 3));
+        var expanded = LocalAStarPathfinder.expandHeight(grid, 2, 65, 0, -64, 319,
+                (x, y, z) -> y < 60 ? LocalAStarPathfinder.CELL_SOLID : LocalAStarPathfinder.CELL_OPEN);
+        var path = LocalAStarPathfinder.findGridPathBounded(expanded, 2, 65, 0, 9, 65, 0, 3, false, 2500);
+        assertTrue(path.contains(new LocalAStarPathfinder.GridPoint(3, 71, 0)));
+        assertTrue(path.getLast().x() >= 8);
+    }
+
+    @Test
+    void cliffExtendsDownToEightBlocks() {
+        var grid = LocalAStarPathfinder.expandHeight(heightSnapshot(false, true), 0, 0, 0, -64, 319,
+                (x, y, z) -> y == -8 ? LocalAStarPathfinder.CELL_WATER : LocalAStarPathfinder.CELL_OPEN);
+        assertEquals(LocalAStarPathfinder.CELL_WATER, grid.get(1, -8, 0));
+        assertFalse(grid.inBounds(1, -9, 0));
+    }
+
+    @Test
+    void heightExpansionRespectsWorldLimits() {
+        var grid = LocalAStarPathfinder.expandHeight(heightSnapshot(true, true), 0, 0, 0, -6, 7,
+                (x, y, z) -> {
+                    assertTrue(y >= -6 && y <= 7);
+                    return LocalAStarPathfinder.CELL_OPEN;
+                });
+        assertEquals(-6, grid.minY);
+        assertTrue(grid.inBounds(0, 7, 0));
+    }
+
     private static List<LocalAStarPathfinder.GridPoint> dropIntoPool(byte fill) {
         // 高台脚底 y=7，池面格 y=2，落差 5 格；池底 y=0，对岸脚底 y=3。
         byte[] cells = new byte[8 * 11];

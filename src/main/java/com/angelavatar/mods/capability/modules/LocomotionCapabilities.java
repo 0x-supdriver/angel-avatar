@@ -180,6 +180,7 @@ public final class LocomotionCapabilities {
         private static final String KEY_NEXT_LOOKAHEAD = "move_next_lookahead";
         private static final String KEY_NEXT_REPAIR = "move_next_repair";
         private static final String KEY_REPLAN_COUNT = "move_replan_count";
+        private static final String KEY_HEIGHTS = "move_height_retry";
         private static final String KEY_GATES = "move_gates";
         private static final String KEY_STEP_UP_POS = "move_step_up_pos";
 
@@ -222,6 +223,7 @@ public final class LocomotionCapabilities {
                 prevFuture.cancel(true);
             }
             task.clearFailure();
+            task.putState(KEY_HEIGHTS, new LocalAStarPathfinder.HeightRetry());
             task.putState(KEY_GATES, new GatePassage());
             task.putState(KEY_TARGET, target);
             task.putState(KEY_FUZZY, fuzzy);
@@ -251,7 +253,7 @@ public final class LocomotionCapabilities {
                 if (forceSneak) {
                     player.setShiftKeyDown(true);
                 }
-                startAsyncPathfind(player, target, task);
+                startAsyncPathfind(player, target, task, false);
             }
             String modeLabel = forceSneak ? "潜行" : (sprint ? "疾跑" : "步行");
             if (fuzzy) {
@@ -362,7 +364,7 @@ public final class LocomotionCapabilities {
                         task.putState(KEY_WAYPOINT_IDX,
                                 LocalAStarPathfinder.resumeIndex(computed, player));
                     } else if (wasLocal) {
-                        startAsyncPathfind(player, target, task);
+                        startAsyncPathfind(player, target, task, true);
                     } else {
                         task.putState(KEY_WAYPOINTS, null);
                         task.putState(KEY_WAYPOINT_IDX, 0);
@@ -403,11 +405,11 @@ public final class LocomotionCapabilities {
                 }
                 task.putState(KEY_WAYPOINT_IDX, idx);
                 // 长路线只拿到了快照内的部分路径。用当前位置续算，避免直走到下一面墙才重算。
-                if (idx == waypoints.size() && player.onGround()
+                if (idx == waypoints.size() && (player.onGround() || player.onClimbable())
                         && waypoints.getLast().distanceToSqr(target) > 4.0D
                         && task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class) == null) {
                     task.putState(KEY_WAYPOINTS, null);
-                    startAsyncPathfind(player, target, task);
+                    startAsyncPathfind(player, target, task, true);
                 }
                 if (idx < waypoints.size()) {
                     stepTarget = waypoints.get(idx);
@@ -537,7 +539,7 @@ public final class LocomotionCapabilities {
                 int replans = Optional.ofNullable(task.getState(KEY_REPLAN_COUNT, Integer.class)).orElse(0);
                 if (stuck == 12 && replans < 2 && task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class) == null) {
                     task.putState(KEY_REPLAN_COUNT, replans + 1);
-                    startAsyncPathfind(player, target, task);
+                    startAsyncPathfind(player, target, task, true);
                 }
                 if (stuck >= MAX_STUCK_TICKS) {
                     var pending = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
@@ -589,14 +591,15 @@ public final class LocomotionCapabilities {
             return RealisticBlockHelper.placeBlockRealistically(player, pos, MoveHandler::isLowValueBlockItem);
         }
 
-        private static void startAsyncPathfind(AngelFakePlayer player, Vec3 target, Task task) {
+        private static void startAsyncPathfind(AngelFakePlayer player, Vec3 target, Task task, boolean retry) {
             int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player)
                     + com.angelavatar.mods.config.AvatarConfig.behavior.maxDropBonus());
             boolean allowBridge = com.angelavatar.mods.config.AvatarConfig.behavior.allowWorldModify()
                     && findLowValueBlockSlot(player) >= 0;
             var goal = resolvePathfindGoal(player.level(), target);
             task.putState(KEY_PATH_FUTURE,
-                    LocalAStarPathfinder.findPathAsync(player, goal, maxDrop, allowBridge));
+                    LocalAStarPathfinder.findPathAsync(player, goal, maxDrop, allowBridge,
+                            task.getState(KEY_HEIGHTS, LocalAStarPathfinder.HeightRetry.class), retry));
         }
 
         @Override

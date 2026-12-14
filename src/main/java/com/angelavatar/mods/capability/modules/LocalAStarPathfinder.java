@@ -265,7 +265,11 @@ public final class LocalAStarPathfinder {
     public static CompletableFuture<List<Vec3>> findPathAsync(
             Level level, BlockPos start, BlockPos goal, int maxSafeDrop, boolean allowBridge
     ) {
-        VoxelGrid grid = captureSnapshot(level, start, goal);
+        return search(captureSnapshot(level, start, goal), start, goal, maxSafeDrop, allowBridge);
+    }
+
+    private static CompletableFuture<List<Vec3>> search(VoxelGrid grid, BlockPos start, BlockPos goal,
+                                                         int maxSafeDrop, boolean allowBridge) {
         int safeDrop = Math.max(1, maxSafeDrop);
         int sx = start.getX(), sy = start.getY(), sz = start.getZ();
         int gx = goal.getX(), gy = goal.getY(), gz = goal.getZ();
@@ -275,15 +279,97 @@ public final class LocalAStarPathfinder {
         );
     }
 
+    private static final int LOCAL_HEIGHT_RADIUS = 8;
+
+    // 只看原快照。相邻格之间有至少四格落差时视为陡坎，避免平地失败也额外读世界。
+    private static boolean needsHeight(VoxelGrid grid, int minX, int maxX, int minZ, int maxZ, int sy) {
+        for (int z = minZ; z <= maxZ; z++) {
+            for (int x = minX; x <= maxX; x++) {
+                for (int y = grid.minY; y < grid.minY + grid.sizeY; y++) {
+                    if (grid.get(x, y, z) == CELL_CLIMBABLE) return true;
+                    if (Math.abs(y - sy) > 1 || !grid.isStandable(x, y, z)) continue;
+                    for (int[] dir : CARDINALS) {
+                        int nx = x + dir[0], nz = z + dir[1];
+                        if (nx < minX || nx > maxX || nz < minZ || nz > maxZ) continue;
+                        int depth = 0;
+                        while (depth < 4 && grid.get(nx, y - depth - 1, nz) == CELL_OPEN) depth++;
+                        if (depth == 4 && grid.isPassable(nx, y, nz)) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    static VoxelGrid expandHeight(VoxelGrid grid, int sx, int sy, int sz,
+                                  int worldMinY, int worldMaxY, Cells reader) {
+        int minX = Math.max(grid.minX, sx - LOCAL_HEIGHT_RADIUS);
+        int maxX = Math.min(grid.minX + grid.sizeX - 1, sx + LOCAL_HEIGHT_RADIUS);
+        int minZ = Math.max(grid.minZ, sz - LOCAL_HEIGHT_RADIUS);
+        int maxZ = Math.min(grid.minZ + grid.sizeZ - 1, sz + LOCAL_HEIGHT_RADIUS);
+        int oldTop = grid.minY + grid.sizeY - 1;
+        int top = Math.max(oldTop, Math.min(worldMaxY, sy + LOCAL_HEIGHT_RADIUS + 1));
+        int bottom = Math.min(grid.minY, Math.max(worldMinY, sy - LOCAL_HEIGHT_RADIUS));
+        // 不裁掉原快照中的远端目标。总高度仍受原有上限约束，优先保留上方净空。
+        top = Math.min(top, grid.minY + MAX_VERTICAL_SPAN - 1);
+        bottom = Math.max(bottom, top - MAX_VERTICAL_SPAN + 1);
+        if (bottom == grid.minY && top == oldTop) return grid;
+        if (!needsHeight(grid, minX, maxX, minZ, maxZ, sy)) return grid;
+
+        int layer = grid.sizeX * grid.sizeZ;
+        byte[] cells = new byte[layer * (top - bottom + 1)];
+        // 外围未采样区域既不可通行，也不能作为支撑面。
+        Arrays.fill(cells, CELL_BARRIER);
+        System.arraycopy(grid.cells, 0, cells, (grid.minY - bottom) * layer, grid.cells.length);
+        VoxelGrid result = new VoxelGrid(grid.minX, bottom, grid.minZ, grid.sizeX,
+                top - bottom + 1, grid.sizeZ, cells);
+        for (int y = bottom; y <= top; y++) {
+            if (y >= grid.minY && y <= oldTop) continue;
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int x = minX; x <= maxX; x++) {
+                    cells[result.indexOf(x, y, z)] = reader.get(x, y, z);
+                }
+            }
+        }
+        return result;
+    }
+
+    // 每个移动任务各自记录失败地点，同一处卡住时不反复补采。
+    static final class HeightRetry {
+        private BlockPos lastExpansion;
+
+        private VoxelGrid expand(Level level, BlockPos start, VoxelGrid grid) {
+            if (lastExpansion != null && lastExpansion.distSqr(start) < 16) return grid;
+            VoxelGrid expanded = expandHeight(grid, start.getX(), start.getY(), start.getZ(),
+                    level.getMinY(), level.getMaxY() + 2, liveCells(level));
+            if (expanded != grid) lastExpansion = start.immutable();
+            return expanded;
+        }
+
+        private CompletableFuture<List<Vec3>> plan(net.minecraft.server.level.ServerLevel level,
+                BlockPos start, BlockPos goal, int maxDrop, boolean bridge, boolean retry) {
+            VoxelGrid grid = captureSnapshot(level, start, goal);
+            if (retry) return search(expand(level, start, grid), start, goal, maxDrop, bridge);
+            // 首次搜索无路才回到主线程补读；异步搜索不访问世界。
+            return search(grid, start, goal, maxDrop, bridge).thenComposeAsync(path -> {
+                if (!path.isEmpty()) return CompletableFuture.completedFuture(path);
+                VoxelGrid expanded = expand(level, start, grid);
+                return expanded == grid ? CompletableFuture.completedFuture(path)
+                        : search(expanded, start, goal, maxDrop, bridge);
+            }, level.getServer());
+        }
+    }
+
     // 玩家中心可以落在栅栏所在格的空隙中。先在主线程按真实碰撞箱找同侧出口，
     // 避免 A* 从不可通行格中心直接穿到栅栏另一侧。
     static CompletableFuture<List<Vec3>> findPathAsync(
-            AngelFakePlayer player, BlockPos goal, int maxDrop, boolean allowBridge
+            AngelFakePlayer player, BlockPos goal, int maxDrop, boolean allowBridge,
+            HeightRetry heights, boolean retry
     ) {
-        Level level = player.level();
+        var level = player.level();
         BlockPos start = player.blockPosition();
         if (classify(level, start) != CELL_BARRIER) {
-            return findPathAsync(level, start, goal, maxDrop, allowBridge);
+            return heights.plan(level, start, goal, maxDrop, allowBridge, retry);
         }
         BlockPos exit = null;
         double best = Double.POSITIVE_INFINITY;
@@ -301,7 +387,7 @@ public final class LocalAStarPathfinder {
         }
         if (exit == null) return CompletableFuture.completedFuture(List.of());
         Vec3 first = Vec3.atBottomCenterOf(exit);
-        return findPathAsync(level, exit, goal, maxDrop, allowBridge).thenApply(path -> {
+        return heights.plan(level, exit, goal, maxDrop, allowBridge, retry).thenApply(path -> {
             List<Vec3> result = new ArrayList<>(path.size() + 1);
             result.add(first);
             result.addAll(path);
@@ -472,7 +558,7 @@ public final class LocalAStarPathfinder {
     }
 
     @FunctionalInterface
-    private interface Cells {
+    interface Cells {
         byte get(int x, int y, int z);
     }
 
@@ -1089,6 +1175,7 @@ public final class LocalAStarPathfinder {
         private Vec3 lastCheckPos;
         private long lastCheckTick = 0L;
         private boolean stuck = false;
+        private final HeightRetry heights = new HeightRetry();
         private final GatePassage gates = new GatePassage();
 
         public void stepTowards(com.angelavatar.mods.entity.AngelFakePlayer player,
@@ -1123,7 +1210,7 @@ public final class LocalAStarPathfinder {
                         this.wpIdx = resumeIndex(computed, player);
                     } else if (wasLocal) {
                         // 局部拼接或尾部续接无解，立刻按需退化为全图重算（不跳过本 tick 移动）
-                        pendingFuture = findPathAsync(player, goal, maxDrop, false);
+                        pendingFuture = findPathAsync(player, goal, maxDrop, false, heights, true);
                     } else {
                         // 全图重算也无解，清空过期旧路点，防止反复围绕已阻断路径死循环
                         this.waypoints = List.of();
@@ -1179,7 +1266,7 @@ public final class LocalAStarPathfinder {
                                 player.level(), player.blockPosition(), waypoints, wpIdx, goal, maxDrop, false);
                     } else {
                         pendingIsLocalPatch = false;
-                        pendingFuture = findPathAsync(player, goal, maxDrop, false);
+                        pendingFuture = findPathAsync(player, goal, maxDrop, false, heights, stuck && goalShiftSq < 1.0D);
                     }
                 }
             }
@@ -1198,6 +1285,12 @@ public final class LocalAStarPathfinder {
                 }
                 if (wpIdx < waypoints.size()) {
                     stepTarget = waypoints.get(wpIdx);
+                } else if (pendingFuture == null && goal.equals(lastGoalPos)
+                        && waypoints.getLast().distanceToSqr(targetPos) > 4.0D) {
+                    waypoints = List.of();
+                    wpIdx = 0;
+                    pendingIsLocalPatch = false;
+                    pendingFuture = findPathAsync(player, goal, maxDrop, false, heights, true);
                 }
             } else if (!needPath) {
                 waypoints = List.of();
@@ -1215,6 +1308,7 @@ public final class LocalAStarPathfinder {
         }
 
         public void cancel() {
+            heights.lastExpansion = null;
             gates.clear();
             if (pendingFuture != null && !pendingFuture.isDone()) {
                 pendingFuture.cancel(true);
