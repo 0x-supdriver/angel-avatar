@@ -12,7 +12,8 @@ class NavigationCollisionTest {
     @Test
     void longStraightRouteIncludesOffsetGates() {
         // 起终点同轴相距 25 格，前后两墙分别要求先向负方向、再向正方向绕行。
-        int pad = LocalAStarPathfinder.detourPadding(0, 25);
+        int pad = LocalAStarPathfinder.HORIZONTAL_PADDING;
+        assertEquals(16, pad);
         int width = 2 * pad + 1;
         byte[] cells = new byte[26 * width * 5];
         var grid = new LocalAStarPathfinder.VoxelGrid(0, 0, -pad, 26, 5, width, cells);
