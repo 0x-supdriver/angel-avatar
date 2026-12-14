@@ -352,7 +352,7 @@ public final class LocomotionCapabilities {
                     if (computed != null && !computed.isEmpty()) {
                         task.putState(KEY_WAYPOINTS, computed);
                         task.putState(KEY_WAYPOINT_IDX,
-                                LocalAStarPathfinder.findResumeWaypointIndex(computed, player.position()));
+                                LocalAStarPathfinder.resumeIndex(computed, player));
                     } else if (wasLocal) {
                         startAsyncPathfind(player, target, task);
                     } else {
@@ -385,7 +385,7 @@ public final class LocomotionCapabilities {
                             advanceRadius = 0.35D;
                         }
                     }
-                    if (wpDist <= advanceRadius && Math.abs(wp.y - player.getY()) <= 1.2D) {
+                    if (LocalAStarPathfinder.reachedWaypoint(wpDist, advanceRadius, wp.y - player.getY())) {
                         idx++;
                     } else {
                         break;
@@ -436,7 +436,7 @@ public final class LocomotionCapabilities {
                 // 若 A* 路点需要搭桥（脚下悬空）或原地垫脚上升，自动消耗低价值方块（石头/泥土/圆石/木板等）
                 var wpBlock = net.minecraft.core.BlockPos.containing(stepTarget.x, stepTarget.y, stepTarget.z);
                 double hDist = Math.hypot(stepTarget.x - player.getX(), stepTarget.z - player.getZ());
-                if (stepTarget.y >= player.getY() + 0.85D && hDist <= 0.85D && player.onGround()
+                if (wpBlock.below().equals(player.blockPosition()) && hDist <= 0.35D && player.onGround()
                         && player.level().getBlockState(player.blockPosition().above(2)).canBeReplaced()) {
                     var feet = player.blockPosition();
                     if (findLowValueBlockSlot(player) >= 0) {
@@ -558,7 +558,7 @@ public final class LocomotionCapabilities {
                     && findLowValueBlockSlot(player) >= 0;
             var goal = resolvePathfindGoal(player.level(), target);
             task.putState(KEY_PATH_FUTURE,
-                    LocalAStarPathfinder.findPathAsync(player.level(), player.blockPosition(), goal, maxDrop, allowBridge));
+                    LocalAStarPathfinder.findPathAsync(player, goal, maxDrop, allowBridge));
         }
 
         @Override
