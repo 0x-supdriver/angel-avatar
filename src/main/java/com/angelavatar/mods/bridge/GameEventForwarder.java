@@ -299,6 +299,15 @@ public final class GameEventForwarder {
     }
 
     @SubscribeEvent
+    public void onDimensionChanged(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (!(event.getEntity() instanceof AngelFakePlayer fake) || event.getFrom().equals(event.getTo())) return;
+        String from = TelemetryIds.of(event.getFrom().identifier());
+        String to = TelemetryIds.of(event.getTo().identifier());
+        BridgeManager.sendGameEvent(fake.getPlayerId(), new EventSignal(EventRegistry.DIMENSION_CHANGED,
+                from + ">" + to, () -> Map.of("from", from, "to", to)));
+    }
+
+    @SubscribeEvent
     public void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof AngelFakePlayer) {
             return;

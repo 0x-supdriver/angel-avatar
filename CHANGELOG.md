@@ -36,6 +36,8 @@
 - **Breaking change**. Replace `surroundings` with `entities` in state kinds and telemetry settings. Avatars send full lists every three ticks by default, including unchanged and empty lists. Use the targeted furnace action for status.
 - Entity snapshots now report UUIDs, channels, relative facing and velocity, and type-specific details such as item counts, equipment and targets. Damage events retain their compact format.
 - Slot reports skip temporary hand previews and resume on completion or cancellation. Disabled inventory reporting skips slot checks. Unchanged vitals reuse their previous sample.
+- `dimension_changed` reports the avatar’s previous and new dimensions. `structure_changed` groups entries and exits for generated structures spanning at least 32 blocks along either horizontal axis.
+- `environment_changed` estimates transitions between the surface and caves using skylight, depth and overhead terrain. Structure and terrain changes require two matching samples 10 ticks apart. Reconnecting or changing dimension resets the baseline.
 - `nearby_player_death` reports the location and cause of a real player’s death within 16 blocks in the same dimension. The avatar credited with the kill receives the position in `kill_player` only.
 - `ore_spotted` groups newly visible diamond, iron and gold ores from the existing sight rays. Each avatar reports a block position at most once per dimension in five minutes, even across reconnects.
 - Closing an editable avatar inventory now sends one `inventory_changed` event to that avatar if the player added or removed items. Rearranging stacks, returning items and changes by other viewers do not count. Configure the event in `events.yml`.
@@ -86,6 +88,8 @@
 - **破坏性变更**。状态类型和采集配置键从 `surroundings` 改为 `entities`。默认每 3 ticks 同步完整列表，静止和空列表也发送。移除周边熔炉扫描，保留定点操作。
 - 实体快照新增 UUID、通道、相对朝向、径向、切向和垂直速度，以及物品数量、装备、目标等分类信息。受伤事件保留精简格式。
 - 切物品时跳过临时预览槽位，落位或取消后恢复检查。全部装备采集关闭时跳过槽位检测。生命值未变时复用上次采样。
+- `dimension_changed` 上报假人跨越前后的维度。`structure_changed` 合并上报大型生成结构的进出，包围盒水平任一轴跨度至少 32 格。
+- `environment_changed` 根据天空光、深度和覆盖层推断假人进出矿洞。结构及环境变化需间隔 10 tick 的两次采样确认，重连或切换维度后重新建立基线。
 - 同维度 16 格内的真人死亡时，`nearby_player_death` 上报位置和死因。击杀方假人只收到补充了位置的 `kill_player`。
 - `ore_spotted` 复用视野射线，合并上报新看到的钻石矿、铁矿和金矿。每个假人在同一维度的同一方块坐标 5 分钟内最多上报一次，重连保留去重记录。
 - 玩家关闭假人背包时，若本人操作产生物品净增减，向该假人提交一条 `inventory_changed` 事件。仅整理槽位、原样放回或他人操作不触发。支持在 `events.yml` 中配置。

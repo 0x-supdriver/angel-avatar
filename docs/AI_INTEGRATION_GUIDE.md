@@ -265,6 +265,9 @@ AI 服务端通过 `type: "action"` 下发任务队列。**注意：payload 必�
 | `death` | 假人死亡 | `message` (本地化死亡消息) |
 | `join` | 真实玩家加入服务器 | `player_name` |
 | `leave` | 真实玩家离开服务器 | `player_name` |
+| `dimension_changed` | 假人切换维度 | `from`、`to` 为维度 ID |
+| `structure_changed` | 进入或离开大型生成结构 | `dim`、`entered[]`、`exited[]`，同一次进出合并处理 |
+| `environment_changed` | 假人在地表和地下之间切换 | `dim`、`from`、`to`，状态为 `surface` 或 `cave`，不代表发现特定结构 |
 | `nearby_player_death` | 同维度 16 格内真人死亡，击杀方假人仅收到 `kill_player` | `victim_name`, `victim_id`, `dim`, `x`, `y`, `z`, `message`, `damage_source` |
 | `ore_spotted` | 视野命中钻石矿、铁矿或金矿，每个假人同维度同坐标 5 分钟内只提醒一次 | `dim`、`ores[]`，每项含 `block` 及相对采样时假人脚下方块的 `dx`、`dy`、`dz`。按整条事件处理 |
 | `kill_player` | 假人击杀玩家或另一假人 | `dim`, `x`, `y`, `z`, `victim_name`, `victim_id`, `victim_is_avatar`, `message`, `damage_source`, 可选 `weapon` |
