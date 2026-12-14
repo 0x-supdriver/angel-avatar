@@ -3,6 +3,7 @@ package com.angelavatar.mods.capability.modules;
 import com.angelavatar.mods.entity.AngelFakePlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
@@ -26,6 +27,7 @@ final class GatePassage {
                 + (position.z - gate.getZ() - 0.5D) * crossing.getStepZ();
     }
     private int turningTicks;
+    private int plateTicks;
     private long retryAfter;
     private float travelYaw;
     private boolean turnBack;
@@ -83,7 +85,21 @@ final class GatePassage {
                 || !world.getBlockState(pos.above()).getCollisionShape(world, pos.above()).isEmpty()
                 || !GameInteractionHelper.isWithinBlockReach(player, pos)) {
             turningTicks = 0;
+            plateTicks = 0;
             return false;
+        }
+        // 只踩门边一步内的压力板。门已通电时上面的判断会直接放行，由红石自行关门。
+        if (plateTicks < 12) {
+            Vec3 plate = nearbyPlate(world, pos, player.position());
+            if (plate != null) {
+                plateTicks++;
+                if (plate.distanceToSqr(player.position()) > 0.04D) {
+                    GameInteractionHelper.stepTowards(player, plate, false);
+                } else {
+                    player.setDeltaMovement(0, player.getDeltaMovement().y, 0);
+                }
+                return true;
+            }
         }
         if (++turningTicks > 12) {
             turningTicks = 0;
@@ -107,6 +123,22 @@ final class GatePassage {
             retryAfter = world.getGameTime() + 60;
         }
         return true;
+    }
+
+    private static Vec3 nearbyPlate(Level world, BlockPos gate, Vec3 playerPos) {
+        Vec3 nearest = null;
+        double best = 1.1D * 1.1D;
+        for (Direction dir : Direction.Plane.HORIZONTAL) {
+            BlockPos pos = gate.relative(dir);
+            if (!world.isLoaded(pos) || !world.getBlockState(pos).is(BlockTags.PRESSURE_PLATES)) continue;
+            Vec3 center = Vec3.atBottomCenterOf(pos);
+            double distance = center.distanceToSqr(playerPos);
+            if (distance < best) {
+                best = distance;
+                nearest = center;
+            }
+        }
+        return nearest;
     }
 
     private static boolean stopAndFace(AngelFakePlayer player, BlockPos pos) {
@@ -138,6 +170,7 @@ final class GatePassage {
         entered = false;
         crossing = null;
         turningTicks = 0;
+        plateTicks = 0;
         retryAfter = 0;
     }
 }
