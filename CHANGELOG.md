@@ -9,6 +9,7 @@
 - Update the Minecraft server and clients together. The in-game configuration packet format has changed.
 - Set a unique `player_id` and a nonempty `astrbot_id` for each avatar. Bot IDs may repeat. Outbound connections still require a unique Bot URL and Bot ID pair.
 - **Mod → Bot** supports WS and WSS. Move the old `common.yml` Bot Token into each outbound avatar’s `astrbot_token` in `models.yml`. The global fallback has been removed.
+- **Terrain edits are enabled by default.** To prevent automatic digging, bridging and pillaring during movement, set `survival_reflex.allow_world_modify` to `false` in `behavior.yml` and check per-avatar overrides.
 
 #### WebSocket connections
 
@@ -20,14 +21,16 @@
 
 #### Navigation
 
-- Explicit movement now tries ordinary routes first. With `allow_world_modify` enabled, a blocked avatar may use up to four terrain edits per plan to bridge, pillar up or dig through natural blocks. Automatic digging avoids nearby lighting and decorations. Wandering and following do not trigger terrain edits.
+- Avatars can take wider detours around fences, jump short gaps, climb ladders more reliably and plan a landing in water followed by a route ashore. Dry landings keep their fall limit.
+- Avatars try nearby pressure plates before opening fence gates manually and try to close wooden doors and gates they opened after passing through.
+- `move` and `sneak_move` try ordinary paths first. If no route is found and terrain edits are allowed, each plan can use up to four edits. A two-block-high opening counts as one edit. Building is limited by available materials. Automatic digging avoids nearby lights and decorations. Wandering and following never trigger this fallback.
+- Terrain planning cools down for 80 ticks on success. Consecutive failures delay retries by 80, 160, 320 and then 600 ticks. Ordinary pathfinding remains available. Routine replanning preserves the current edit until it finishes or times out.
 - Local path retries now check the block beneath an eight-block descent so avatars can leave a ladder onto a deep staircase.
 - A* no longer treats unknown terrain below a snapshot or in unloaded chunks as solid ground. Routes through wooden doors and closed fence gates follow the opening axis, and avatars avoid opening doors when passing sideways.
 
 #### Avatar vision
 
 - Added a reusable server-side visibility check for entities, blocks and points. Each observation uses one absolute bearing clockwise from north, independent of head rotation. Horizontal field of view, 3D range and block occlusion apply at every elevation. When no task controls the view, the avatar turns smoothly toward the observation bearing while keeping its pitch. Visibility takes effect immediately and creates no task events.
-
 - `sight` samples the avatar’s view every 10 ticks and reports the latest `data.summary` every 20 ticks. The no-argument `sight` action requests an early report without shifting the schedule.
 - The summary describes nearby hazards, the block under the crosshair and visible points of interest in up to 100 characters. It uses relative directions and preserves modded block IDs. Adjust ray ranges, the number of fan columns and the entry limit (default 4) in `telemetry.yml` under `sight`.
 - Chat, damage and death events can include the latest local sample in `data.sight` without an extra state report. This sample may be newer than the plugin cache. An empty `sight` summary clears the cached view.
@@ -67,6 +70,7 @@
 - 游戏内配置同步包格式已变更，请同步更新 Minecraft 服务端和客户端。
 - 每个假人的 `player_id` 必须全服唯一，`astrbot_id` 必填、允许重复。正向连接仍要求 Bot URL 与 Bot ID 的组合唯一。
 - **Mod → Bot** 支持 WS 和 WSS。已取消全局 Bot Token 回退，原先依赖 `common.yml` 的假人需要在 `models.yml` 中分别填写 `astrbot_token`。
+- **默认允许修改地形。** 若不希望假人在移动时自动挖墙、搭桥或垫高，请将 `behavior.yml` 中的 `survival_reflex.allow_world_modify` 设为 `false`，并检查单个假人的覆盖配置。
 
 #### WebSocket 连接
 
@@ -78,14 +82,16 @@
 
 #### 寻路
 
-- `move` 和 `sneak_move` 优先走普通路线。允许修改地形时，无路可走才尝试搭桥、垫高或挖穿自然材料，每次规划最多 4 步改地形。自动挖掘避开附近光源和装饰，漫步、跟随不会触发。
+- 扩大绕行栅栏的搜索范围，支持跳过短沟，减少爬梯时在梯脚反复折返。高台落水时可规划入水和上岸路线，干地落差限制保持不变。
+- 通过栅栏门时优先尝试踩附近的压力板，未开门再手动交互。穿过自己打开的木门或栅栏门后，假人会尝试回身关门。
+- `move` 和 `sneak_move` 优先走普通路线。允许修改地形且普通寻路无解时，每次规划最多改动 4 步，挖出两格高的通道算 1 步。搭桥和垫高受背包可用材料限制。自动挖掘避开附近光源和装饰，漫步、跟随不会触发。
+- 改地形规划成功后冷却 80 tick，连续失败时重试间隔依次为 80、160、320、600 tick。普通寻路不受此冷却限制，常规重算会保留正在执行的改地形步骤，直到完成或超时。
 - 局部重算时补采向下第八格的脚下支撑，修复假人无法沿梯子下到深坑第一阶的问题。
 - A* 不再把快照下方和未加载区块当作可站立的地面。假人沿门洞方向穿过木门和关闭的栅栏门，侧向经过时不再主动开门。
 
 #### 假人视觉
 
 - 新增可复用的服务端可见性判定，支持实体、方块和空间坐标。每次观察指定一个独立于头部朝向的绝对方位角，从正北 0° 顺时针计量。取消俯仰限制，保留水平视场角、三维视距和方块遮挡。视锥立即生效。没有任务占用视角时，假人保持俯仰角，平滑转向观察方位。自动转向不产生任务事件。
-
 - 新增第一人称方块感知 `sight`，每 10 tick 采样，每 20 tick 通过 `data.summary` 上报最新短句。无参 `sight` 原语可提前上报，原定周期不变。
 - 视野短句优先描述脚边危险、准星方块和可见设施，以相对方位描述位置，保留模组方块注册名，最多 100 字。可在 `telemetry.yml` 的 `sight` 下调整射程、扇面列数和保留条数（默认 4 条）。
 - 聊天、受伤和死亡事件可通过 `data.sight` 携带最新本地样本，不额外发送状态帧。该样本可能比插件缓存更新。收到空的 `sight` 短句时，插件应清除视野缓存。
