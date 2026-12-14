@@ -8,6 +8,9 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
@@ -32,8 +35,20 @@ final class GatePassage {
     private float travelYaw;
     private boolean turnBack;
 
+    static boolean woodenDoor(BlockState state) {
+        return state.is(BlockTags.WOODEN_DOORS) && state.getBlock() instanceof DoorBlock door
+                && door.type().canOpenByHand();
+    }
+
+    static boolean hasUpperHalf(Level world, BlockPos pos, BlockState lower) {
+        BlockState upper = world.getBlockState(pos.above());
+        return lower.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER
+                && upper.is(lower.getBlock()) && upper.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER;
+    }
+
     boolean mustFinishCrossing(Vec3 target) {
-        return gate != null && crossingProgress(target) > 0;
+        return gate != null && crossingProgress(target) > 0
+                && (!woodenDoor(opened) || !new AABB(gate).inflate(0.3D, 0, 0.3D).contains(target));
     }
 
     // 返回 true 表示本 tick 停步转身，调用方暂缓到达判定和卡死计时。
@@ -54,7 +69,7 @@ final class GatePassage {
         if (player.getBoundingBox().intersects(doorway)) {
             entered = true;
             // 栅栏门允许人在门格内关门。中心越过门板后即可回身，不等碰撞箱离开整格。
-            if (crossingProgress(player.position()) <= 0) return false;
+            if (woodenDoor(opened) || crossingProgress(player.position()) <= 0) return false;
         }
         if (!entered) return false;
         if (turningTicks == 0) travelYaw = player.getYRot();
@@ -80,9 +95,11 @@ final class GatePassage {
         BlockPos pos = BlockPos.containing(player.position().add(offset.scale(Math.min(1, 1.1D / distance))));
         Level world = player.level();
         BlockState state = world.getBlockState(pos);
-        if (!(state.getBlock() instanceof FenceGateBlock) || state.getValue(FenceGateBlock.OPEN)
-                || state.getValue(FenceGateBlock.POWERED)
-                || !world.getBlockState(pos.above()).getCollisionShape(world, pos.above()).isEmpty()
+        boolean door = woodenDoor(state);
+        if ((!door && !(state.getBlock() instanceof FenceGateBlock)) || state.getValue(BlockStateProperties.OPEN)
+                || state.getValue(BlockStateProperties.POWERED)
+                || (door ? !hasUpperHalf(world, pos, state)
+                         : !world.getBlockState(pos.above()).getCollisionShape(world, pos.above()).isEmpty())
                 || !GameInteractionHelper.isWithinBlockReach(player, pos)) {
             turningTicks = 0;
             plateTicks = 0;
@@ -110,12 +127,12 @@ final class GatePassage {
         turningTicks = 0;
         useGate(player, pos);
         BlockState result = world.getBlockState(pos);
-        if (result.is(state.getBlock()) && result.getValue(FenceGateBlock.OPEN)
-                && !result.getValue(FenceGateBlock.POWERED)) {
+        if (result.is(state.getBlock()) && result.getValue(BlockStateProperties.OPEN)
+                && !result.getValue(BlockStateProperties.POWERED)) {
             gate = pos;
             level = world;
             opened = result;
-            crossing = state.getValue(FenceGateBlock.FACING);
+            crossing = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
             if (crossingProgress(player.position()) > 0) crossing = crossing.getOpposite();
             entered = player.getBoundingBox().intersects(new AABB(pos));
         } else {
@@ -141,17 +158,28 @@ final class GatePassage {
         return nearest;
     }
 
+    // 打开后木门贴在侧边，瞄准上半扇的实际形状，避免朝空门洞点击。
+    private static Vec3 aimPoint(Level world, BlockPos pos) {
+        BlockState state = world.getBlockState(pos);
+        if (!woodenDoor(state)) return Vec3.atCenterOf(pos);
+        return state.getShape(world, pos).bounds().getCenter().add(pos.getX(), pos.getY() + 1, pos.getZ());
+    }
+
     private static boolean stopAndFace(AngelFakePlayer player, BlockPos pos) {
         player.setSprinting(false);
         player.setDeltaMovement(0, player.getDeltaMovement().y, 0);
-        float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), Vec3.atCenterOf(pos));
+        float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), aimPoint(player.level(), pos));
         return GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 36, 30);
     }
 
     private static void useGate(AngelFakePlayer player, BlockPos pos) {
-        var hit = player.level().clip(new ClipContext(player.getEyePosition(), Vec3.atCenterOf(pos),
+        var hit = player.level().clip(new ClipContext(player.getEyePosition(), aimPoint(player.level(), pos),
                 ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-        if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)) return;
+        if (hit.getType() != HitResult.Type.BLOCK) return;
+        BlockState state = player.level().getBlockState(pos);
+        if (woodenDoor(state)) {
+            if (!hasUpperHalf(player.level(), pos, state) || !hit.getBlockPos().equals(pos.above())) return;
+        } else if (!hit.getBlockPos().equals(pos)) return;
         boolean sneak = player.isShiftKeyDown();
         try {
             player.setShiftKeyDown(false);

@@ -38,6 +38,11 @@ public final class LocalAStarPathfinder {
 
     // 关着的栅栏门仅可作为脚部路点，不能充当支撑、头部净空或斜向切角空间。
     public static final byte CELL_GATE = 5;
+    private static final byte CELL_DOOR_HEAD = 6;
+
+    private static boolean headClear(byte feet, byte head) {
+        return !blocked(head) || (feet == CELL_GATE && head == CELL_DOOR_HEAD);
+    }
 
     private static boolean blocked(byte cell) {
         return cell != CELL_OPEN && cell != CELL_CLIMBABLE;
@@ -134,7 +139,7 @@ public final class LocalAStarPathfinder {
 
         public boolean isStandable(int x, int y, int z) {
             byte feet = get(x, y, z);
-            if (!isPassable(x, y + 1, z)) {
+            if (!headClear(feet, get(x, y + 1, z))) {
                 return false;
             }
             if (feet == CELL_CLIMBABLE) {
@@ -519,7 +524,7 @@ public final class LocalAStarPathfinder {
         }
         byte feet = classify(level, to);
         byte head = classify(level, to.above());
-        if ((blocked(feet) && feet != CELL_GATE) || blocked(head)) {
+        if ((blocked(feet) && feet != CELL_GATE) || !headClear(feet, head)) {
             return false;
         }
         int dx = to.getX() - from.getX();
@@ -686,6 +691,11 @@ public final class LocalAStarPathfinder {
         }
         if (state.is(BlockTags.CLIMBABLE)) {
             return CELL_CLIMBABLE;
+        }
+        if (GatePassage.woodenDoor(state)) {
+            if (state.getValue(net.minecraft.world.level.block.DoorBlock.HALF)
+                    == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER) return CELL_DOOR_HEAD;
+            return GatePassage.hasUpperHalf(level, pos, state) ? CELL_GATE : CELL_BARRIER;
         }
         if (state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock
                 && !state.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)
