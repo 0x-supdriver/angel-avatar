@@ -109,8 +109,18 @@ public final class LocalAStarPathfinder {
         public final int minX, minY, minZ;
         public final int sizeX, sizeY, sizeZ;
         private final byte[] cells;
+        final MovementProfile motion;
 
         public VoxelGrid(int minX, int minY, int minZ, int sizeX, int sizeY, int sizeZ, byte[] cells) {
+            this(minX, minY, minZ, sizeX, sizeY, sizeZ, cells, MovementProfile.NORMAL);
+        }
+
+        VoxelGrid withMotion(MovementProfile profile) {
+            return new VoxelGrid(minX, minY, minZ, sizeX, sizeY, sizeZ, cells, profile);
+        }
+
+        VoxelGrid(int minX, int minY, int minZ, int sizeX, int sizeY, int sizeZ, byte[] cells, MovementProfile profile) {
+            this.motion = profile;
             this.minX = minX;
             this.minY = minY;
             this.minZ = minZ;
@@ -348,7 +358,7 @@ public final class LocalAStarPathfinder {
         Arrays.fill(cells, CELL_BARRIER);
         System.arraycopy(grid.cells, 0, cells, (grid.minY - bottom) * layer, grid.cells.length);
         VoxelGrid result = new VoxelGrid(grid.minX, bottom, grid.minZ, grid.sizeX,
-                top - bottom + 1, grid.sizeZ, cells);
+                top - bottom + 1, grid.sizeZ, cells, grid.motion);
         for (int y = bottom; y <= top; y++) {
             if (y >= grid.minY && y <= oldTop) continue;
             for (int z = minZ; z <= maxZ; z++) {
@@ -373,8 +383,8 @@ public final class LocalAStarPathfinder {
         }
 
         private CompletableFuture<List<Vec3>> plan(net.minecraft.server.level.ServerLevel level,
-                BlockPos start, BlockPos goal, int maxDrop, boolean bridge, boolean retry) {
-            VoxelGrid grid = captureSnapshot(level, start, goal);
+                BlockPos start, BlockPos goal, int maxDrop, boolean bridge, boolean retry, MovementProfile motion) {
+            VoxelGrid grid = captureSnapshot(level, start, goal).withMotion(motion);
             if (retry) return search(expand(level, start, grid), start, goal, maxDrop, bridge);
             // 首次搜索无路才回到主线程补读；异步搜索不访问世界。
             return search(grid, start, goal, maxDrop, bridge).thenComposeAsync(path -> {
@@ -394,14 +404,15 @@ public final class LocalAStarPathfinder {
     ) {
         var level = player.level();
         BlockPos start = player.blockPosition();
+        var motion = MovementProfile.capture(player);
         if (classify(level, start) != CELL_BARRIER) {
-            return heights.plan(level, start, goal, maxDrop, allowBridge, retry);
+            return heights.plan(level, start, goal, maxDrop, allowBridge, retry, motion);
         }
         BlockPos exit = null;
         double best = Double.POSITIVE_INFINITY;
         for (int[] dir : CARDINALS) {
             BlockPos side = start.offset(dir[0], 0, dir[1]);
-            if (!isStepTraversable(level, start, side, maxDrop, false)) continue;
+            if (!isStepTraversable(level, start, side, maxDrop, false, motion)) continue;
             Vec3 delta = Vec3.atBottomCenterOf(side).subtract(player.position());
             var sweep = player.getBoundingBox().deflate(1.0E-6D).expandTowards(delta.x, 0, delta.z);
             if (level.getBlockCollisions(player, sweep).iterator().hasNext()) continue;
@@ -413,7 +424,7 @@ public final class LocalAStarPathfinder {
         }
         if (exit == null) return CompletableFuture.completedFuture(List.of());
         Vec3 first = Vec3.atBottomCenterOf(exit);
-        return heights.plan(level, exit, goal, maxDrop, allowBridge, retry).thenApply(path -> {
+        return heights.plan(level, exit, goal, maxDrop, allowBridge, retry, motion).thenApply(path -> {
             List<Vec3> result = new ArrayList<>(path.size() + 1);
             result.add(first);
             result.addAll(path);
@@ -446,13 +457,20 @@ public final class LocalAStarPathfinder {
             Level level, BlockPos currentPos, List<Vec3> oldWaypoints, int curIdx, int brokenIdx,
             BlockPos finalGoal, int maxSafeDrop, boolean allowBridge
     ) {
+        return repairPathAsync(level, currentPos, oldWaypoints, curIdx, brokenIdx, finalGoal, maxSafeDrop, allowBridge, MovementProfile.NORMAL);
+    }
+
+    static CompletableFuture<List<Vec3>> repairPathAsync(
+            Level level, BlockPos currentPos, List<Vec3> oldWaypoints, int curIdx, int brokenIdx,
+            BlockPos finalGoal, int maxSafeDrop, boolean allowBridge, MovementProfile motion
+    ) {
         int safeDrop = Math.max(1, maxSafeDrop);
         if (oldWaypoints != null && !oldWaypoints.isEmpty() && brokenIdx >= 0 && brokenIdx < oldWaypoints.size()) {
             int rejoinIdx = findRejoinAnchorIndex(level, oldWaypoints, brokenIdx);
             if (rejoinIdx >= 0) {
                 Vec3 anchorVec = oldWaypoints.get(rejoinIdx);
                 BlockPos anchorPos = BlockPos.containing(anchorVec.x, anchorVec.y, anchorVec.z);
-                VoxelGrid localGrid = captureSnapshot(level, currentPos, anchorPos, LOCAL_PATCH_PAD_H, LOCAL_PATCH_PAD_V);
+                VoxelGrid localGrid = captureSnapshot(level, currentPos, anchorPos, LOCAL_PATCH_PAD_H, LOCAL_PATCH_PAD_V).withMotion(motion);
                 List<Vec3> tailCopy = new ArrayList<>(oldWaypoints.subList(rejoinIdx, oldWaypoints.size()));
                 int sx = currentPos.getX(), sy = currentPos.getY(), sz = currentPos.getZ();
                 int ax = anchorPos.getX(), ay = anchorPos.getY(), az = anchorPos.getZ();
@@ -484,7 +502,7 @@ public final class LocalAStarPathfinder {
                 }, EXECUTOR);
             }
         }
-        return findPathAsync(level, currentPos, finalGoal, safeDrop, allowBridge);
+        return search(captureSnapshot(level, currentPos, finalGoal).withMotion(motion), currentPos, finalGoal, safeDrop, allowBridge);
     }
 
     /**
@@ -495,13 +513,20 @@ public final class LocalAStarPathfinder {
             Level level, BlockPos currentPos, List<Vec3> oldWaypoints, int curIdx,
             BlockPos newGoal, int maxSafeDrop, boolean allowBridge
     ) {
+        return appendGoalTailAsync(level, currentPos, oldWaypoints, curIdx, newGoal, maxSafeDrop, allowBridge, MovementProfile.NORMAL);
+    }
+
+    static CompletableFuture<List<Vec3>> appendGoalTailAsync(
+            Level level, BlockPos currentPos, List<Vec3> oldWaypoints, int curIdx,
+            BlockPos newGoal, int maxSafeDrop, boolean allowBridge, MovementProfile motion
+    ) {
         int safeDrop = Math.max(1, maxSafeDrop);
         if (oldWaypoints != null && curIdx >= 0 && curIdx < oldWaypoints.size()) {
             int tailStartIdx = Math.max(curIdx, oldWaypoints.size() - 4);
             Vec3 anchorVec = oldWaypoints.get(tailStartIdx);
             BlockPos anchorPos = BlockPos.containing(anchorVec.x, anchorVec.y, anchorVec.z);
             if (anchorPos.distSqr(newGoal) <= 100.0D) {
-                VoxelGrid tailGrid = captureSnapshot(level, anchorPos, newGoal, TAIL_APPEND_PAD_H, TAIL_APPEND_PAD_V);
+                VoxelGrid tailGrid = captureSnapshot(level, anchorPos, newGoal, TAIL_APPEND_PAD_H, TAIL_APPEND_PAD_V).withMotion(motion);
                 List<Vec3> prefixCopy = new ArrayList<>(oldWaypoints.subList(curIdx, tailStartIdx + 1));
                 int ax = anchorPos.getX(), ay = anchorPos.getY(), az = anchorPos.getZ();
                 int gx = newGoal.getX(), gy = newGoal.getY(), gz = newGoal.getZ();
@@ -527,7 +552,7 @@ public final class LocalAStarPathfinder {
                 }, EXECUTOR);
             }
         }
-        return findPathAsync(level, currentPos, newGoal, safeDrop, allowBridge);
+        return search(captureSnapshot(level, currentPos, newGoal).withMotion(motion), currentPos, newGoal, safeDrop, allowBridge);
     }
 
     /**
@@ -545,6 +570,13 @@ public final class LocalAStarPathfinder {
             Level level, BlockPos currentPos, List<Vec3> waypoints, int startIdx, int lookahead, int maxSafeDrop,
             boolean allowBridge
     ) {
+        return findFirstBlockedWaypoint(level, currentPos, waypoints, startIdx, lookahead, maxSafeDrop, allowBridge, MovementProfile.NORMAL);
+    }
+
+    static int findFirstBlockedWaypoint(
+            Level level, BlockPos currentPos, List<Vec3> waypoints, int startIdx, int lookahead, int maxSafeDrop,
+            boolean allowBridge, MovementProfile motion
+    ) {
         if (waypoints == null || startIdx < 0 || startIdx >= waypoints.size()) {
             return -1;
         }
@@ -557,7 +589,7 @@ public final class LocalAStarPathfinder {
             if (next.equals(prev)) {
                 continue;
             }
-            if (!isStepTraversable(level, prev, next, safeDrop, allowBridge)) {
+            if (!isStepTraversable(level, prev, next, safeDrop, allowBridge, motion)) {
                 return i;
             }
             prev = next;
@@ -589,9 +621,9 @@ public final class LocalAStarPathfinder {
         byte get(int x, int y, int z);
     }
 
-    // 同高直跳，只允许跨一或两格缺口。跳高约 1.25 格，加上玩家身高需四格净空。
-    private static boolean canJump(Cells cells, int x, int y, int z, int dx, int dz, int span) {
-        if (span < 2 || span > 3 || Math.abs(dx) + Math.abs(dz) != 1) return false;
+    // 同高直跳。净空按本次跳跃最高点加站姿高度计算。
+    static boolean canJump(Cells cells, int x, int y, int z, int dx, int dz, int span, MovementProfile motion) {
+        if (span < 2 || span > motion.maxSpan() || Math.abs(dx) + Math.abs(dz) != 1) return false;
         for (int i = 0; i <= span; i++) {
             int px = x + dx * i, pz = z + dz * i;
             byte below = cells.get(px, y - 1, pz);
@@ -600,41 +632,34 @@ public final class LocalAStarPathfinder {
             } else if (below != CELL_OPEN && below != CELL_CLIMBABLE) {
                 return false;
             }
-            for (int h = 0; h < 4; h++) {
+            for (int h = 0; h < motion.clearance(); h++) {
                 if (cells.get(px, y + h, pz) != CELL_OPEN) return false;
             }
         }
         return true;
     }
 
-    private static Cells liveCells(Level level) {
+    private static boolean canRise(Cells cells, int x, int y, int z, int nx, int nz, int rise, MovementProfile motion) {
+        if (rise > motion.maxRise() || blocked(cells.get(x, y + 2, z))) return false;
+        // 普通台阶允许碰顶。高跳只认连续实心墙及足够的头部空间，禁止穿越栅栏或悬挑。
+        if (rise == 1) return true;
+        if (cells.get(x, y - 1, z) != CELL_SOLID) return false;
+        for (int h = 0; h < rise; h++) if (cells.get(nx, y + h, nz) != CELL_SOLID) return false;
+        for (int h = 0; h < motion.clearance(); h++) {
+            if (cells.get(x, y + h, z) != CELL_OPEN || (h >= rise && cells.get(nx, y + h, nz) != CELL_OPEN)) return false;
+        }
+        return true;
+    }
+
+    static Cells liveCells(Level level) {
         return (x, y, z) -> {
             BlockPos pos = new BlockPos(x, y, z);
             return level.isLoaded(pos) ? classify(level, pos) : CELL_DANGER;
         };
     }
 
-    // 临起跳再次检查对岸和空中走廊。仅在临边且身体已对齐时覆盖自动潜行。
-    static boolean tryGapJump(AngelFakePlayer player, Vec3 target) {
-        if (!player.onGround() || player.isInWater() || player.onClimbable()) return false;
-        BlockPos start = player.blockPosition();
-        if (Math.abs(player.getY() - start.getY()) > 0.01D || Math.abs(target.y - player.getY()) > 0.1D) return false;
-        BlockPos end = BlockPos.containing(target);
-        int diffX = end.getX() - start.getX(), diffZ = end.getZ() - start.getZ();
-        int span = Math.abs(diffX) + Math.abs(diffZ);
-        int dx = Integer.signum(diffX), dz = Integer.signum(diffZ);
-        double offX = player.getX() - start.getX() - 0.5D;
-        double offZ = player.getZ() - start.getZ() - 0.5D;
-        if (dx * offX + dz * offZ < 0.15D || Math.abs(dz * offX - dx * offZ) > 0.19D) return false;
-        if (!canJump(liveCells(player.level()), start.getX(), start.getY(), start.getZ(), dx, dz, span)) return false;
-        player.setShiftKeyDown(false);
-        player.setDeltaMovement(dx * 0.26D, 0.42D, dz * 0.26D);
-        player.setOnGround(false);
-        return true;
-    }
-
     private static boolean isStepTraversable(
-            Level level, BlockPos from, BlockPos to, int maxSafeDrop, boolean allowBridge
+            Level level, BlockPos from, BlockPos to, int maxSafeDrop, boolean allowBridge, MovementProfile motion
     ) {
         if (!level.isLoaded(from) || !level.isLoaded(to)) {
             return false;
@@ -650,7 +675,7 @@ public final class LocalAStarPathfinder {
         if (!allowsGateStep(classify(level, from), feet, dx, dy, dz)) return false;
         if (Math.abs(dx) > 1 || Math.abs(dz) > 1) {
             return dy == 0 && canJump(liveCells(level), from.getX(), from.getY(), from.getZ(),
-                    Integer.signum(dx), Integer.signum(dz), Math.abs(dx) + Math.abs(dz));
+                    Integer.signum(dx), Integer.signum(dz), Math.abs(dx) + Math.abs(dz), motion);
         }
         boolean isPillarStep = allowBridge && dx == 0 && dz == 0 && dy == 1;
         if (feet == CELL_WATER && head != CELL_OPEN) return false;
@@ -664,8 +689,10 @@ public final class LocalAStarPathfinder {
                 }
             }
         }
-        if (dy > 1 && classify(level, from) != CELL_CLIMBABLE) {
-            return false;
+        if (dy > 1 && dx == 0 && dz == 0) return false;
+        if (dy > 0 && classify(level, from) != CELL_CLIMBABLE && !isPillarStep && (dx != 0 || dz != 0)) {
+            return Math.abs(dx) + Math.abs(dz) == 1 && canRise(liveCells(level), from.getX(),
+                    from.getY(), from.getZ(), to.getX(), to.getZ(), dy, motion);
         }
         if (dy < -maxSafeDrop && feet != CELL_CLIMBABLE && !safeWaterLanding(liveCells(level), to.getX(), to.getY(), to.getZ())) {
             return false;
@@ -1070,18 +1097,20 @@ public final class LocalAStarPathfinder {
             relax(grid, ws, curId, curG + baseCost, nx, cy, nz, gx, gy, gz);
             return;
         }
-        // 上跳 1 格
         if (isGate(from)) return;
-        if (!isGate(grid.get(nx, cy + 1, nz)) && grid.inBounds(nx, cy + 1, nz) && grid.isPassable(cx, cy + 2, cz) && grid.isStandable(nx, cy + 1, nz)) {
-            relax(grid, ws, curId, curG + baseCost + 0.35D, nx, cy + 1, nz, gx, gy, gz);
-            return;
+        for (int rise = 1; rise <= grid.motion.maxRise(); rise++) {
+            if (!grid.isStandable(nx, cy + rise, nz) || isGate(grid.get(nx, cy + rise, nz))) continue;
+            if (canRise(grid, cx, cy, cz, nx, nz, rise, grid.motion)) {
+                relax(grid, ws, curId, curG + baseCost + .35D * rise, nx, cy + rise, nz, gx, gy, gz);
+                return;
+            }
         }
         // 安全下落 1..maxSafeDrop 格
         if (grid.isPassable(nx, cy, nz) && grid.isPassable(nx, cy + 1, nz)) {
             // 保留下落候选，同时允许直接到达对岸，避免把沟底当成唯一前进方向。
             int dx = nx - cx, dz = nz - cz;
-            for (int span = 2; span <= 3; span++) {
-                if (canJump(grid, cx, cy, cz, dx, dz, span)) {
+            for (int span = 2; span <= grid.motion.maxSpan(); span++) {
+                if (canJump(grid, cx, cy, cz, dx, dz, span, grid.motion)) {
                     relax(grid, ws, curId, curG + span + 0.8D, cx + span * dx, cy, cz + span * dz, gx, gy, gz);
                     break;
                 }
@@ -1215,7 +1244,7 @@ public final class LocalAStarPathfinder {
                     && grid.isPassable(fx, fy, fz + dz) && grid.isPassable(fx, fy + 1, fz + dz);
         }
         if (dy == 1) {
-            return grid.isPassable(fx, fy + 2, fz);
+            return grid.motion.maxRise() >= 1 && grid.isPassable(fx, fy + 2, fz);
         }
         if (dy == -1 && (absX + absZ == 1)) {
             return grid.isPassable(tx, fy, tz) && grid.isPassable(tx, fy + 1, tz);
@@ -1244,6 +1273,8 @@ public final class LocalAStarPathfinder {
         private Vec3 lastCheckPos;
         private long lastCheckTick = 0L;
         private boolean stuck = false;
+        private final Parkour parkour = new Parkour();
+        private boolean awaitingJumpPath;
         private final HeightRetry heights = new HeightRetry();
         private final GatePassage gates = new GatePassage();
 
@@ -1262,10 +1293,22 @@ public final class LocalAStarPathfinder {
                     }
                 }
             }
-            if (gates.afterCrossing(player)) return;
+            if (parkour.airborne(player) || gates.afterCrossing(player)) return;
             int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player)
                     + com.angelavatar.mods.config.AvatarConfig.behavior.maxDropBonus());
             BlockPos goal = BlockPos.containing(targetPos.x, targetPos.y, targetPos.z);
+            if (parkour.waitingAtEdge()) {
+                if (parkour.pauseAtEdge(player)) return;
+                if (pendingFuture != null) pendingFuture.cancel(false);
+                pendingIsLocalPatch = false;
+                lastGoalPos = goal;
+                waypoints = List.of();
+                wpIdx = 0;
+                awaitingJumpPath = true;
+                pendingFuture = findPathAsync(player, goal, maxDrop, false, heights, true);
+            }
+            if (awaitingJumpPath && pendingFuture != null && !pendingFuture.isDone()) return;
+            awaitingJumpPath = false;
 
             if (pendingFuture != null && pendingFuture.isDone()) {
                 CompletableFuture<List<Vec3>> done = pendingFuture;
@@ -1304,13 +1347,13 @@ public final class LocalAStarPathfinder {
             if (pendingFuture == null && waypoints != null && wpIdx < waypoints.size() && gameTime >= nextLookaheadTick
                     && (player.onGround() || player.onClimbable() || player.isInWater())) {
                 nextLookaheadTick = gameTime + LOOKAHEAD_INTERVAL_TICKS;
-                int brokenIdx = findFirstBlockedWaypoint(player.level(), player.blockPosition(), waypoints, wpIdx, 6, maxDrop, false);
+                int brokenIdx = findFirstBlockedWaypoint(player.level(), player.blockPosition(), waypoints, wpIdx, 6, maxDrop, false, MovementProfile.capture(player));
                 if (brokenIdx >= 0) {
                     nextPlanTick = gameTime + REPLAN_INTERVAL_TICKS;
                     lastGoalPos = goal;
                     pendingIsLocalPatch = true;
                     pendingFuture = repairPathAsync(
-                            player.level(), player.blockPosition(), waypoints, wpIdx, brokenIdx, goal, maxDrop, false);
+                            player.level(), player.blockPosition(), waypoints, wpIdx, brokenIdx, goal, maxDrop, false, MovementProfile.capture(player));
                 }
             }
 
@@ -1327,12 +1370,12 @@ public final class LocalAStarPathfinder {
                 } else {
                     boolean canTailAppend = !stuck && hasValidWaypoints
                             && goalShiftSq <= TAIL_APPEND_MAX_GOAL_SHIFT_SQ
-                            && findFirstBlockedWaypoint(player.level(), player.blockPosition(), waypoints, wpIdx, 6, maxDrop, false) < 0;
+                            && findFirstBlockedWaypoint(player.level(), player.blockPosition(), waypoints, wpIdx, 6, maxDrop, false, MovementProfile.capture(player)) < 0;
                     lastGoalPos = goal;
                     if (canTailAppend) {
                         pendingIsLocalPatch = true;
                         pendingFuture = appendGoalTailAsync(
-                                player.level(), player.blockPosition(), waypoints, wpIdx, goal, maxDrop, false);
+                                player.level(), player.blockPosition(), waypoints, wpIdx, goal, maxDrop, false, MovementProfile.capture(player));
                     } else {
                         pendingIsLocalPatch = false;
                         pendingFuture = findPathAsync(player, goal, maxDrop, false, heights, stuck && goalShiftSq < 1.0D);
@@ -1371,12 +1414,14 @@ public final class LocalAStarPathfinder {
             // 每 tick 显式复位潜行，避免经过一次崖边触发自动潜行后永久滞留在 0.08 速度
             player.setShiftKeyDown(false);
             boolean needDropDown = stepTarget.y < player.getY() - 0.5D;
-            if (!tryGapJump(player, stepTarget)) {
+            if (!parkour.approachJump(player, stepTarget)) {
                 GameInteractionHelper.stepTowards(player, stepTarget, sprint, !needDropDown && player.onGround());
             }
         }
 
         public void cancel() {
+            parkour.clear();
+            awaitingJumpPath = false;
             heights.lastExpansion = null;
             gates.clear();
             if (pendingFuture != null && !pendingFuture.isDone()) {

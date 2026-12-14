@@ -110,13 +110,18 @@ public final class GameInteractionHelper {
 
     // 以本 tick 玩家实际扫过的体积检测台阶。贴着栅栏平移时没有相交，
     // 正撞栅栏时抬高一格仍然相交；这两种情况都应留给原版碰撞滑动和 A* 绕行。
-    private static boolean needsStepJump(AngelFakePlayer player, double vx, double vz) {
+    private static boolean needsStepJump(AngelFakePlayer player, double vx, double vz, int rise) {
         var level = player.level();
-        return needsStepJump(player.getBoundingBox(), vx, vz, player.maxUpStep(),
+        return needsStepJump(player.getBoundingBox(), vx, vz, player.maxUpStep(), rise,
                 box -> level.getBlockCollisions(player, box).iterator().hasNext());
     }
 
     static boolean needsStepJump(AABB bounds, double vx, double vz, double autoStep,
+                                 java.util.function.Predicate<AABB> collides) {
+        return needsStepJump(bounds, vx, vz, autoStep, 1, collides);
+    }
+
+    static boolean needsStepJump(AABB bounds, double vx, double vz, double autoStep, int rise,
                                  java.util.function.Predicate<AABB> collides) {
         AABB body = bounds.deflate(1.0E-6D);
         AABB sweep = body.expandTowards(vx, 0, vz);
@@ -124,9 +129,9 @@ public final class GameInteractionHelper {
             return false;
         }
         // 排除原版可自动迈过的低台阶，以及起跳或落脚时会撞头的路线。
-        return autoStep < 1.0D
+        return autoStep < rise
                 && collides.test(sweep.move(0, autoStep, 0))
-                && !collides.test(sweep.move(0, 1.0D, 0));
+                && !collides.test(sweep.move(0, rise, 0));
     }
 
     /**
@@ -153,7 +158,8 @@ public final class GameInteractionHelper {
         }
 
         double divisor = Math.max(1.0e-4D, horizDist);
-        double speed = player.isShiftKeyDown() ? 0.08D : (sprint ? 0.28D : 0.215D);
+        double scale = MovementProfile.speedScale(player);
+        double speed = (player.isShiftKeyDown() ? 0.08D : (sprint ? 0.28D : 0.215D)) * scale;
         double step = Math.min(speed, horizDist);
         double vx = (dx / divisor) * step;
         double vz = (dz / divisor) * step;
@@ -166,7 +172,7 @@ public final class GameInteractionHelper {
         if (checkSafe && !isSafeStep(level, nextX, pos.y, nextZ, maxSafeFall)) {
             player.setShiftKeyDown(true);
             player.setSprinting(false);
-            speed = 0.08D;
+            speed = 0.08D * scale;
             step = Math.min(speed, horizDist);
             vx = (dx / divisor) * step;
             vz = (dz / divisor) * step;
@@ -194,9 +200,16 @@ public final class GameInteractionHelper {
             if (target.y >= pos.y - 0.2D || player.getAirSupply() < 120) {
                 vy = Math.max(vy, 0.08D);
             }
-        } else if (player.onGround() && needsStepJump(player, vx, vz)) {
-            vy = 0.42D; // 原版跳跃初速度
-            player.setOnGround(false);
+        } else if (player.onGround()) {
+            int rise = Math.clamp(Math.round(target.y - pos.y), 1, 3);
+            if (needsStepJump(player, vx, vz, rise)) {
+                var profile = MovementProfile.atTakeoff(player);
+                if (rise <= profile.maxRise()) {
+                    player.jumpFromGround();
+                    vy = player.getDeltaMovement().y;
+                    player.setOnGround(false);
+                }
+            }
         } else if (inAir) {
             // 主动起跳跨台阶时保留原版按住 W 的空中前推力，避免撞墙清零水平速度后原地垂直起跳上不去
             vx = curMotion.x * 0.55D + vx * 0.45D;

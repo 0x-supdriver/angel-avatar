@@ -35,7 +35,7 @@ final class TerrainSnapshot {
         int sz = size(start.getZ(), goal.getZ());
         byte[] cells = new byte[sx * sy * sz], costs = new byte[cells.length];
         var grid = new VoxelGrid(min(start.getX(), goal.getX()), min(start.getY(), goal.getY()),
-                min(start.getZ(), goal.getZ()), sx, sy, sz, cells);
+                min(start.getZ(), goal.getZ()), sx, sy, sz, cells, MovementProfile.capture(player));
         // 保护区比搜索框多一圈，边界外的灯和装饰也要计入。每个位置最多读取一次。
         int pitch = sx + 2 * GUARD, layer = pitch * (sz + 2 * GUARD);
         boolean[] protectedCells = new boolean[layer * (sy + 2 * GUARD)];

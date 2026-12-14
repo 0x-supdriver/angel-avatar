@@ -21,6 +21,8 @@
 
 #### Navigation
 
+- Movement and pathfinding account for Speed, Slowness, Jump Boost and attribute modifiers. Routes check jump range, headroom and reachable ledges. Avatars can wait up to 40 ticks for a movement effect to expire before recalculating a jump.
+- The `jump` action in `parkour` mode checks the predicted arc and landing support before takeoff. It reports failure when the avatar lands away from the target.
 - Bridge building now requires crouching, backing up to the edge and aiming at the exposed side of the supporting block for three consecutive ticks. Avatars step onto the new block before planning the next segment, including gaps wider than the four-edit budget.
 - Avatars can take wider detours around fences, jump short gaps, climb ladders more reliably and plan a landing in water followed by a route ashore. Dry landings keep their fall limit.
 - Avatars try nearby pressure plates before opening fence gates manually and try to close wooden doors and gates they opened after passing through.
@@ -84,6 +86,8 @@
 
 #### 寻路
 
+- 移动和寻路计入速度、缓慢、跳跃提升及属性修饰。按当前能力计算跨沟距离、头顶净空和可攀高差。移动效果即将到期时，假人可在起跳前等待最多 40 tick 再重算。
+- `jump` 的 `parkour` 模式在起跳前检查预计轨迹和落点支撑，偏离目标落地时返回失败。
 - 假人搭桥时潜行倒退到边缘，低头连续 3 tick 瞄准脚下支撑块的外侧面才放置。遇到超过 4 步预算的断桥，站稳在新桥面中心后再续算，等待期间停止预移动。
 - 扩大绕行栅栏的搜索范围，支持跳过短沟，减少爬梯时在梯脚反复折返。高台落水时可规划入水和上岸路线，干地落差限制保持不变。
 - 通过栅栏门时优先尝试踩附近的压力板，未开门再手动交互。穿过自己打开的木门或栅栏门后，假人会尝试回身关门。

@@ -195,6 +195,7 @@ public final class LocomotionCapabilities {
         private static final String KEY_NEXT_LOOKAHEAD = "move_next_lookahead";
         private static final String KEY_NEXT_REPAIR = "move_next_repair";
         private static final String KEY_REPLAN_COUNT = "move_replan_count";
+        private static final String KEY_PARKOUR = "move_parkour";
         private static final String KEY_HEIGHTS = "move_height_retry";
         private static final String KEY_GATES = "move_gates";
         private static final String KEY_TERRAIN = "move_terrain";
@@ -238,6 +239,7 @@ public final class LocomotionCapabilities {
                 prevFuture.cancel(true);
             }
             task.clearFailure();
+            task.putState(KEY_PARKOUR, new Parkour());
             task.putState(KEY_HEIGHTS, new LocalAStarPathfinder.HeightRetry());
             task.putState(KEY_GATES, new GatePassage());
             task.putState(KEY_TARGET, target);
@@ -290,7 +292,19 @@ public final class LocomotionCapabilities {
             if (player == null || target == null) {
                 return true;
             }
+            var parkour = task.getState(KEY_PARKOUR, Parkour.class);
+            if (parkour.airborne(player)) return false;
             TerrainFallback terrain = task.getState(KEY_TERRAIN, TerrainFallback.class);
+            if (parkour.waitingAtEdge()) {
+                if (parkour.pauseAtEdge(player)) return false;
+                var old = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
+                if (old != null) old.cancel(false);
+                task.putState(KEY_PATH_IS_LOCAL, false);
+                task.putState(KEY_WAYPOINTS, null);
+                if (terrain != null) terrain.resume();
+                startAsyncPathfind(player, target, task, true);
+                return false;
+            }
             if (task.terrainStep()) return terrain.tick(ctx, task, task.getState(KEY_WAYPOINT_IDX, Integer.class));
             if (terrain != null && terrain.planning()) {
                 var path = terrain.poll(ctx);
@@ -384,6 +398,7 @@ public final class LocomotionCapabilities {
             if (terrain != null && terrain.resuming()) {
                 player.setDeltaMovement(0, player.getDeltaMovement().y, 0);
                 if (future == null) {
+                    if (parkour.waitForEffect(player)) return false;
                     if (terrain.ready(ctx, resolvePathfindGoal(player.level(), target))) {
                         startAsyncPathfind(player, target, task, true);
                     }
@@ -411,6 +426,10 @@ public final class LocomotionCapabilities {
                         if (terrain != null && player.onGround() && TerrainFallback.allowed(player)
                                 && target.distanceToSqr(player.position()) > 1.5D) {
                             var goal = resolvePathfindGoal(player.level(), target);
+                            if (parkour.waitForEffect(player)) {
+                                terrain.resume();
+                                return false;
+                            }
                             if (terrain.ready(ctx, goal)) {
                                 player.setDeltaMovement(0, player.getDeltaMovement().y, 0);
                                 terrain.begin(ctx, goal, maxDrop(player), buildingBlocks(player));
@@ -489,14 +508,14 @@ public final class LocomotionCapabilities {
                         var beh = com.angelavatar.mods.config.AvatarConfig.behavior;
                         int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player) + beh.maxDropBonus());
                         int brokenIdx = LocalAStarPathfinder.findFirstBlockedWaypoint(
-                                player.level(), player.blockPosition(), waypoints, idx, 8, maxDrop, false);
+                                player.level(), player.blockPosition(), waypoints, idx, 8, maxDrop, false, MovementProfile.capture(player));
                         if (brokenIdx >= 0) {
                             task.putState(KEY_NEXT_REPAIR, ctx.gameTime() + 16L);
                             var goalPos = resolvePathfindGoal(player.level(), target);
                             task.putState(KEY_PATH_IS_LOCAL, Boolean.TRUE);
                             task.putState(KEY_PATH_FUTURE, LocalAStarPathfinder.repairPathAsync(
                                     player.level(), player.blockPosition(), waypoints, idx, brokenIdx,
-                                    goalPos, maxDrop, false));
+                                    goalPos, maxDrop, false, MovementProfile.capture(player)));
                         }
                     }
                 }
@@ -514,8 +533,11 @@ public final class LocomotionCapabilities {
 
             boolean sprint = !shouldSneak && Boolean.TRUE.equals(task.getState(KEY_SPRINT, Boolean.class));
             // 有可靠落点时才解除自动潜行起跳，空中不再因脚下是深沟而减速。
-            boolean moved = (!forceSneak && LocalAStarPathfinder.tryGapJump(player, stepTarget))
-                    || GameInteractionHelper.stepTowards(player, stepTarget, sprint, !needDropDown && player.onGround());
+            if (!forceSneak && parkour.approachJump(player, stepTarget)) {
+                task.putState(KEY_STUCK, 0);
+                return false;
+            }
+            boolean moved = GameInteractionHelper.stepTowards(player, stepTarget, sprint, !needDropDown && player.onGround());
             Double lastX = task.getState("last_x", Double.class);
             Double lastY = task.getState("last_y", Double.class);
             Double lastZ = task.getState("last_z", Double.class);
@@ -1285,6 +1307,7 @@ public final class LocomotionCapabilities {
      */
     private static final class JumpHandler implements CapabilityHandler.ControlsLook {
 
+        private static final String KEY_PARKOUR = "jump_parkour";
         private static final String KEY_MODE = "jump_mode";
         private static final String KEY_TARGET = "jump_target";
         private static final String KEY_EDGE = "jump_edge";
@@ -1326,7 +1349,8 @@ public final class LocomotionCapabilities {
 
             boolean sprint = args.get("sprint") instanceof Boolean b
                     ? b
-                    : shouldSprintForJump(jumpSpan, dy);
+                    : !MovementProfile.capture(player).reaches(jumpSpan, dy, false);
+            if ("parkour".equals(mode)) task.putState(KEY_PARKOUR, new Parkour());
 
             task.putState(KEY_MODE, mode);
             task.putState(KEY_TARGET, target);
@@ -1346,6 +1370,7 @@ public final class LocomotionCapabilities {
             if (player == null) {
                 return true;
             }
+            var parkour = task.getState(KEY_PARKOUR, Parkour.class);
             Integer prevTicks = task.getState(KEY_TICKS, Integer.class);
             int ticks = (prevTicks != null ? prevTicks : 0) + 1;
             task.putState(KEY_TICKS, ticks);
@@ -1369,6 +1394,44 @@ public final class LocomotionCapabilities {
 
             Vec3 pos = player.position();
             faceTarget(player, target);
+            if (parkour != null && phase == Phase.AIRBORNE) {
+                if (parkour.airborne(player) || !player.onGround()) return false;
+                stopMotion(player);
+                if (pos.distanceTo(target) > .85) task.markFailed("跑酷跳跃未落在目标附近");
+                return true;
+            }
+            if (parkour != null && player.onGround()) {
+                if (pos.distanceTo(target) <= .75) {
+                    stopMotion(player);
+                    return true;
+                }
+                double edgeDistance = Math.hypot(edge.x - pos.x, edge.z - pos.z);
+                if (edgeDistance <= .05 || isBlockAheadAir(player, target)) {
+                    if (parkour.waitForEffect(player)) {
+                        task.putState(KEY_TICKS, ticks - 1);
+                        return false;
+                    }
+                    var motion = MovementProfile.atTakeoff(player);
+                    if (!(task.args().get("sprint") instanceof Boolean)) {
+                        sprint = !motion.reaches(Math.hypot(target.x - pos.x, target.z - pos.z), target.y - pos.y, false);
+                    }
+                    if (!Parkour.clearArc(player, target, motion, sprint)) {
+                        stopMotion(player);
+                        task.markFailed("跑酷跳跃超出当前能力、路径受阻或落点缺少支撑");
+                        return true;
+                    }
+                    parkour.launch(player, target, motion, sprint);
+                    task.putState(KEY_PHASE, Phase.AIRBORNE);
+                    return false;
+                }
+                if (target.y > pos.y + .5 && parkour.waitForEffect(player)) {
+                    task.putState(KEY_TICKS, ticks - 1);
+                    return false;
+                }
+                GameInteractionHelper.stepTowards(player, edge, sprint, false);
+                if (!player.onGround()) task.putState(KEY_PHASE, Phase.AIRBORNE);
+                return false;
+            }
             GameInteractionHelper.stepTowards(player, target, sprint, false);
 
             if (phase == Phase.APPROACH) {
@@ -1415,24 +1478,6 @@ public final class LocomotionCapabilities {
             if (player != null) {
                 stopMotion(player);
             }
-        }
-
-        /**
-         * 根据起跳边缘到落点的实际水平跨度（{@code jumpSpan}）与高度差（{@code dy = targetY - startY}）
-         * 决定是否自动开启疾跑助跑：
-         * - 向上跳（dy > 0.5）：滞空有效距离短，跨度 > 1.6 格即需疾跑；
-         * - 平跳（-0.5 <= dy <= 0.5）：步行跳安全距离约 2.1 格，超出则疾跑；
-         * - 向下跳（dy < -0.5）：滞空时间拉长，步行跳可覆盖 2.1 + min(2.0, |dy| * 0.35)，仅在远距离跨沟时疾跑以防冲过落点。
-         */
-        private static boolean shouldSprintForJump(double jumpSpan, double dy) {
-            if (dy > 0.5D) {
-                return jumpSpan > 1.6D;
-            }
-            if (dy < -0.5D) {
-                double walkReach = 2.1D + Math.min(2.0D, -dy * 0.35D);
-                return jumpSpan > walkReach;
-            }
-            return jumpSpan > 2.1D;
         }
 
         private static Vec3 findCliffEdge(AngelFakePlayer player, Vec3 start, Vec3 target) {
