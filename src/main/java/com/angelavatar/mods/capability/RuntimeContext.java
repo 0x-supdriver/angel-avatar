@@ -111,7 +111,7 @@ public final class RuntimeContext {
         Task conflict = findChannelConflict(capability.channel(), set.registry());
         if (conflict != null) {
             Capability conflictCap = set.registry().findById(conflict.capabilityId()).orElse(null);
-            boolean conflictProtected = conflictCap != null && !conflictCap.interruptible();
+            boolean conflictProtected = conflict.terrainStep() || (conflictCap != null && !conflictCap.interruptible());
             if (!task.preempt() || conflictProtected) {
                 if (!enqueue(task)) {
                     return completions.reject(capability, capability.name(), task.source(), ctx, "任务队列已满（上限 " + MAX_QUEUE_SIZE + "），请稍后重试。");
@@ -334,6 +334,7 @@ public final class RuntimeContext {
         }
         for (Task running : curTaskQ) {
             Optional<Capability> cap = registry.findById(running.capabilityId());
+            if (channel == CapabilityChannel.HAND && running.terrainStep()) return running;
             if (cap.isPresent() && cap.get().channel() == channel) {
                 return running;
             }

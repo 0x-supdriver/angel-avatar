@@ -17,6 +17,7 @@ import com.angelavatar.mods.capability.ParamSchema;
 import com.angelavatar.mods.capability.Task;
 import com.angelavatar.mods.capability.modules.BuiltinCapabilities;
 import com.angelavatar.mods.capability.modules.GameInteractionHelper;
+import com.angelavatar.mods.capability.modules.LocalAStarPathfinder;
 import com.angelavatar.mods.capability.modules.LocomotionCapabilities;
 import com.angelavatar.mods.command.AngelAvatarCommands;
 import com.angelavatar.mods.command.AvatarCommand;
@@ -130,6 +131,31 @@ public final class CapabilityFrameworkTest {
                 "终点应靠近目标 (4,1,0)，实际: " + last);
         boolean passedThroughWall = path.stream().anyMatch(p -> p.x() == 2 && p.z() >= -2 && p.z() <= 2);
         assertTrue(!passedThroughWall, "路径不应穿过实心墙体");
+
+        // 同一段障碍替换为单层栅栏，不能从栅栏顶抄近路。
+        byte[] fenceCells = cells.clone();
+        for (int z = -2; z <= 2; z++) {
+            fenceCells[grid.indexOf(2, 1, z)] = LocalAStarPathfinder.CELL_BARRIER;
+            fenceCells[grid.indexOf(2, 2, z)] = LocalAStarPathfinder.CELL_OPEN;
+        }
+        var fence = new LocalAStarPathfinder.VoxelGrid(minX, minY, minZ, sx, sy, sz, fenceCells);
+        assertTrue(!fence.isStandable(2, 2, 0), "栅栏上方一格不能落脚");
+        var detour = LocalAStarPathfinder.findGridPath(fence, 0, 1, 0, 4, 1, 0, 3);
+        assertTrue(detour.stream().anyMatch(p -> p.x() >= 3)
+                        && detour.stream().noneMatch(p -> p.x() == 2 && Math.abs(p.z()) <= 2),
+                "A* 应绕过栅栏到达另一侧，实际: " + detour);
+
+        // 将栅栏一侧铺成高一格的平台，普通方块仍应允许起跳登台。
+        byte[] platformCells = fenceCells.clone();
+        for (int z = minZ; z < minZ + sz; z++) {
+            for (int x = 2; x < minX + sx; x++) {
+                platformCells[grid.indexOf(x, 1, z)] = LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        var platform = new LocalAStarPathfinder.VoxelGrid(minX, minY, minZ, sx, sy, sz, platformCells);
+        var ascent = LocalAStarPathfinder.findGridPath(platform, 0, 1, 0, 4, 2, 0, 3);
+        assertTrue(ascent.stream().anyMatch(p -> p.x() == 2 && p.y() == 2),
+                "普通一格平台应能跳上，实际: " + ascent);
     }
 
     private static void testLocalAStarClimbLadder() {
@@ -447,6 +473,8 @@ public final class CapabilityFrameworkTest {
             }
         };
 
+        int hand = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x0);
+        registry.register(new Capability(hand, "hand_a", "", CapabilityChannel.HAND, true, true, 0, List.of(), endlessHandler));
         registry.register(new Capability(loco1, "move_a", "", CapabilityChannel.LOCOMOTION, true, true, 0, List.of(), endlessHandler));
         registry.register(new Capability(loco2, "move_b", "", CapabilityChannel.LOCOMOTION, true, true, 0, List.of(), endlessHandler));
         registry.register(new Capability(head1, "look_a", "", CapabilityChannel.HEAD, true, true, 0, List.of(), endlessHandler));
@@ -475,6 +503,19 @@ public final class CapabilityFrameworkTest {
         assertEq(false, finished.getFirst().get("notify"), "抢占只记录");
         assertTrue(finished.getFirst().containsKey("reason"), "保留抢占原因");
         assertEq(2, set.runtime().currentTasks().size(), "cur_task_q 仍应为 move_b + look_a 共 2 个任务");
+
+        Task moving = active.stream().filter(t -> t.capabilityId() == loco2).findFirst().orElseThrow();
+        moving.setTerrainStep(true);
+        set.executeByAction("move_a", Map.of(), ctx);
+        set.executeByAction("hand_a", Map.of(), ctx);
+        assertEq(2, set.runtime().queuedCount(), "原子步骤期间移动和手部抢占都应等待");
+        assertEq(1, cancelCount.get(), "未打断原子步骤");
+        moving.setTerrainStep(false);
+        set.runtime().tick(1, set, ctx);
+        assertTrue(active.stream().anyMatch(t -> t.capabilityId() == hand), "释放手部后允许并行");
+        moving.setTerrainStep(true);
+        set.runtime().stopAll(set, ctx, "低血量生存反射中断");
+        assertTrue(active.isEmpty() && set.runtime().queuedCount() == 0, "紧急避险能够中断原子步骤");
     }
 
     private static void testNonInterruptibleQueueAndNextTaskLinks() {

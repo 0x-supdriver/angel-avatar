@@ -108,6 +108,27 @@ public final class GameInteractionHelper {
         return false;
     }
 
+    // 以本 tick 玩家实际扫过的体积检测台阶。贴着栅栏平移时没有相交，
+    // 正撞栅栏时抬高一格仍然相交；这两种情况都应留给原版碰撞滑动和 A* 绕行。
+    private static boolean needsStepJump(AngelFakePlayer player, double vx, double vz) {
+        var level = player.level();
+        return needsStepJump(player.getBoundingBox(), vx, vz, player.maxUpStep(),
+                box -> level.getBlockCollisions(player, box).iterator().hasNext());
+    }
+
+    static boolean needsStepJump(AABB bounds, double vx, double vz, double autoStep,
+                                 java.util.function.Predicate<AABB> collides) {
+        AABB body = bounds.deflate(1.0E-6D);
+        AABB sweep = body.expandTowards(vx, 0, vz);
+        if (!collides.test(sweep)) {
+            return false;
+        }
+        // 排除原版可自动迈过的低台阶，以及起跳或落脚时会撞头的路线。
+        return autoStep < 1.0D
+                && collides.test(sweep.move(0, autoStep, 0))
+                && !collides.test(sweep.move(0, 1.0D, 0));
+    }
+
     /**
      * 朝目标点执行单 tick 水平步进，含自动 1 格跳跃越障与摔落伤害规避。
      *
@@ -127,14 +148,15 @@ public final class GameInteractionHelper {
         double dx = target.x - pos.x;
         double dz = target.z - pos.z;
         double horizDist = Math.hypot(dx, dz);
-        if (horizDist < 1.0e-4) {
+        if (horizDist < 1.0e-4 && !player.onClimbable()) {
             return true;
         }
 
+        double divisor = Math.max(1.0e-4D, horizDist);
         double speed = player.isShiftKeyDown() ? 0.08D : (sprint ? 0.28D : 0.215D);
         double step = Math.min(speed, horizDist);
-        double vx = (dx / horizDist) * step;
-        double vz = (dz / horizDist) * step;
+        double vx = (dx / divisor) * step;
+        double vz = (dz / divisor) * step;
 
         int maxSafeFall = safeFallHeight(player);
         double nextX = pos.x + vx;
@@ -146,27 +168,9 @@ public final class GameInteractionHelper {
             player.setSprinting(false);
             speed = 0.08D;
             step = Math.min(speed, horizDist);
-            vx = (dx / horizDist) * step;
-            vz = (dz / horizDist) * step;
+            vx = (dx / divisor) * step;
+            vz = (dz / divisor) * step;
         }
-
-        // 前方 1 格障碍自动跳跃检测：探测点必须超出玩家 0.3 格碰撞箱半径（0.48 格），否则贴墙走时 nextX 仍在当前格内永远检测不到台阶
-        double dirX = dx / horizDist;
-        double dirZ = dz / horizDist;
-        double probeDist = Math.max(0.48D, step + 0.32D);
-        BlockPos frontFoot = BlockPos.containing(pos.x + dirX * probeDist, Math.floor(pos.y), pos.z + dirZ * probeDist);
-        BlockPos frontHead = frontFoot.above();
-        BlockPos frontAboveHead = frontHead.above();
-        var frontFootShape = level.getBlockState(frontFoot).getCollisionShape(level, frontFoot);
-        // 仅当前方格碰撞箱顶面确实高于当前脚底（> pos.y + 0.05）才视为障碍，避免站在半砖/农田/地毯上时把脚下同一格误判为墙而起跳
-        boolean footBlocked = !frontFootShape.isEmpty()
-                && (frontFoot.getY() + frontFootShape.max(net.minecraft.core.Direction.Axis.Y) > pos.y + 0.05D);
-        boolean headClear = level.getBlockState(frontHead).getCollisionShape(level, frontHead).isEmpty()
-                && level.getBlockState(frontAboveHead).getCollisionShape(level, frontAboveHead).isEmpty();
-        // 仅对可一步跨上的 1 格台阶（高差 0.45~1.35 且前方仍有水平位移）触发路点助跳，
-        // 绝不对头顶高悬的不可达目标（如高 6 格的封闭箱子）原地盲跳。
-        double dyToTarget = target.y - pos.y;
-        boolean stepUpWaypoint = dyToTarget > 0.45D && dyToTarget <= 1.35D && horizDist > 0.25D && horizDist < 1.6D;
 
         player.setSprinting(sprint && !player.isShiftKeyDown());
         Vec3 curMotion = player.getDeltaMovement();
@@ -190,7 +194,7 @@ public final class GameInteractionHelper {
             if (target.y >= pos.y - 0.2D || player.getAirSupply() < 120) {
                 vy = Math.max(vy, 0.08D);
             }
-        } else if ((footBlocked || player.horizontalCollision || stepUpWaypoint) && headClear && player.onGround()) {
+        } else if (player.onGround() && needsStepJump(player, vx, vz)) {
             vy = 0.42D; // 原版跳跃初速度
             player.setOnGround(false);
         } else if (inAir) {
@@ -199,6 +203,7 @@ public final class GameInteractionHelper {
             vz = curMotion.z * 0.55D + vz * 0.45D;
         }
         player.setDeltaMovement(vx, vy, vz);
+        if (horizDist < 1.0e-4D) return true; // 纯垂直攀爬保持原朝向
         // 若 HEAD 通道当前无独立 look_at/look_dir 任务占领，则平滑将头和身体转向前进方向，避免“螃蟹横移”
         float moveYaw = (float) (Math.toDegrees(Math.atan2(-vx, vz)));
         boolean hasHeadTask = false;
