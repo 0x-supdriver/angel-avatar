@@ -1415,6 +1415,11 @@ public final class LocomotionCapabilities {
                     if (!(task.args().get("sprint") instanceof Boolean)) {
                         sprint = !motion.reaches(Math.hypot(target.x - pos.x, target.z - pos.z), target.y - pos.y, false);
                     }
+                    Vec3 takeoff = Parkour.refineApproach(pos, target, motion, sprint);
+                    if (!takeoff.equals(pos) && player.getOnPos().above().equals(player.blockPosition())) {
+                        GameInteractionHelper.stepTowards(player, takeoff, false);
+                        return false;
+                    }
                     if (!Parkour.clearArc(player, target, motion, sprint)) {
                         stopMotion(player);
                         task.markFailed("跑酷跳跃超出当前能力、路径受阻或落点缺少支撑");

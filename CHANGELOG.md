@@ -21,6 +21,7 @@
 
 #### Navigation
 
+- Near the limit of a straight jump, `move` and `jump` can approach closer to the edge before takeoff. This addresses inconsistent refusals with Slowness IV and Jump Boost I while keeping the 0.20-block landing target.
 - Movement and pathfinding account for Speed, Slowness, Jump Boost and attribute modifiers. Routes check jump range, headroom and reachable ledges. Avatars can wait up to 40 ticks for a movement effect to expire before recalculating a jump.
 - The `jump` action in `parkour` mode checks the predicted arc and landing support before takeoff. It reports failure when the avatar lands away from the target.
 - Bridge building now requires crouching, backing up to the edge and aiming at the exposed side of the supporting block for three consecutive ticks. Avatars step onto the new block before planning the next segment, including gaps wider than the four-edit budget.
@@ -86,6 +87,7 @@
 
 #### 寻路
 
+- 同高直跳接近距离上限时，`move` 和跑酷跳跃可向边缘补一步再起跳，修正缓慢 IV 与跳跃提升 I 叠加时跨一格沟偶发拒跳的问题，保留 0.20 格落点精度目标。
 - 移动和寻路计入速度、缓慢、跳跃提升及属性修饰。按当前能力计算跨沟距离、头顶净空和可攀高差。移动效果即将到期时，假人可在起跳前等待最多 40 tick 再重算。
 - `jump` 的 `parkour` 模式在起跳前检查预计轨迹和落点支撑，偏离目标落地时返回失败。
 - 假人搭桥时潜行倒退到边缘，低头连续 3 tick 瞄准脚下支撑块的外侧面才放置。遇到超过 4 步预算的断桥，站稳在新桥面中心后再续算，等待期间停止预移动。

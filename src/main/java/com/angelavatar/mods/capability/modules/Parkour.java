@@ -80,13 +80,32 @@ final class Parkour {
         var motion = MovementProfile.atTakeoff(player);
         if (!canJump(cells, start.getX(), start.getY(), start.getZ(), dx, dz, span, motion)) return false;
         if (pauseAtEdge(player)) return true;
-        Vec3 takeoff = Vec3.atBottomCenterOf(start).add(dx * MovementProfile.TAKEOFF, 0, dz * MovementProfile.TAKEOFF);
+        Vec3 takeoff = takeoffPoint(start, end, motion);
         if (takeoff.distanceToSqr(player.position()) > .0009) {
             GameInteractionHelper.stepTowards(player, takeoff, false);
             return true;
         }
         launch(player, Vec3.atBottomCenterOf(end), motion, true);
         return true;
+    }
+
+    static Vec3 takeoffPoint(BlockPos start, BlockPos end, MovementProfile motion) {
+        int dx = end.getX() - start.getX(), dz = end.getZ() - start.getZ();
+        double offset = motion.takeoffOffset(Math.abs(dx) + Math.abs(dz));
+        return Vec3.atBottomCenterOf(start).add(Integer.signum(dx) * offset, 0, Integer.signum(dz) * offset);
+    }
+
+    // 探边的 0.2 格采样和助跑步长会改变首次判定位置。临界直跳可在同一支撑格内补齐助跑。
+    static Vec3 refineApproach(Vec3 pos, Vec3 target, MovementProfile motion, boolean sprint) {
+        if (Math.abs(target.y - pos.y) > .01) return pos;
+        BlockPos start = BlockPos.containing(pos), end = BlockPos.containing(target);
+        int dx = end.getX() - start.getX(), dz = end.getZ() - start.getZ();
+        int span = Math.abs(dx) + Math.abs(dz);
+        if (span < 2 || span > motion.maxSpan() || (dx != 0 && dz != 0)) return pos;
+        Vec3 point = takeoffPoint(start, end, motion);
+        if (point.distanceToSqr(pos) <= .0009 || point.distanceToSqr(target) >= pos.distanceToSqr(target)
+                || !motion.reaches(point.distanceTo(target), 0, sprint)) return pos;
+        return point;
     }
 
     // 显式跑酷支持斜跳和高低差。逐 tick 校验玩家碰撞箱，末 tick 的下落截到落脚面。

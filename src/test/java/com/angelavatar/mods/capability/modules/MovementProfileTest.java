@@ -93,11 +93,57 @@ class MovementProfileTest {
         assertEquals(TerrainSearch.Action.WALK,plan.steps().getFirst().action());
     }
 
+    @Test void dedicatedServerPotionMatrix() {
+        // 443972b 专服同高直跳。表中记录起终点方块中心距离，1 代表只能跨步。
+        double[] speeds = {1, 1.2, 1.4, .85, .7, .55, .4, 1.4 * .85, 1.4 * .4};
+        int[][] distances = {
+                {3,4,4}, {4,4,5}, {4,5,6}, {3,3,4}, {2,3,3},
+                {2,2,2}, {1,2,2}, {4,4,5}, {2,2,2}
+        };
+        for (int i = 0; i < speeds.length; i++) {
+            for (int boost = 0; boost < 3; boost++) {
+                var m = MovementProfile.simulate(speeds[i], .42 + .1 * boost, .08);
+                int span = distances[i][boost];
+                assertEquals(span, m.maxSpan(), "speed=" + speeds[i] + ", boost=" + boost);
+                if (span > 1) {
+                    assertFalse(route(m,span,0,0).isEmpty());
+                    assertTrue(m.reaches(span - m.takeoffOffset(span) + .03, 0, true));
+                }
+                assertTrue(route(m,span+1,0,0).isEmpty());
+            }
+        }
+    }
+
+    @Test void slownessFourAndJumpOneAlignFromDifferentRunUps() {
+        var m = MovementProfile.simulate(.4, .52, .08);
+        assertFalse(m.reaches(2 - .32, 0, true));
+        assertEquals(.32, NORMAL.takeoffOffset(3));
+        for (int[] axis : new int[][]{{1,0},{-1,0},{0,1},{0,-1}}) {
+            var center = new Vec3(-9.5, 65, 7.5);
+            var target = center.add(2 * axis[0], 0, 2 * axis[1]);
+            for (double offset : new double[]{.25, .30, .32, .35, .38, .44}) {
+                Vec3 pos = center.add(offset * axis[0], 0, offset * axis[1]);
+                for (int tick = 0; tick < 5; tick++) {
+                    Vec3 point = Parkour.refineApproach(pos, target, m, true);
+                    if (point.equals(pos)) break;
+                    pos = pos.add(Parkour.velocity(pos, point, .08 * m.speedScale(), 1, 0));
+                }
+                assertTrue(m.reaches(pos.distanceTo(target),0,true));
+                assertTrue(pos.distanceTo(center) < .5);
+                assertFalse(m.reaches(pos.distanceTo(target),0,false));
+                for (int t = m.flightTicks(); t > 0; t--) {
+                    pos = pos.add(Parkour.velocity(pos,target,m.airSpeed(),t,0));
+                }
+                assertTrue(pos.distanceTo(target) <= .20);
+            }
+        }
+    }
+
     @Test void steeringReachesLandingWithoutOvershoot() {
         for (var m : List.of(NORMAL,SPEED,BOOST,MovementProfile.simulate(1.4,.62,.08))) {
             for (int span = 2; span <= m.maxSpan(); span++) {
                 var target = new Vec3(span,0,0);
-                var pos = new Vec3(MovementProfile.TAKEOFF,0,0);
+                var pos = new Vec3(m.takeoffOffset(span),0,0);
                 double vy = m.jump();
                 for (int i = m.flightTicks(); i > 0; i--) {
                     var velocity = Parkour.velocity(pos,target,m.airSpeed(),i,vy);

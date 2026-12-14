@@ -9,7 +9,10 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 record MovementProfile(double speedScale, double jump, double gravity, int flightTicks,
                        double apex, int clearance, int maxSpan, int maxRise) {
     static final MovementProfile NORMAL = simulate(1, .42, .08);
-    static final double TAKEOFF = .32;
+    private static final double TAKEOFF = .32;
+    private static final double EDGE_TAKEOFF = .40; // 仍在支撑格内，距边缘 0.10 格
+    private static final double LANDING_TOLERANCE = .20;
+    private static final double PLANNING_MARGIN = LANDING_TOLERANCE - .05;
     static final int MAX_SPAN = 8;
     private static final double JUMP_SPEED = .26;
 
@@ -66,7 +69,11 @@ record MovementProfile(double speedScale, double jump, double gravity, int fligh
 
     boolean reaches(double distance, double rise, boolean sprint) {
         int ticks = ticksToLanding(rise);
-        return ticks > 0 && distance <= speed(sprint) * ticks + .2;
+        return ticks > 0 && distance <= speed(sprint) * ticks + LANDING_TOLERANCE;
+    }
+
+    double takeoffOffset(int span) {
+        return span <= TAKEOFF + airSpeed() * flightTicks + PLANNING_MARGIN ? TAKEOFF : EDGE_TAKEOFF;
     }
 
     static MovementProfile simulate(double scale, double jump, double gravity) {
@@ -83,7 +90,7 @@ record MovementProfile(double speedScale, double jump, double gravity, int fligh
         if (y > 0 || ticks == 0 || scale <= 0)
             return new MovementProfile(scale, jump, gravity, 0, 0, 0, 0, 0);
         // 在目标格中心前 0.20 格以内落地，给边沿对齐、侧偏和取整留余量。
-        int span = Math.min(MAX_SPAN, (int)Math.floor(TAKEOFF + JUMP_SPEED * scale * ticks + .15));
+        int span = Math.min(MAX_SPAN, (int)Math.floor(EDGE_TAKEOFF + JUMP_SPEED * scale * ticks + PLANNING_MARGIN));
         int rise = Math.min(3, (int)Math.floor(highest - .01));
         return new MovementProfile(scale, jump, gravity, ticks, highest,
                 (int)Math.ceil(highest + 1.8), span, Math.max(0, rise));
