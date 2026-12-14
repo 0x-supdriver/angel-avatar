@@ -473,6 +473,8 @@ public final class CapabilityFrameworkTest {
             }
         };
 
+        int hand = CapabilityId.encode(CapabilityId.MODULE_INTERACTION, 0x0);
+        registry.register(new Capability(hand, "hand_a", "", CapabilityChannel.HAND, true, true, 0, List.of(), endlessHandler));
         registry.register(new Capability(loco1, "move_a", "", CapabilityChannel.LOCOMOTION, true, true, 0, List.of(), endlessHandler));
         registry.register(new Capability(loco2, "move_b", "", CapabilityChannel.LOCOMOTION, true, true, 0, List.of(), endlessHandler));
         registry.register(new Capability(head1, "look_a", "", CapabilityChannel.HEAD, true, true, 0, List.of(), endlessHandler));
@@ -501,6 +503,19 @@ public final class CapabilityFrameworkTest {
         assertEq(false, finished.getFirst().get("notify"), "抢占只记录");
         assertTrue(finished.getFirst().containsKey("reason"), "保留抢占原因");
         assertEq(2, set.runtime().currentTasks().size(), "cur_task_q 仍应为 move_b + look_a 共 2 个任务");
+
+        Task moving = active.stream().filter(t -> t.capabilityId() == loco2).findFirst().orElseThrow();
+        moving.setTerrainStep(true);
+        set.executeByAction("move_a", Map.of(), ctx);
+        set.executeByAction("hand_a", Map.of(), ctx);
+        assertEq(2, set.runtime().queuedCount(), "原子步骤期间移动和手部抢占都应等待");
+        assertEq(1, cancelCount.get(), "未打断原子步骤");
+        moving.setTerrainStep(false);
+        set.runtime().tick(1, set, ctx);
+        assertTrue(active.stream().anyMatch(t -> t.capabilityId() == hand), "释放手部后允许并行");
+        moving.setTerrainStep(true);
+        set.runtime().stopAll(set, ctx, "低血量生存反射中断");
+        assertTrue(active.isEmpty() && set.runtime().queuedCount() == 0, "紧急避险能够中断原子步骤");
     }
 
     private static void testNonInterruptibleQueueAndNextTaskLinks() {

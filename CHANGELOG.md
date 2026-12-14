@@ -20,6 +20,7 @@
 
 #### Navigation
 
+- Explicit movement now tries ordinary routes first. With `allow_world_modify` enabled, a blocked avatar may use up to four terrain edits per plan to bridge, pillar up or dig through natural blocks. Automatic digging avoids nearby lighting and decorations. Wandering and following do not trigger terrain edits.
 - Local path retries now check the block beneath an eight-block descent so avatars can leave a ladder onto a deep staircase.
 - A* no longer treats unknown terrain below a snapshot or in unloaded chunks as solid ground. Routes through wooden doors and closed fence gates follow the opening axis, and avatars avoid opening doors when passing sideways.
 
@@ -75,6 +76,7 @@
 
 #### 寻路
 
+- `move` 和 `sneak_move` 优先走普通路线。允许修改地形时，无路可走才尝试搭桥、垫高或挖穿自然材料，每次规划最多 4 步改地形。自动挖掘避开附近光源和装饰，漫步、跟随不会触发。
 - 局部重算时补采向下第八格的脚下支撑，修复假人无法沿梯子下到深坑第一阶的问题。
 - A* 不再把快照下方和未加载区块当作可站立的地面。假人沿门洞方向穿过木门和关闭的栅栏门，侧向经过时不再主动开门。
 

@@ -4,11 +4,12 @@
 #   1. 均衡模式（当前默认）：兼顾生存与探索，适合常规生存服。
 #   2. 保守模式（怕死/保装备）：low_health_ratio=0.45, max_drop_bonus=0, kite_distance_bias=0.5
 #   3. 激进模式（强攻/冒险）：low_health_ratio=0.20, max_drop_bonus=1, kite_distance_bias=-0.3
-#   4. 建筑服防破坏模式：allow_world_modify=false（禁止保命时挖地/垫方块/堵洞）
+#   4. 建筑服防破坏模式：allow_world_modify=false（禁止自动破墙、搭桥、垫高及其他地形修改）
 
 survival_reflex:
   enabled: true
   low_health_ratio: 0.35
+  # 显式移动无路时可自动挖掘自然材料、搭桥或垫高。每次增强规划最多改动 4 步。
   allow_world_modify: true
   cooldown_seconds: 5.0
 

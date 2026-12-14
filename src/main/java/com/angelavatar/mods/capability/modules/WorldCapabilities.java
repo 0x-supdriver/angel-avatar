@@ -158,7 +158,7 @@ public final class WorldCapabilities {
     }
 
     /** 拟真逐帧挖掘处理器：轮询切出最佳工具、平滑转头看向方块、按原版硬度累计裂纹并挥手。 */
-    private static final class MineHandler implements CapabilityHandler.ControlsLook {
+    static final class MineHandler implements CapabilityHandler.ControlsLook {
         private static final String KEY_POS = "mine_pos";
         private static final String KEY_PROGRESS = "mine_progress";
         private static final String KEY_SWITCH = "mine_switch";
@@ -227,6 +227,10 @@ public final class WorldCapabilities {
             float next = (prev == null ? 0.0F : prev) + step;
             if (next >= 1.0F) {
                 level.destroyBlockProgress(player.getId(), pos, -1);
+                if (task.terrainStep() && !TerrainSnapshot.mayDig(level, pos)) {
+                    task.markFailed("越障挖掘区域已受保护");
+                    return true;
+                }
                 boolean destroyed = player.gameMode.destroyBlock(pos);
                 if (!destroyed) {
                     // 破坏返回 false（不可破坏方块/无权限/被其他机制拦截）不能算"完成"

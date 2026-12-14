@@ -165,6 +165,21 @@ public final class LocomotionCapabilities {
         ));
     }
 
+    private static final java.util.Set<String> LOW_VALUE_BLOCK_IDS = java.util.Set.of(
+            "minecraft:dirt", "minecraft:coarse_dirt", "minecraft:cobblestone",
+            "minecraft:cobbled_deepslate", "minecraft:stone", "minecraft:deepslate",
+            "minecraft:netherrack", "minecraft:andesite", "minecraft:diorite",
+            "minecraft:granite", "minecraft:tuff", "minecraft:sandstone"
+    );
+
+    static boolean isLowValueBlockItem(net.minecraft.world.item.ItemStack stack) {
+        if (!RealisticBlockHelper.isSolidBlockItem(stack)) {
+            return false;
+        }
+        String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+        return LOW_VALUE_BLOCK_IDS.contains(id) || id.endsWith("_planks");
+    }
+
     private static final class MoveHandler implements CapabilityHandler.ControlsLook {
 
         private static final String KEY_TARGET = "move_target";
@@ -182,7 +197,7 @@ public final class LocomotionCapabilities {
         private static final String KEY_REPLAN_COUNT = "move_replan_count";
         private static final String KEY_HEIGHTS = "move_height_retry";
         private static final String KEY_GATES = "move_gates";
-        private static final String KEY_STEP_UP_POS = "move_step_up_pos";
+        private static final String KEY_TERRAIN = "move_terrain";
 
         private final boolean defaultForceSneak;
 
@@ -234,7 +249,9 @@ public final class LocomotionCapabilities {
             task.putState(KEY_WAYPOINTS, null);
             task.putState(KEY_WAYPOINT_IDX, 0);
             task.putState(KEY_PATH_FUTURE, null);
-            task.putState(KEY_STEP_UP_POS, null);
+            // 漫步、逃生等委托移动不能擅自拆墙。
+            task.putState(KEY_TERRAIN, task.capabilityId() == MOVE || task.capabilityId() == SNEAK_MOVE
+                    ? new TerrainFallback() : null);
             task.putState("last_x", null);
             task.putState("last_y", null);
             task.putState("last_z", null);
@@ -272,6 +289,15 @@ public final class LocomotionCapabilities {
             Vec3 target = task.getState(KEY_TARGET, Vec3.class);
             if (player == null || target == null) {
                 return true;
+            }
+            TerrainFallback terrain = task.getState(KEY_TERRAIN, TerrainFallback.class);
+            if (task.terrainStep()) return terrain.tick(ctx, task, task.getState(KEY_WAYPOINT_IDX, Integer.class));
+            if (terrain != null && terrain.planning()) {
+                var path = terrain.poll(ctx);
+                if (path == null) return false;
+                task.putState(KEY_WAYPOINTS, path);
+                task.putState(KEY_WAYPOINT_IDX, 0);
+                task.putState(KEY_STUCK, 0);
             }
             GatePassage gates = task.getState(KEY_GATES, GatePassage.class);
             if (gates != null && gates.afterCrossing(player)) return false;
@@ -359,6 +385,7 @@ public final class LocomotionCapabilities {
                 task.putState(KEY_PATH_IS_LOCAL, Boolean.FALSE);
                 try {
                     List<Vec3> computed = (List<Vec3>) future.getNow(List.of());
+                    if (terrain != null) terrain.discard();
                     if (computed != null && !computed.isEmpty()) {
                         task.putState(KEY_WAYPOINTS, computed);
                         task.putState(KEY_WAYPOINT_IDX,
@@ -368,8 +395,17 @@ public final class LocomotionCapabilities {
                     } else {
                         task.putState(KEY_WAYPOINTS, null);
                         task.putState(KEY_WAYPOINT_IDX, 0);
+                        if (terrain != null && player.onGround() && TerrainFallback.allowed(player)
+                                && target.distanceToSqr(player.position()) > 1.5D) {
+                            var goal = resolvePathfindGoal(player.level(), target);
+                            if (terrain.ready(ctx, goal)) {
+                                player.setDeltaMovement(0, player.getDeltaMovement().y, 0);
+                                terrain.begin(ctx, goal, maxDrop(player), buildingBlocks(player));
+                                return false;
+                            }
+                        }
                     }
-                } catch (RuntimeException ignored) {
+                } catch (java.util.concurrent.CompletionException ignored) {
                 }
             }
 
@@ -379,6 +415,10 @@ public final class LocomotionCapabilities {
             if (waypoints != null && !waypoints.isEmpty()) {
                 int idx = Optional.ofNullable(task.getState(KEY_WAYPOINT_IDX, Integer.class)).orElse(0);
                 while (idx < waypoints.size()) {
+                    if (terrain != null && terrain.needsAction(idx)) {
+                        task.putState(KEY_WAYPOINT_IDX, idx);
+                        return terrain.tick(ctx, task, idx);
+                    }
                     Vec3 wp = waypoints.get(idx);
                     double wpDist = Math.hypot(wp.x - player.getX(), wp.z - player.getZ());
                     // 拐角路点（前后方向发生变化）收紧至 0.35 格才推进，避免提前切角擦碰仙人掌或卡墙角
@@ -416,22 +456,22 @@ public final class LocomotionCapabilities {
                     // 借鉴 D* 前瞻感知：每 6 tick 轻量校验未来 8 步，发现动态障碍时立刻局部窗口拼接修复
                     long nextLookahead = Optional.ofNullable(task.getState(KEY_NEXT_LOOKAHEAD, Long.class)).orElse(0L);
                     long nextRepair = Optional.ofNullable(task.getState(KEY_NEXT_REPAIR, Long.class)).orElse(0L);
-                    if (task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class) == null
+                    if ((terrain == null || !terrain.following())
+                            && task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class) == null
                             && (player.onGround() || player.onClimbable() || player.isInWater())
                             && ctx.gameTime() >= nextLookahead && ctx.gameTime() >= nextRepair) {
                         task.putState(KEY_NEXT_LOOKAHEAD, ctx.gameTime() + 6L);
                         var beh = com.angelavatar.mods.config.AvatarConfig.behavior;
                         int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player) + beh.maxDropBonus());
-                        boolean allowBridge = beh.allowWorldModify() && findLowValueBlockSlot(player) >= 0;
                         int brokenIdx = LocalAStarPathfinder.findFirstBlockedWaypoint(
-                                player.level(), player.blockPosition(), waypoints, idx, 8, maxDrop, allowBridge);
+                                player.level(), player.blockPosition(), waypoints, idx, 8, maxDrop, false);
                         if (brokenIdx >= 0) {
                             task.putState(KEY_NEXT_REPAIR, ctx.gameTime() + 16L);
                             var goalPos = resolvePathfindGoal(player.level(), target);
                             task.putState(KEY_PATH_IS_LOCAL, Boolean.TRUE);
                             task.putState(KEY_PATH_FUTURE, LocalAStarPathfinder.repairPathAsync(
                                     player.level(), player.blockPosition(), waypoints, idx, brokenIdx,
-                                    goalPos, maxDrop, allowBridge));
+                                    goalPos, maxDrop, false));
                         }
                     }
                 }
@@ -439,41 +479,6 @@ public final class LocomotionCapabilities {
 
             if (gates != null && gates.openAhead(player, stepTarget)) return false;
             var behavior = com.angelavatar.mods.config.AvatarConfig.behavior;
-            int activeWpIdx = Optional.ofNullable(task.getState(KEY_WAYPOINT_IDX, Integer.class)).orElse(0);
-            boolean onWaypointPath = waypoints != null && activeWpIdx < waypoints.size();
-            if (behavior.allowWorldModify() && onWaypointPath && !player.onClimbable()) {
-                // 处理正在进行的真实起跳垫脚动作（等脚底完全离开方块碰撞箱 >= +1.02D 再右键放置）
-                var pendingStepUp = task.getState(KEY_STEP_UP_POS, net.minecraft.core.BlockPos.class);
-                if (pendingStepUp != null) {
-                    if (player.getY() >= pendingStepUp.getY() + 1.02D) {
-                        if (placeLowValueBlock(player, pendingStepUp)) {
-                            task.putState(KEY_STEP_UP_POS, null);
-                        }
-                    } else if (player.onGround() && player.getY() < pendingStepUp.getY() + 0.5D) {
-                        task.putState(KEY_STEP_UP_POS, null);
-                    }
-                    return false;
-                }
-                // 若 A* 路点需要搭桥（脚下悬空）或原地垫脚上升，自动消耗低价值方块（石头/泥土/圆石/木板等）
-                var wpBlock = net.minecraft.core.BlockPos.containing(stepTarget.x, stepTarget.y, stepTarget.z);
-                double hDist = Math.hypot(stepTarget.x - player.getX(), stepTarget.z - player.getZ());
-                if (wpBlock.below().equals(player.blockPosition()) && hDist <= 0.35D && player.onGround()
-                        && player.level().getBlockState(player.blockPosition().above(2)).canBeReplaced()) {
-                    var feet = player.blockPosition();
-                    if (findLowValueBlockSlot(player) >= 0) {
-                        player.setXRot(85.0F);
-                        player.setDeltaMovement(0.0D, 0.42D, 0.0D);
-                        player.setOnGround(false);
-                        task.putState(KEY_STEP_UP_POS, feet);
-                        return false;
-                    }
-                } else if (player.level().getFluidState(wpBlock).isEmpty()
-                        && player.level().getBlockState(wpBlock.below()).canBeReplaced()
-                        && player.distanceToSqr(Vec3.atCenterOf(wpBlock.below())) <= 20.25D) {
-                    placeLowValueBlock(player, wpBlock.below());
-                }
-            }
-
             boolean forceSneak = Boolean.TRUE.equals(task.getState(KEY_FORCE_SNEAK, Boolean.class));
             boolean needDropDown = stepTarget.y < player.getY() - 0.5D;
             int maxSafeFall = Math.max(3, GameInteractionHelper.safeFallHeight(player) + behavior.maxDropBonus());
@@ -541,6 +546,14 @@ public final class LocomotionCapabilities {
                     task.putState(KEY_REPLAN_COUNT, replans + 1);
                     startAsyncPathfind(player, target, task, true);
                 }
+                // 同一移动任务可能需要第二段搭桥。冷却只限制增强规划，普通重算照常进行。
+                if (stuck >= MAX_STUCK_TICKS && terrain != null && TerrainFallback.allowed(player)
+                        && terrain.waitingForRetry(ctx, resolvePathfindGoal(player.level(), target))) {
+                    task.putState(KEY_STUCK, 0);
+                    if (task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class) == null)
+                        startAsyncPathfind(player, target, task, true);
+                    return false;
+                }
                 if (stuck >= MAX_STUCK_TICKS) {
                     var pending = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
                     if (pending != null && !pending.isDone()) {
@@ -562,48 +575,37 @@ public final class LocomotionCapabilities {
             return false;
         }
 
-        private static final java.util.Set<String> LOW_VALUE_BLOCK_IDS = java.util.Set.of(
-                "minecraft:dirt", "minecraft:coarse_dirt", "minecraft:cobblestone",
-                "minecraft:cobbled_deepslate", "minecraft:stone", "minecraft:deepslate",
-                "minecraft:netherrack", "minecraft:andesite", "minecraft:diorite",
-                "minecraft:granite", "minecraft:tuff", "minecraft:sandstone"
-        );
-
-        private static boolean isLowValueBlockItem(net.minecraft.world.item.ItemStack stack) {
-            if (!RealisticBlockHelper.isSolidBlockItem(stack)) {
-                return false;
-            }
-            String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-            return LOW_VALUE_BLOCK_IDS.contains(id) || id.endsWith("_planks");
-        }
-
-        private static int findLowValueBlockSlot(AngelFakePlayer player) {
-            var inv = player.getInventory();
+        private static int buildingBlocks(AngelFakePlayer player) {
+            int count = 0;
             for (int i = 0; i < 36; i++) {
-                if (isLowValueBlockItem(inv.getItem(i))) {
-                    return i;
-                }
+                var stack = player.getInventory().getItem(i);
+                if (isLowValueBlockItem(stack)) count += stack.getCount();
             }
-            return -1;
+            return count;
         }
 
-        private static boolean placeLowValueBlock(AngelFakePlayer player, net.minecraft.core.BlockPos pos) {
-            return RealisticBlockHelper.placeBlockRealistically(player, pos, MoveHandler::isLowValueBlockItem);
+        private static int maxDrop(AngelFakePlayer player) {
+            return Math.max(3, GameInteractionHelper.safeFallHeight(player)
+                    + com.angelavatar.mods.config.AvatarConfig.behavior.maxDropBonus());
         }
 
         private static void startAsyncPathfind(AngelFakePlayer player, Vec3 target, Task task, boolean retry) {
-            int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player)
-                    + com.angelavatar.mods.config.AvatarConfig.behavior.maxDropBonus());
-            boolean allowBridge = com.angelavatar.mods.config.AvatarConfig.behavior.allowWorldModify()
-                    && findLowValueBlockSlot(player) >= 0;
+            int maxDrop = maxDrop(player);
+            var terrain = task.getState(KEY_TERRAIN, TerrainFallback.class);
+            if (terrain != null && terrain.following()) {
+                terrain.discard();
+                task.putState(KEY_WAYPOINTS, null);
+            }
             var goal = resolvePathfindGoal(player.level(), target);
             task.putState(KEY_PATH_FUTURE,
-                    LocalAStarPathfinder.findPathAsync(player, goal, maxDrop, allowBridge,
+                    LocalAStarPathfinder.findPathAsync(player, goal, maxDrop, false,
                             task.getState(KEY_HEIGHTS, LocalAStarPathfinder.HeightRetry.class), retry));
         }
 
         @Override
         public void onCancel(AvatarRuntimeContext ctx, Task task) {
+            var terrain = task.getState(KEY_TERRAIN, TerrainFallback.class);
+            if (terrain != null) terrain.cancel(ctx, task);
             var future = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
             if (future != null) {
                 future.cancel(false);

@@ -27,6 +27,10 @@ public final class Task {
     private UUID nextTaskUuid;
     private String failureReason;
     private UUID targetUuid;
+    // 移动任务执行一个原子改地形步骤期间临时占用 HAND，同通道抢占推迟到步骤结束。
+    private boolean terrainStep;
+    public boolean terrainStep() { return terrainStep; }
+    public void setTerrainStep(boolean active) { terrainStep = active; }
 
     public UUID targetUuid() { return targetUuid; }
 
