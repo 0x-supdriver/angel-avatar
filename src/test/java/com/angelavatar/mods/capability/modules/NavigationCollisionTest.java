@@ -43,7 +43,7 @@ class NavigationCollisionTest {
         var grid = LocalAStarPathfinder.expandHeight(heightSnapshot(true, false), 0, 0, 0, -64, 319,
                 (x, y, z) -> {
                     assertTrue(Math.abs(x) <= 8 && Math.abs(z) <= 8);
-                    assertTrue(y >= -8 && y <= 9 && Math.abs(y) > 5);
+                    assertTrue(y >= -9 && y <= 9 && Math.abs(y) > 5);
                     return x == 0 && z == 0 && y > 0 && y <= 8
                             ? LocalAStarPathfinder.CELL_CLIMBABLE : LocalAStarPathfinder.CELL_OPEN;
                 });
@@ -79,12 +79,46 @@ class NavigationCollisionTest {
         assertTrue(path.getLast().x() >= 8);
     }
 
+    // 原版 maze_11.mcfunction 的碰撞地形。梯子东侧第一阶顶面 Y57，承重块 Y56。
+    private static byte deepPitCell(int x, int y, int z) {
+        if (x >= 156 && x <= 165 && z >= 111 && z <= 113 && y >= 55 && y <= 64) {
+            if (x == 156) return CELL_CLIMBABLE;
+            return y <= x - 101 ? CELL_SOLID : CELL_OPEN;
+        }
+        if (y <= 64) return CELL_SOLID;
+        if (y <= 71 && (x == 144 || x == 175 || z == 96 || z == 127)) return CELL_SOLID;
+        if (y <= 67 && ((x == 151 && (z < 101 || z > 103))
+                || (x == 168 && (z < 120 || z > 122)))) return CELL_SOLID;
+        if (y <= 72 && ((x >= 154 && x <= 166 && (z == 110 || z == 114))
+                || (x == 160 && (z <= 110 || z >= 114)))) return CELL_SOLID;
+        return CELL_OPEN;
+    }
+
     @Test
-    void cliffExtendsDownToEightBlocks() {
+    void retryFromMaze11CornerDescendsLadderAndReachesExit() {
+        byte[] cells = new byte[46 * 12 * 36];
+        var grid = new VoxelGrid(143, 60, 93, 46, 12, 36, cells);
+        for (int y = 60; y <= 71; y++) {
+            for (int z = 93; z <= 128; z++) {
+                for (int x = 143; x <= 188; x++) {
+                    cells[grid.indexOf(x, y, z)] = deepPitCell(x, y, z);
+                }
+            }
+        }
+        var expanded = expandHeight(grid, 159, 65, 109, -64, 319, NavigationCollisionTest::deepPitCell);
+        var path = findGridPathBounded(expanded, 159, 65, 109, 172, 65, 112, 3, false, 2500);
+        assertTrue(path.stream().anyMatch(p -> p.x() == 157 && p.y() == 57), path::toString);
+        assertTrue(path.getLast().x() >= 171 && path.getLast().y() == 65, path::toString);
+    }
+
+    @Test
+    void cliffIncludesSupportBelowEighthBlock() {
         var grid = LocalAStarPathfinder.expandHeight(heightSnapshot(false, true), 0, 0, 0, -64, 319,
-                (x, y, z) -> y == -8 ? LocalAStarPathfinder.CELL_WATER : LocalAStarPathfinder.CELL_OPEN);
+                (x, y, z) -> x == 1 && y == -8 ? LocalAStarPathfinder.CELL_WATER : LocalAStarPathfinder.CELL_OPEN);
         assertEquals(LocalAStarPathfinder.CELL_WATER, grid.get(1, -8, 0));
-        assertFalse(grid.inBounds(1, -9, 0));
+        assertEquals(CELL_OPEN, grid.get(1, -9, 0));
+        assertFalse(grid.isStandable(2, -8, 0), "额外采到空气仍不能落脚");
+        assertFalse(grid.inBounds(1, -10, 0));
     }
 
     @Test

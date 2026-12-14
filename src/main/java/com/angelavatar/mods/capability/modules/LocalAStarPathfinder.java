@@ -329,7 +329,8 @@ public final class LocalAStarPathfinder {
         int maxZ = Math.min(grid.minZ + grid.sizeZ - 1, sz + LOCAL_HEIGHT_RADIUS);
         int oldTop = grid.minY + grid.sizeY - 1;
         int top = Math.max(oldTop, Math.min(worldMaxY, sy + LOCAL_HEIGHT_RADIUS + 1));
-        int bottom = Math.min(grid.minY, Math.max(worldMinY, sy - LOCAL_HEIGHT_RADIUS));
+        // ±8 格指脚部可达高度。上界要读头部净空，下界也要读脚下的真实支撑块。
+        int bottom = Math.min(grid.minY, Math.max(worldMinY, sy - LOCAL_HEIGHT_RADIUS - 1));
         // 不裁掉原快照中的远端目标。总高度仍受原有上限约束，优先保留上方净空。
         top = Math.min(top, grid.minY + MAX_VERTICAL_SPAN - 1);
         bottom = Math.max(bottom, top - MAX_VERTICAL_SPAN + 1);

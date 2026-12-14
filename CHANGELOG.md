@@ -20,6 +20,7 @@
 
 #### Navigation
 
+- Local path retries now check the block beneath an eight-block descent so avatars can leave a ladder onto a deep staircase.
 - A* no longer treats unknown terrain below a snapshot or in unloaded chunks as solid ground. Routes through wooden doors and closed fence gates follow the opening axis, and avatars avoid opening doors when passing sideways.
 
 #### Avatar vision
@@ -74,6 +75,7 @@
 
 #### 寻路
 
+- 局部重算时补采向下第八格的脚下支撑，修复假人无法沿梯子下到深坑第一阶的问题。
 - A* 不再把快照下方和未加载区块当作可站立的地面。假人沿门洞方向穿过木门和关闭的栅栏门，侧向经过时不再主动开门。
 
 #### 假人视觉
