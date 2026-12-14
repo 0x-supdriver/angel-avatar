@@ -11,6 +11,27 @@ class NavigationCollisionTest {
     private static final AABB PLAYER = new AABB(0.1, 0, 0.2, 0.7, 1.8, 0.8);
     private static final AABB STEP = new AABB(1, 0, 0, 2, 1, 1);
 
+    @Test
+    void closedFenceGateNeedsTwoBlocksOfClearance() {
+        // 单行走廊，门两侧无法绕行。门上方先留空，独立验证门顶不能承重。
+        byte[] cells = new byte[6 * 5];
+        var grid = new LocalAStarPathfinder.VoxelGrid(0, 0, 0, 6, 5, 1, cells);
+        for (int x = 0; x < 6; x++) {
+            cells[grid.indexOf(x, 0, 0)] = LocalAStarPathfinder.CELL_SOLID;
+        }
+        cells[grid.indexOf(2, 1, 0)] = LocalAStarPathfinder.CELL_GATE;
+        assertFalse(grid.isStandable(2, 2, 0));
+
+        cells[grid.indexOf(2, 3, 0)] = LocalAStarPathfinder.CELL_SOLID;
+        var through = LocalAStarPathfinder.findGridPathBounded(grid, 0, 1, 0, 5, 1, 0, 3, false, 100);
+        assertTrue(through.contains(new LocalAStarPathfinder.GridPoint(2, 1, 0)));
+        assertTrue(through.getLast().x() >= 4);
+
+        cells[grid.indexOf(2, 2, 0)] = LocalAStarPathfinder.CELL_SOLID;
+        var blocked = LocalAStarPathfinder.findGridPathBounded(grid, 0, 1, 0, 5, 1, 0, 3, false, 100);
+        assertTrue(blocked.stream().noneMatch(p -> p.x() >= 2));
+    }
+
     private static List<LocalAStarPathfinder.GridPoint> acrossTrench(int landingX, int ceilingX) {
         // 单行地形，脚底 y=5，沟底超出安全下落 3 格的范围。
         byte[] cells = new byte[7 * 10];

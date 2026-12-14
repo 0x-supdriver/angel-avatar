@@ -180,6 +180,7 @@ public final class LocomotionCapabilities {
         private static final String KEY_NEXT_LOOKAHEAD = "move_next_lookahead";
         private static final String KEY_NEXT_REPAIR = "move_next_repair";
         private static final String KEY_REPLAN_COUNT = "move_replan_count";
+        private static final String KEY_GATES = "move_gates";
         private static final String KEY_STEP_UP_POS = "move_step_up_pos";
 
         private final boolean defaultForceSneak;
@@ -221,6 +222,7 @@ public final class LocomotionCapabilities {
                 prevFuture.cancel(true);
             }
             task.clearFailure();
+            task.putState(KEY_GATES, new GatePassage());
             task.putState(KEY_TARGET, target);
             task.putState(KEY_FUZZY, fuzzy);
             task.putState(KEY_TOLERANCE, tolerance);
@@ -267,10 +269,13 @@ public final class LocomotionCapabilities {
             if (player == null || target == null) {
                 return true;
             }
+            GatePassage gates = task.getState(KEY_GATES, GatePassage.class);
+            if (gates != null && gates.afterCrossing(player)) return false;
             boolean fuzzy = Boolean.TRUE.equals(task.getState(KEY_FUZZY, Boolean.class));
             double tolerance = Optional.ofNullable(task.getState(KEY_TOLERANCE, Double.class))
                     .orElse(DEFAULT_FUZZY_TOLERANCE);
-            if (isTargetReached(player.position(), target, fuzzy, tolerance)) {
+            if (isTargetReached(player.position(), target, fuzzy, tolerance)
+                    && (gates == null || !gates.mustFinishCrossing(target))) {
                 var pending = task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class);
                 if (pending != null && !pending.isDone()) {
                     pending.cancel(true);
@@ -428,6 +433,7 @@ public final class LocomotionCapabilities {
                 }
             }
 
+            if (gates != null && gates.openAhead(player, stepTarget)) return false;
             var behavior = com.angelavatar.mods.config.AvatarConfig.behavior;
             int activeWpIdx = Optional.ofNullable(task.getState(KEY_WAYPOINT_IDX, Integer.class)).orElse(0);
             boolean onWaypointPath = waypoints != null && activeWpIdx < waypoints.size();

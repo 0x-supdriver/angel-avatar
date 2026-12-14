@@ -36,6 +36,9 @@ public final class LocalAStarPathfinder {
     // 栅栏、墙、关闭的栅栏门等碰撞箱高于一格，不能作为上一层的落脚点。
     public static final byte CELL_BARRIER = 4;
 
+    // 关着的栅栏门仅可作为脚部路点，不能充当支撑、头部净空或斜向切角空间。
+    public static final byte CELL_GATE = 5;
+
     private static boolean blocked(byte cell) {
         return cell != CELL_OPEN && cell != CELL_CLIMBABLE;
     }
@@ -137,7 +140,7 @@ public final class LocalAStarPathfinder {
             if (feet == CELL_CLIMBABLE) {
                 return true;
             }
-            return feet == CELL_OPEN && get(x, y - 1, z) == CELL_SOLID;
+            return (feet == CELL_OPEN || feet == CELL_GATE) && get(x, y - 1, z) == CELL_SOLID;
         }
     }
 
@@ -516,7 +519,7 @@ public final class LocalAStarPathfinder {
         }
         byte feet = classify(level, to);
         byte head = classify(level, to.above());
-        if (blocked(feet) || blocked(head)) {
+        if ((blocked(feet) && feet != CELL_GATE) || blocked(head)) {
             return false;
         }
         int dx = to.getX() - from.getX();
@@ -683,6 +686,11 @@ public final class LocalAStarPathfinder {
         }
         if (state.is(BlockTags.CLIMBABLE)) {
             return CELL_CLIMBABLE;
+        }
+        if (state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock
+                && !state.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)
+                && !state.getValue(net.minecraft.world.level.block.FenceGateBlock.POWERED)) {
+            return CELL_GATE;
         }
         var shape = state.getCollisionShape(level, pos);
         if (shape.isEmpty()) {
@@ -1054,6 +1062,7 @@ public final class LocalAStarPathfinder {
         private Vec3 lastCheckPos;
         private long lastCheckTick = 0L;
         private boolean stuck = false;
+        private final GatePassage gates = new GatePassage();
 
         public void stepTowards(com.angelavatar.mods.entity.AngelFakePlayer player,
                                 Vec3 targetPos, boolean obstructed, boolean sprint, long gameTime) {
@@ -1070,6 +1079,7 @@ public final class LocalAStarPathfinder {
                     }
                 }
             }
+            if (gates.afterCrossing(player)) return;
             int maxDrop = Math.max(3, GameInteractionHelper.safeFallHeight(player)
                     + com.angelavatar.mods.config.AvatarConfig.behavior.maxDropBonus());
             BlockPos goal = BlockPos.containing(targetPos.x, targetPos.y, targetPos.z);
@@ -1168,6 +1178,7 @@ public final class LocalAStarPathfinder {
                 lastGoalPos = null;
             }
 
+            if (gates.openAhead(player, stepTarget)) return;
             // 每 tick 显式复位潜行，避免经过一次崖边触发自动潜行后永久滞留在 0.08 速度
             player.setShiftKeyDown(false);
             boolean needDropDown = stepTarget.y < player.getY() - 0.5D;
@@ -1177,6 +1188,7 @@ public final class LocalAStarPathfinder {
         }
 
         public void cancel() {
+            gates.clear();
             if (pendingFuture != null && !pendingFuture.isDone()) {
                 pendingFuture.cancel(true);
             }

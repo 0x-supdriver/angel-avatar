@@ -1,0 +1,132 @@
+package com.angelavatar.mods.capability.modules;
+
+import com.angelavatar.mods.entity.AngelFakePlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+/** 每个移动任务独立记录自己打开的门，绝不接管本来就开着的门。 */
+final class GatePassage {
+    private BlockPos gate;
+    private Level level;
+    private BlockState opened;
+    private boolean entered;
+    private int turningTicks;
+    private long retryAfter;
+    private float travelYaw;
+    private boolean turnBack;
+
+    boolean mustFinishCrossing(Vec3 target) {
+        return entered && gate != null && !new AABB(gate).inflate(0.31D, 0.0D, 0.31D).contains(target);
+    }
+
+    // 返回 true 表示本 tick 停步转身，调用方暂缓到达判定和卡死计时。
+    boolean afterCrossing(AngelFakePlayer player) {
+        if (turnBack) {
+            if (++turningTicks > 10 || GameInteractionHelper.smoothLookTowards(player, travelYaw, 0, 36, 30)) {
+                clear();
+            }
+            return true;
+        }
+        if (gate == null) return false;
+        if (level != player.level() || !level.isLoaded(gate) || level.getBlockState(gate) != opened
+                || !GameInteractionHelper.isWithinBlockReach(player, gate)) {
+            clear();
+            return false;
+        }
+        AABB doorway = new AABB(gate).expandTowards(0, 0.5D, 0);
+        if (player.getBoundingBox().intersects(doorway)) {
+            entered = true;
+            return false;
+        }
+        if (!entered) return false;
+        if (turningTicks == 0) travelYaw = player.getYRot();
+        if (++turningTicks > 20) {
+            clear();
+            return false;
+        }
+        if (!stopAndFace(player, gate)) return true;
+        if (!level.getEntities(player, doorway, e -> e.isAlive() && e.isPickable()).isEmpty()) return true;
+        // 交互可能被保护插件拒绝；只在门仍保持自己打开时的状态才有限重试。
+        if (turningTicks > 5 && turningTicks % 5 != 0) return true;
+        useGate(player, gate);
+        if (level.getBlockState(gate) == opened) return true;
+        clear();
+        turnBack = true;
+        return true;
+    }
+
+    boolean openAhead(AngelFakePlayer player, Vec3 target) {
+        if (gate != null || !player.onGround() || player.level().getGameTime() < retryAfter) return false;
+        Vec3 offset = target.subtract(player.position()).multiply(1, 0, 1);
+        double distance = offset.length();
+        if (distance < 0.01D) return false;
+        BlockPos pos = BlockPos.containing(player.position().add(offset.scale(Math.min(1, 1.1D / distance))));
+        Level world = player.level();
+        BlockState state = world.getBlockState(pos);
+        if (!(state.getBlock() instanceof FenceGateBlock) || state.getValue(FenceGateBlock.OPEN)
+                || state.getValue(FenceGateBlock.POWERED)
+                || !world.getBlockState(pos.above()).getCollisionShape(world, pos.above()).isEmpty()
+                || !GameInteractionHelper.isWithinBlockReach(player, pos)) {
+            turningTicks = 0;
+            return false;
+        }
+        if (++turningTicks > 12) {
+            turningTicks = 0;
+            retryAfter = world.getGameTime() + 40;
+            return false;
+        }
+        if (!stopAndFace(player, pos)) return true;
+        turningTicks = 0;
+        useGate(player, pos);
+        BlockState result = world.getBlockState(pos);
+        if (result.is(state.getBlock()) && result.getValue(FenceGateBlock.OPEN)
+                && !result.getValue(FenceGateBlock.POWERED)) {
+            gate = pos;
+            level = world;
+            opened = result;
+            entered = player.getBoundingBox().intersects(new AABB(pos));
+        } else {
+            // 领地保护等拒绝交互时交还给正常的卡住检测。
+            retryAfter = world.getGameTime() + 60;
+        }
+        return true;
+    }
+
+    private static boolean stopAndFace(AngelFakePlayer player, BlockPos pos) {
+        player.setSprinting(false);
+        player.setDeltaMovement(0, player.getDeltaMovement().y, 0);
+        float[] angles = GameInteractionHelper.computeLookAngles(player.getEyePosition(), Vec3.atCenterOf(pos));
+        return GameInteractionHelper.smoothLookTowards(player, angles[0], angles[1], 36, 30);
+    }
+
+    private static void useGate(AngelFakePlayer player, BlockPos pos) {
+        var hit = player.level().clip(new ClipContext(player.getEyePosition(), Vec3.atCenterOf(pos),
+                ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+        if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)) return;
+        boolean sneak = player.isShiftKeyDown();
+        try {
+            player.setShiftKeyDown(false);
+            player.swing(InteractionHand.MAIN_HAND, true);
+            player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+        } finally {
+            player.setShiftKeyDown(sneak);
+        }
+    }
+
+    void clear() {
+        turnBack = false;
+        gate = null;
+        level = null;
+        opened = null;
+        entered = false;
+        turningTicks = 0;
+        retryAfter = 0;
+    }
+}
