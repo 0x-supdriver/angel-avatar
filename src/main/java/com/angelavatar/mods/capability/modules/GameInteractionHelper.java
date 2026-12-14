@@ -148,14 +148,15 @@ public final class GameInteractionHelper {
         double dx = target.x - pos.x;
         double dz = target.z - pos.z;
         double horizDist = Math.hypot(dx, dz);
-        if (horizDist < 1.0e-4) {
+        if (horizDist < 1.0e-4 && !player.onClimbable()) {
             return true;
         }
 
+        double divisor = Math.max(1.0e-4D, horizDist);
         double speed = player.isShiftKeyDown() ? 0.08D : (sprint ? 0.28D : 0.215D);
         double step = Math.min(speed, horizDist);
-        double vx = (dx / horizDist) * step;
-        double vz = (dz / horizDist) * step;
+        double vx = (dx / divisor) * step;
+        double vz = (dz / divisor) * step;
 
         int maxSafeFall = safeFallHeight(player);
         double nextX = pos.x + vx;
@@ -167,8 +168,8 @@ public final class GameInteractionHelper {
             player.setSprinting(false);
             speed = 0.08D;
             step = Math.min(speed, horizDist);
-            vx = (dx / horizDist) * step;
-            vz = (dz / horizDist) * step;
+            vx = (dx / divisor) * step;
+            vz = (dz / divisor) * step;
         }
 
         player.setSprinting(sprint && !player.isShiftKeyDown());
@@ -202,6 +203,7 @@ public final class GameInteractionHelper {
             vz = curMotion.z * 0.55D + vz * 0.45D;
         }
         player.setDeltaMovement(vx, vy, vz);
+        if (horizDist < 1.0e-4D) return true; // 纯垂直攀爬保持原朝向
         // 若 HEAD 通道当前无独立 look_at/look_dir 任务占领，则平滑将头和身体转向前进方向，避免“螃蟹横移”
         float moveYaw = (float) (Math.toDegrees(Math.atan2(-vx, vz)));
         boolean hasHeadTask = false;

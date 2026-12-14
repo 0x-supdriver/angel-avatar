@@ -236,6 +236,8 @@ public final class LocomotionCapabilities {
             task.putState("last_x", null);
             task.putState("last_y", null);
             task.putState("last_z", null);
+            task.putState("ladder_high_y", null);
+            task.putState("ladder_low_y", null);
             task.putState("water_high_y", null);
             task.putState(KEY_REPLAN_COUNT, 0);
             task.putState(KEY_PATH_IS_LOCAL, Boolean.FALSE);
@@ -489,7 +491,23 @@ public final class LocomotionCapabilities {
             double curY = player.getY();
             double curZ = player.getZ();
             // 水面反复浮沉不能无限清零卡住计数；只认可相对本次入水的新高度。
-            boolean verticalCounts = player.onClimbable();
+            boolean verticalCounts = false;
+            // 梯脚来回振荡不算进展，只有本次攀爬达到新的最高或最低位置才计数。
+            if (player.onClimbable()) {
+                Double high = task.getState("ladder_high_y", Double.class);
+                Double low = task.getState("ladder_low_y", Double.class);
+                if (high == null || curY > high + 0.02D) {
+                    task.putState("ladder_high_y", curY);
+                    verticalCounts = true;
+                }
+                if (low == null || curY < low - 0.02D) {
+                    task.putState("ladder_low_y", curY);
+                    verticalCounts = true;
+                }
+            } else {
+                task.putState("ladder_high_y", null);
+                task.putState("ladder_low_y", null);
+            }
             if (player.isInWater()) {
                 Double high = task.getState("water_high_y", Double.class);
                 if (high == null || curY > high + 0.02D) {
