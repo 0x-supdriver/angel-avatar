@@ -2,6 +2,7 @@ package com.angelavatar.mods.capability.modules;
 
 import com.angelavatar.mods.entity.AngelFakePlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
@@ -17,13 +18,20 @@ final class GatePassage {
     private Level level;
     private BlockState opened;
     private boolean entered;
+    private Direction crossing;
+
+    // 开门时记录通行方向，避免反向进入时在门前就把门关上。
+    private double crossingProgress(Vec3 position) {
+        return (position.x - gate.getX() - 0.5D) * crossing.getStepX()
+                + (position.z - gate.getZ() - 0.5D) * crossing.getStepZ();
+    }
     private int turningTicks;
     private long retryAfter;
     private float travelYaw;
     private boolean turnBack;
 
     boolean mustFinishCrossing(Vec3 target) {
-        return entered && gate != null && !new AABB(gate).inflate(0.31D, 0.0D, 0.31D).contains(target);
+        return gate != null && crossingProgress(target) > 0;
     }
 
     // 返回 true 表示本 tick 停步转身，调用方暂缓到达判定和卡死计时。
@@ -43,7 +51,8 @@ final class GatePassage {
         AABB doorway = new AABB(gate).expandTowards(0, 0.5D, 0);
         if (player.getBoundingBox().intersects(doorway)) {
             entered = true;
-            return false;
+            // 栅栏门允许人在门格内关门。中心越过门板后即可回身，不等碰撞箱离开整格。
+            if (crossingProgress(player.position()) <= 0) return false;
         }
         if (!entered) return false;
         if (turningTicks == 0) travelYaw = player.getYRot();
@@ -52,7 +61,6 @@ final class GatePassage {
             return false;
         }
         if (!stopAndFace(player, gate)) return true;
-        if (!level.getEntities(player, doorway, e -> e.isAlive() && e.isPickable()).isEmpty()) return true;
         // 交互可能被保护插件拒绝；只在门仍保持自己打开时的状态才有限重试。
         if (turningTicks > 5 && turningTicks % 5 != 0) return true;
         useGate(player, gate);
@@ -91,6 +99,8 @@ final class GatePassage {
             gate = pos;
             level = world;
             opened = result;
+            crossing = state.getValue(FenceGateBlock.FACING);
+            if (crossingProgress(player.position()) > 0) crossing = crossing.getOpposite();
             entered = player.getBoundingBox().intersects(new AABB(pos));
         } else {
             // 领地保护等拒绝交互时交还给正常的卡住检测。
@@ -126,6 +136,7 @@ final class GatePassage {
         level = null;
         opened = null;
         entered = false;
+        crossing = null;
         turningTicks = 0;
         retryAfter = 0;
     }
