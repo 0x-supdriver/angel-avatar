@@ -18,6 +18,10 @@
 - Changing the listener or rotating the Server Token leaves outbound connections running. After rotation, update the token on all inbound clients.
 - The inbound listener retries once after 50 ms if the port is temporarily unavailable during a rebind.
 
+#### Navigation
+
+- A* no longer treats unknown terrain below a snapshot or in unloaded chunks as solid ground. Routes through wooden doors and closed fence gates follow the opening axis, and avatars avoid opening doors when passing sideways.
+
 #### Avatar vision
 
 - Added a reusable server-side visibility check for entities, blocks and points. Each observation uses one absolute bearing clockwise from north, independent of head rotation. Horizontal field of view, 3D range and block occlusion apply at every elevation. When no task controls the view, the avatar turns smoothly toward the observation bearing while keeping its pitch. Visibility takes effect immediately and creates no task events.
@@ -67,6 +71,10 @@
 - 已有健康连接的假人会拒绝重复接入，向新连接返回 HTTP 409。正向连接收到插件的 `already_connected` 后会退避重试。
 - 修改监听设置或轮换 Server Token 不会中断正向连接。轮换后需在所有反向连接的插件端更新凭据。
 - 反向监听重启时若端口暂未释放，延迟 50 毫秒重试一次。
+
+#### 寻路
+
+- A* 不再把快照下方和未加载区块当作可站立的地面。假人沿门洞方向穿过木门和关闭的栅栏门，侧向经过时不再主动开门。
 
 #### 假人视觉
 

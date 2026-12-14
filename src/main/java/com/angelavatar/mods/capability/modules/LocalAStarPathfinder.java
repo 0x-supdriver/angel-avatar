@@ -37,12 +37,31 @@ public final class LocalAStarPathfinder {
     public static final byte CELL_BARRIER = 4;
 
     // 关着的栅栏门仅可作为脚部路点，不能充当支撑、头部净空或斜向切角空间。
-    public static final byte CELL_GATE = 5;
+    public static final byte CELL_GATE_X = 5;
     private static final byte CELL_DOOR_HEAD = 6;
     public static final byte CELL_WATER = 7;
 
+    public static final byte CELL_GATE_Z = 8;
+
+    private static byte gateAxis(BlockState state) {
+        return state.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING)
+                .getAxis() == net.minecraft.core.Direction.Axis.X ? CELL_GATE_X : CELL_GATE_Z;
+    }
+
+    private static boolean isGate(byte cell) {
+        return cell == CELL_GATE_X || cell == CELL_GATE_Z;
+    }
+
+    // 门格必须沿门洞法线平进平出，禁止斜切、侧穿和在门格内拐弯。
+    private static boolean allowsGateStep(byte from, byte to, int dx, int dy, int dz) {
+        if (!isGate(from) && !isGate(to)) return true;
+        if (dy != 0 || Math.abs(dx) + Math.abs(dz) != 1) return false;
+        byte axis = dx == 0 ? CELL_GATE_Z : CELL_GATE_X;
+        return (!isGate(from) || from == axis) && (!isGate(to) || to == axis);
+    }
+
     private static boolean headClear(byte feet, byte head) {
-        return !blocked(head) || (feet == CELL_GATE && head == CELL_DOOR_HEAD);
+        return !blocked(head) || (isGate(feet) && head == CELL_DOOR_HEAD);
     }
 
     private static boolean blocked(byte cell) {
@@ -128,7 +147,8 @@ public final class LocalAStarPathfinder {
 
         public byte get(int x, int y, int z) {
             if (!inBounds(x, y, z)) {
-                return CELL_SOLID;
+                // 未采样区域不可通行，也绝不能作为快照底层的支撑面。
+                return CELL_BARRIER;
             }
             return cells[indexOf(x, y, z)];
         }
@@ -149,7 +169,7 @@ public final class LocalAStarPathfinder {
             if (feet == CELL_CLIMBABLE) {
                 return true;
             }
-            return (feet == CELL_OPEN || feet == CELL_GATE) && get(x, y - 1, z) == CELL_SOLID;
+            return (feet == CELL_OPEN || isGate(feet)) && get(x, y - 1, z) == CELL_SOLID;
         }
     }
 
@@ -431,7 +451,8 @@ public final class LocalAStarPathfinder {
                 int sx = currentPos.getX(), sy = currentPos.getY(), sz = currentPos.getZ();
                 int ax = anchorPos.getX(), ay = anchorPos.getY(), az = anchorPos.getZ();
                 return CompletableFuture.supplyAsync(() -> {
-                    if (distSq(sx, sy, sz, ax, ay, az) <= 1.5D) {
+                    if (distSq(sx, sy, sz, ax, ay, az) <= 1.5D
+                            && canStepDirectlyInGrid(localGrid, sx, sy, sz, ax, ay, az)) {
                         return tailCopy;
                     }
                     List<GridPoint> patchPts = findGridPathBounded(
@@ -614,12 +635,13 @@ public final class LocalAStarPathfinder {
         }
         byte feet = classify(level, to);
         byte head = classify(level, to.above());
-        if ((blocked(feet) && feet != CELL_GATE) || !headClear(feet, head)) {
+        if ((blocked(feet) && !isGate(feet)) || !headClear(feet, head)) {
             return false;
         }
         int dx = to.getX() - from.getX();
         int dy = to.getY() - from.getY();
         int dz = to.getZ() - from.getZ();
+        if (!allowsGateStep(classify(level, from), feet, dx, dy, dz)) return false;
         if (Math.abs(dx) > 1 || Math.abs(dz) > 1) {
             return dy == 0 && canJump(liveCells(level), from.getX(), from.getY(), from.getZ(),
                     Integer.signum(dx), Integer.signum(dz), Math.abs(dx) + Math.abs(dz));
@@ -744,7 +766,7 @@ public final class LocalAStarPathfinder {
             for (int z = minZ; z <= maxZ; z++) {
                 for (int x = minX; x <= maxX; x++) {
                     cursor.set(x, y, z);
-                    byte code = level.isLoaded(cursor) ? classify(level, cursor) : CELL_SOLID;
+                    byte code = level.isLoaded(cursor) ? classify(level, cursor) : CELL_BARRIER;
                     int idx = ((y - minY) * sizeZ + (z - minZ)) * sizeX + (x - minX);
                     cells[idx] = code;
                 }
@@ -786,12 +808,12 @@ public final class LocalAStarPathfinder {
         if (GatePassage.woodenDoor(state)) {
             if (state.getValue(net.minecraft.world.level.block.DoorBlock.HALF)
                     == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER) return CELL_DOOR_HEAD;
-            return GatePassage.hasUpperHalf(level, pos, state) ? CELL_GATE : CELL_BARRIER;
+            return GatePassage.hasUpperHalf(level, pos, state) ? gateAxis(state) : CELL_BARRIER;
         }
         if (state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock
                 && !state.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)
                 && !state.getValue(net.minecraft.world.level.block.FenceGateBlock.POWERED)) {
-            return CELL_GATE;
+            return gateAxis(state);
         }
         var shape = state.getCollisionShape(level, pos);
         if (shape.isEmpty()) {
@@ -860,12 +882,13 @@ public final class LocalAStarPathfinder {
 
             double dSq = distSq(cx, cy, cz, gx, gy, gz);
             // 搜索提前结束时，不把没有后续上岸路径的水面当成部分路径终点。
-            boolean water = grid.get(cx, cy, cz) == CELL_WATER;
-            if (!water && dSq < bestDistSq) {
+            byte current = grid.get(cx, cy, cz);
+            boolean water = current == CELL_WATER;
+            if (!water && !isGate(current) && dSq < bestDistSq) {
                 bestDistSq = dSq;
                 bestId = curId;
             }
-            if (dSq <= 1.5D && (!water || grid.get(gx, gy, gz) == CELL_WATER)) {
+            if (dSq <= 1.5D && (!isGate(current) || dSq == 0) && (!water || grid.get(gx, gy, gz) == CELL_WATER)) {
                 return reconstruct(grid, ws.parent, curId, startId);
             }
 
@@ -882,7 +905,7 @@ public final class LocalAStarPathfinder {
                         && grid.isPassable(cx, cy + 1, cz) && grid.isPassable(cx, cy + 2, cz)) {
                     relax(grid, ws, curId, curG + 1.1D, cx, cy + 1, cz, gx, gy, gz);
                 }
-                if (grid.inBounds(cx, cy - 1, cz) && grid.isStandable(cx, cy - 1, cz)) {
+                if (grid.inBounds(cx, cy - 1, cz) && !isGate(grid.get(cx, cy - 1, cz)) && grid.isStandable(cx, cy - 1, cz)) {
                     relax(grid, ws, curId, curG + 0.9D, cx, cy - 1, cz, gx, gy, gz);
                 }
             }
@@ -896,6 +919,7 @@ public final class LocalAStarPathfinder {
             }
 
             // 2. 对角平走（要求两侧正交格均开放，防止斜角卡墙）
+            if (isGate(current)) continue;
             for (int[] d : DIAGONALS) {
                 int nx = cx + d[0];
                 int nz = cz + d[1];
@@ -904,7 +928,7 @@ public final class LocalAStarPathfinder {
                         && grid.isPassable(cx + d[0], cy + 1, cz)
                         && grid.isPassable(cx, cy, cz + d[1])
                         && grid.isPassable(cx, cy + 1, cz + d[1])
-                        && grid.isStandable(nx, cy, nz)) {
+                        && !isGate(grid.get(nx, cy, nz)) && grid.isStandable(nx, cy, nz)) {
                     relax(grid, ws, curId, curG + 1.414D, nx, cy, nz, gx, gy, gz);
                 }
             }
@@ -936,7 +960,8 @@ public final class LocalAStarPathfinder {
             }
             if (rejoinIdx >= 0) {
                 GridPoint anchor = oldPath.get(rejoinIdx);
-                if (distSq(curPos.x(), curPos.y(), curPos.z(), anchor.x(), anchor.y(), anchor.z()) <= 1.5D) {
+                if (distSq(curPos.x(), curPos.y(), curPos.z(), anchor.x(), anchor.y(), anchor.z()) <= 1.5D
+                        && canStepDirectlyInGrid(grid, curPos.x(), curPos.y(), curPos.z(), anchor.x(), anchor.y(), anchor.z())) {
                     return new ArrayList<>(oldPath.subList(rejoinIdx, oldPath.size()));
                 }
                 List<GridPoint> patch = findGridPathBounded(
@@ -1008,12 +1033,15 @@ public final class LocalAStarPathfinder {
             int gx, int gy, int gz
     ) {
         // 平走
+        byte from = grid.get(cx, cy, cz);
         if (grid.inBounds(nx, cy, nz) && grid.isStandable(nx, cy, nz)) {
+            if (!allowsGateStep(from, grid.get(nx, cy, nz), nx - cx, 0, nz - cz)) return;
             relax(grid, ws, curId, curG + baseCost, nx, cy, nz, gx, gy, gz);
             return;
         }
         // 上跳 1 格
-        if (grid.inBounds(nx, cy + 1, nz) && grid.isPassable(cx, cy + 2, cz) && grid.isStandable(nx, cy + 1, nz)) {
+        if (isGate(from)) return;
+        if (!isGate(grid.get(nx, cy + 1, nz)) && grid.inBounds(nx, cy + 1, nz) && grid.isPassable(cx, cy + 2, cz) && grid.isStandable(nx, cy + 1, nz)) {
             relax(grid, ws, curId, curG + baseCost + 0.35D, nx, cy + 1, nz, gx, gy, gz);
             return;
         }
@@ -1034,7 +1062,7 @@ public final class LocalAStarPathfinder {
                     break;
                 }
                 byte cell = grid.get(nx, ny, nz);
-                if (cell == CELL_DANGER) {
+                if (cell == CELL_DANGER || isGate(cell)) {
                     break;
                 }
                 if (grid.isStandable(nx, ny, nz)) {
@@ -1136,6 +1164,7 @@ public final class LocalAStarPathfinder {
         if (dx == 0 && dy == 0 && dz == 0) {
             return true;
         }
+        if (!allowsGateStep(grid.get(fx, fy, fz), grid.get(tx, ty, tz), dx, dy, dz)) return false;
         if (!grid.inBounds(tx, ty, tz) || !grid.isStandable(tx, ty, tz)) {
             return false;
         }

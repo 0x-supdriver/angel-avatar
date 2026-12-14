@@ -105,6 +105,11 @@ final class GatePassage {
             plateTicks = 0;
             return false;
         }
+        // 直走和异步寻路等待期间也可能遇到门，侧向经过时不要触发交互。
+        Direction facing = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
+        if (!alignedForPassage(facing.getAxis() == Direction.Axis.X,
+                player.getX() - pos.getX() - 0.5D, player.getZ() - pos.getZ() - 0.5D,
+                offset.x, offset.z)) return false;
         // 只踩门边一步内的压力板。门已通电时上面的判断会直接放行，由红石自行关门。
         if (plateTicks < 12) {
             Vec3 plate = nearbyPlate(world, pos, player.position());
@@ -132,7 +137,7 @@ final class GatePassage {
             gate = pos;
             level = world;
             opened = result;
-            crossing = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
+            crossing = facing;
             if (crossingProgress(player.position()) > 0) crossing = crossing.getOpposite();
             entered = player.getBoundingBox().intersects(new AABB(pos));
         } else {
@@ -140,6 +145,13 @@ final class GatePassage {
             retryAfter = world.getGameTime() + 60;
         }
         return true;
+    }
+
+    static boolean alignedForPassage(boolean alongX, double x, double z, double dx, double dz) {
+        double lateral = alongX ? z : x;
+        double forward = alongX ? dx : dz;
+        return Math.abs(lateral) <= 0.35D && Math.abs(forward) > Math.abs(alongX ? dz : dx)
+                && (alongX ? x : z) * forward <= 0;
     }
 
     private static Vec3 nearbyPlate(Level world, BlockPos gate, Vec3 playerPos) {

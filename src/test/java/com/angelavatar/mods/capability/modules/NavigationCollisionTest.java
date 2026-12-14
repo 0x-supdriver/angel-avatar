@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static com.angelavatar.mods.capability.modules.LocalAStarPathfinder.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NavigationCollisionTest {
@@ -130,7 +131,7 @@ class NavigationCollisionTest {
         for (int x = 0; x < 6; x++) {
             cells[grid.indexOf(x, 0, 0)] = LocalAStarPathfinder.CELL_SOLID;
         }
-        cells[grid.indexOf(2, 1, 0)] = LocalAStarPathfinder.CELL_GATE;
+        cells[grid.indexOf(2, 1, 0)] = LocalAStarPathfinder.CELL_GATE_X;
         assertFalse(grid.isStandable(2, 2, 0));
 
         cells[grid.indexOf(2, 3, 0)] = LocalAStarPathfinder.CELL_SOLID;
@@ -223,5 +224,52 @@ class NavigationCollisionTest {
         assertFalse(LocalAStarPathfinder.reachedWaypoint(0.3, 0.35, 1));
         assertFalse(LocalAStarPathfinder.reachedWaypoint(0.3, 0.35, 0.58));
         assertTrue(LocalAStarPathfinder.reachedWaypoint(0.3, 0.35, 0));
+    }
+
+    @Test
+    void snapshotEdgeCannotSupportAPathAcrossVoid() {
+        byte[] cells = new byte[9 * 12];
+        var grid = new VoxelGrid(0, 0, 0, 9, 12, 1, cells);
+        for (int y = 0; y < 5; y++) cells[grid.indexOf(0, y, 0)] = CELL_SOLID;
+        assertFalse(grid.isStandable(1, 0, 0));
+        assertFalse(grid.isPassable(1, -1, 0));
+        assertTrue(findGridPathBounded(grid, 0, 5, 0, 8, 5, 0, 5, false, 2500).isEmpty());
+        cells[grid.indexOf(1, 0, 0)] = CELL_SOLID;
+        assertTrue(grid.isStandable(1, 1, 0));
+    }
+
+    @Test
+    void gatesRequireAxialEntryAndExit() {
+        byte[] cells = new byte[5 * 4 * 5];
+        var grid = new VoxelGrid(0, 0, 0, 5, 4, 5, cells);
+        for (int x = 0; x < 5; x++) {
+            for (int z = 0; z < 5; z++) cells[grid.indexOf(x, 0, z)] = CELL_SOLID;
+        }
+        for (byte gate : new byte[]{CELL_GATE_X, CELL_GATE_Z}) {
+            cells[grid.indexOf(2, 1, 2)] = gate;
+            assertFalse(canStepDirectlyInGrid(grid, 1, 1, 1, 2, 1, 2));
+            assertFalse(canStepDirectlyInGrid(grid, 2, 1, 2, 3, 1, 3));
+            for (int sign : new int[]{-1, 1}) {
+                int dx = gate == CELL_GATE_X ? sign : 0;
+                int dz = gate == CELL_GATE_Z ? sign : 0;
+                assertTrue(canStepDirectlyInGrid(grid, 2 - dx, 1, 2 - dz, 2, 1, 2));
+                assertFalse(canStepDirectlyInGrid(grid, 2, 1, 2, 2 + dz, 1, 2 + dx));
+                var path = findGridPathBounded(grid, 2 - 2*dx, 1, 2 - 2*dz,
+                        2 + 2*dx, 1, 2 + 2*dz, 3, false, 100);
+                assertTrue(path.contains(new GridPoint(2, 1, 2)));
+            }
+            var diagonal = findGridPathBounded(grid, 1, 1, 1, 3, 1, 3, 3, false, 100);
+            assertFalse(diagonal.isEmpty());
+            assertNotEquals(new GridPoint(2, 1, 2), diagonal.getFirst());
+        }
+    }
+
+    @Test
+    void onlyOpenWhenApproachingAlongGateAxis() {
+        assertTrue(GatePassage.alignedForPassage(true, -1, 0.1, 1, -0.1));
+        assertTrue(GatePassage.alignedForPassage(false, 0, 1, 0, -1));
+        assertFalse(GatePassage.alignedForPassage(false, -1, 0, 1, 0));
+        assertFalse(GatePassage.alignedForPassage(true, -1, -1, 1, 1));
+        assertFalse(GatePassage.alignedForPassage(true, -1, 0, -1, 0));
     }
 }
