@@ -11,6 +11,31 @@ class NavigationCollisionTest {
     private static final AABB PLAYER = new AABB(0.1, 0, 0.2, 0.7, 1.8, 0.8);
     private static final AABB STEP = new AABB(1, 0, 0, 2, 1, 1);
 
+    private static List<LocalAStarPathfinder.GridPoint> dropIntoPool(byte fill) {
+        // 高台脚底 y=7，池面格 y=2，落差 5 格；池底 y=0，对岸脚底 y=3。
+        byte[] cells = new byte[8 * 11];
+        var grid = new LocalAStarPathfinder.VoxelGrid(0, 0, 0, 8, 11, 1, cells);
+        for (int x = 0; x < 8; x++) {
+            int top = x == 0 ? 6 : 2;
+            for (int y = 0; y <= top; y++) {
+                cells[grid.indexOf(x, y, 0)] = x >= 1 && x <= 4 && y > 0
+                        ? fill : LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        return LocalAStarPathfinder.findGridPathBounded(grid, 0, 7, 0, 7, 3, 0, 3, false, 100);
+    }
+
+    @Test
+    void deepDropRequiresWaterAndCanSwimToBank() {
+        var path = dropIntoPool(LocalAStarPathfinder.CELL_WATER);
+        for (int x = 1; x <= 4; x++) {
+            assertTrue(path.contains(new LocalAStarPathfinder.GridPoint(x, 2, 0)), "应沿水面格平游: " + path);
+        }
+        assertTrue(path.contains(new LocalAStarPathfinder.GridPoint(5, 3, 0)), "应能上岸: " + path);
+        assertTrue(dropIntoPool(LocalAStarPathfinder.CELL_SOLID).isEmpty(), "干地不能缓冲超限落差");
+        assertTrue(dropIntoPool(LocalAStarPathfinder.CELL_DANGER).isEmpty(), "不可落入岩浆");
+    }
+
     @Test
     void closedFenceGateNeedsTwoBlocksOfClearance() {
         // 单行走廊，门两侧无法绕行。门上方先留空，独立验证门顶不能承重。

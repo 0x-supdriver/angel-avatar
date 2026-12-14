@@ -39,13 +39,14 @@ public final class LocalAStarPathfinder {
     // 关着的栅栏门仅可作为脚部路点，不能充当支撑、头部净空或斜向切角空间。
     public static final byte CELL_GATE = 5;
     private static final byte CELL_DOOR_HEAD = 6;
+    public static final byte CELL_WATER = 7;
 
     private static boolean headClear(byte feet, byte head) {
         return !blocked(head) || (feet == CELL_GATE && head == CELL_DOOR_HEAD);
     }
 
     private static boolean blocked(byte cell) {
-        return cell != CELL_OPEN && cell != CELL_CLIMBABLE;
+        return cell != CELL_OPEN && cell != CELL_CLIMBABLE && cell != CELL_WATER;
     }
 
     private static final int MAX_HORIZONTAL_SPAN = 56;
@@ -141,6 +142,9 @@ public final class LocalAStarPathfinder {
             byte feet = get(x, y, z);
             if (!headClear(feet, get(x, y + 1, z))) {
                 return false;
+            }
+            if (feet == CELL_WATER) {
+                return get(x, y + 1, z) == CELL_OPEN;
             }
             if (feet == CELL_CLIMBABLE) {
                 return true;
@@ -535,7 +539,8 @@ public final class LocalAStarPathfinder {
                     Integer.signum(dx), Integer.signum(dz), Math.abs(dx) + Math.abs(dz));
         }
         boolean isPillarStep = allowBridge && dx == 0 && dz == 0 && dy == 1;
-        if (feet != CELL_CLIMBABLE) {
+        if (feet == CELL_WATER && head != CELL_OPEN) return false;
+        if (feet != CELL_CLIMBABLE && feet != CELL_WATER) {
             byte below = classify(level, to.below());
             if (below != CELL_SOLID && below != CELL_CLIMBABLE) {
                 boolean canBridgeHere = allowBridge && below == CELL_OPEN
@@ -548,7 +553,7 @@ public final class LocalAStarPathfinder {
         if (dy > 1 && classify(level, from) != CELL_CLIMBABLE) {
             return false;
         }
-        if (dy < -maxSafeDrop && feet != CELL_CLIMBABLE) {
+        if (dy < -maxSafeDrop && feet != CELL_CLIMBABLE && !safeWaterLanding(liveCells(level), to.getX(), to.getY(), to.getZ())) {
             return false;
         }
         if (dy < 0) {
@@ -704,6 +709,7 @@ public final class LocalAStarPathfinder {
         }
         var shape = state.getCollisionShape(level, pos);
         if (shape.isEmpty()) {
+            if (state.is(Blocks.WATER) && state.getFluidState().isSource()) return CELL_WATER;
             return CELL_OPEN;
         }
         return shape.max(net.minecraft.core.Direction.Axis.Y) > 1.0D ? CELL_BARRIER : CELL_SOLID;
@@ -767,11 +773,13 @@ public final class LocalAStarPathfinder {
             expansions++;
 
             double dSq = distSq(cx, cy, cz, gx, gy, gz);
-            if (dSq < bestDistSq) {
+            // 搜索提前结束时，不把没有后续上岸路径的水面当成部分路径终点。
+            boolean water = grid.get(cx, cy, cz) == CELL_WATER;
+            if (!water && dSq < bestDistSq) {
                 bestDistSq = dSq;
                 bestId = curId;
             }
-            if (dSq <= 1.5D) {
+            if (dSq <= 1.5D && (!water || grid.get(gx, gy, gz) == CELL_WATER)) {
                 return reconstruct(grid, ws.parent, curId, startId);
             }
 
@@ -902,6 +910,12 @@ public final class LocalAStarPathfinder {
         return merged;
     }
 
+    // 超过干地安全落差时要求连续两格水源和水面净空。扫描范围不超过已有快照。
+    private static boolean safeWaterLanding(Cells cells, int x, int y, int z) {
+        return cells.get(x, y, z) == CELL_WATER && cells.get(x, y - 1, z) == CELL_WATER
+                && cells.get(x, y + 1, z) == CELL_OPEN;
+    }
+
     private static void tryStep(
             VoxelGrid grid, SearchWorkspace ws, int curId, int cx, int cy, int cz, double curG,
             int nx, int nz, double baseCost, int maxSafeDrop, boolean allowBridge,
@@ -928,7 +942,7 @@ public final class LocalAStarPathfinder {
                 }
             }
             boolean foundDrop = false;
-            for (int drop = 1; drop <= maxSafeDrop; drop++) {
+            for (int drop = 1; drop <= cy - grid.minY; drop++) {
                 int ny = cy - drop;
                 if (!grid.inBounds(nx, ny, nz)) {
                     break;
@@ -938,13 +952,16 @@ public final class LocalAStarPathfinder {
                     break;
                 }
                 if (grid.isStandable(nx, ny, nz)) {
+                    if (drop > maxSafeDrop && !safeWaterLanding(grid, nx, ny, nz)) break;
                     // 若当前已处于梯子/藤蔓上且脚下仍有梯子，禁止松手向侧方跳落 >=2 格，强制沿梯子爬到底
                     if (drop >= 2 && grid.get(cx, cy, cz) == CELL_CLIMBABLE
                             && grid.get(cx, cy - 1, cz) == CELL_CLIMBABLE) {
                         break;
                     }
                     double dropPenalty;
-                    if (cell == CELL_CLIMBABLE) {
+                    if (cell == CELL_WATER) {
+                        dropPenalty = 1.0D + 0.5D * drop;
+                    } else if (cell == CELL_CLIMBABLE) {
                         // 踏上梯子/藤蔓格（如从平台边缘下梯子）：低代价，优先引导走梯子下台
                         dropPenalty = 0.25D * drop;
                     } else if (drop <= 3) {

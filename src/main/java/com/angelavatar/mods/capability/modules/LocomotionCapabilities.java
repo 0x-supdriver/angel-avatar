@@ -465,7 +465,8 @@ public final class LocomotionCapabilities {
                         task.putState(KEY_STEP_UP_POS, feet);
                         return false;
                     }
-                } else if (player.level().getBlockState(wpBlock.below()).canBeReplaced()
+                } else if (player.level().getFluidState(wpBlock).isEmpty()
+                        && player.level().getBlockState(wpBlock.below()).canBeReplaced()
                         && player.distanceToSqr(Vec3.atCenterOf(wpBlock.below())) <= 20.25D) {
                     placeLowValueBlock(player, wpBlock.below());
                 }
