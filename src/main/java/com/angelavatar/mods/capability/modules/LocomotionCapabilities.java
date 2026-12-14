@@ -234,6 +234,7 @@ public final class LocomotionCapabilities {
             task.putState("last_x", null);
             task.putState("last_y", null);
             task.putState("last_z", null);
+            task.putState("water_high_y", null);
             task.putState(KEY_REPLAN_COUNT, 0);
             task.putState(KEY_PATH_IS_LOCAL, Boolean.FALSE);
             task.putState(KEY_NEXT_LOOKAHEAD, ctx.gameTime() + 6L);
@@ -373,7 +374,9 @@ public final class LocomotionCapabilities {
                     double wpDist = Math.hypot(wp.x - player.getX(), wp.z - player.getZ());
                     // 拐角路点（前后方向发生变化）收紧至 0.35 格才推进，避免提前切角擦碰仙人掌或卡墙角
                     double advanceRadius = 0.65D;
-                    if (idx + 1 < waypoints.size()) {
+                    if (LocalAStarPathfinder.beforeGap(waypoints, idx)) {
+                        advanceRadius = 0.15D;
+                    } else if (idx + 1 < waypoints.size()) {
                         Vec3 nextWp = waypoints.get(idx + 1);
                         double prevDx = idx > 0 ? (wp.x - waypoints.get(idx - 1).x) : (wp.x - player.getX());
                         double prevDz = idx > 0 ? (wp.z - waypoints.get(idx - 1).z) : (wp.z - player.getZ());
@@ -392,12 +395,20 @@ public final class LocomotionCapabilities {
                     }
                 }
                 task.putState(KEY_WAYPOINT_IDX, idx);
+                // 长路线只拿到了快照内的部分路径。用当前位置续算，避免直走到下一面墙才重算。
+                if (idx == waypoints.size() && player.onGround()
+                        && waypoints.getLast().distanceToSqr(target) > 4.0D
+                        && task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class) == null) {
+                    task.putState(KEY_WAYPOINTS, null);
+                    startAsyncPathfind(player, target, task);
+                }
                 if (idx < waypoints.size()) {
                     stepTarget = waypoints.get(idx);
                     // 借鉴 D* 前瞻感知：每 6 tick 轻量校验未来 8 步，发现动态障碍时立刻局部窗口拼接修复
                     long nextLookahead = Optional.ofNullable(task.getState(KEY_NEXT_LOOKAHEAD, Long.class)).orElse(0L);
                     long nextRepair = Optional.ofNullable(task.getState(KEY_NEXT_REPAIR, Long.class)).orElse(0L);
                     if (task.getState(KEY_PATH_FUTURE, java.util.concurrent.CompletableFuture.class) == null
+                            && (player.onGround() || player.onClimbable() || player.isInWater())
                             && ctx.gameTime() >= nextLookahead && ctx.gameTime() >= nextRepair) {
                         task.putState(KEY_NEXT_LOOKAHEAD, ctx.gameTime() + 6L);
                         var beh = com.angelavatar.mods.config.AvatarConfig.behavior;
@@ -457,21 +468,13 @@ public final class LocomotionCapabilities {
             int maxSafeFall = Math.max(3, GameInteractionHelper.safeFallHeight(player) + behavior.maxDropBonus());
             // 全程潜行原语保持潜行；普通寻路仅在开启边缘自动潜行、无需跳下且靠近悬崖边缘时自动潜行防滑落
             boolean shouldSneak = forceSneak
-                    || (behavior.edgeAutoSneak() && !needDropDown && GameInteractionHelper.isNearDropOff(player, maxSafeFall));
+                    || (behavior.edgeAutoSneak() && player.onGround() && !needDropDown && GameInteractionHelper.isNearDropOff(player, maxSafeFall));
             player.setShiftKeyDown(shouldSneak);
 
             boolean sprint = !shouldSneak && Boolean.TRUE.equals(task.getState(KEY_SPRINT, Boolean.class));
-            boolean gapJumpOnPath = !forceSneak && !shouldSneak && player.onGround()
-                    && Math.hypot(stepTarget.x - player.getX(), stepTarget.z - player.getZ()) > 1.2D
-                    && JumpHandler.isBlockAheadAir(player, stepTarget);
-            // 目标路径需要跳下或跨沟跳跃时走无 safe 检查的移动原语，其余走 safe 检查
-            boolean checkSafe = !needDropDown && !gapJumpOnPath;
-            boolean moved = GameInteractionHelper.stepTowards(player, stepTarget, sprint, checkSafe);
-            if (gapJumpOnPath && player.onGround()) {
-                player.setSprinting(sprint);
-                player.jumpFromGround();
-                player.setOnGround(false);
-            }
+            // 有可靠落点时才解除自动潜行起跳，空中不再因脚下是深沟而减速。
+            boolean moved = (!forceSneak && LocalAStarPathfinder.tryGapJump(player, stepTarget))
+                    || GameInteractionHelper.stepTowards(player, stepTarget, sprint, !needDropDown && player.onGround());
             Double lastX = task.getState("last_x", Double.class);
             Double lastY = task.getState("last_y", Double.class);
             Double lastZ = task.getState("last_z", Double.class);
@@ -479,7 +482,17 @@ public final class LocomotionCapabilities {
             double curX = player.getX();
             double curY = player.getY();
             double curZ = player.getZ();
-            boolean verticalCounts = player.onClimbable() || player.isInWater();
+            // 水面反复浮沉不能无限清零卡住计数；只认可相对本次入水的新高度。
+            boolean verticalCounts = player.onClimbable();
+            if (player.isInWater()) {
+                Double high = task.getState("water_high_y", Double.class);
+                if (high == null || curY > high + 0.02D) {
+                    task.putState("water_high_y", curY);
+                    verticalCounts = true;
+                }
+            } else if (player.onGround()) {
+                task.putState("water_high_y", null);
+            }
             boolean onGround = player.onGround();
             boolean progressed = true;
             if (lastX != null && lastY != null && lastZ != null) {

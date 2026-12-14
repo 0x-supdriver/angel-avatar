@@ -76,7 +76,7 @@ public final class LocalAStarPathfinder {
     }
 
     /** 只读内存体素网格快照，可在后台线程安全访问。 */
-    public static final class VoxelGrid {
+    public static final class VoxelGrid implements Cells {
         public final int minX, minY, minZ;
         public final int sizeX, sizeY, sizeZ;
         private final byte[] cells;
@@ -307,6 +307,12 @@ public final class LocalAStarPathfinder {
         return distance <= radius && rise <= 0.45D && rise >= -1.2D;
     }
 
+    static boolean beforeGap(List<Vec3> path, int index) {
+        if (index + 1 >= path.size()) return false;
+        Vec3 a = path.get(index), b = path.get(index + 1);
+        return a.y == b.y && (Math.abs(a.x - b.x) > 1 || Math.abs(a.z - b.z) > 1);
+    }
+
     /**
      * 借鉴 D* 的局部增量修复：当主线程前瞻校验发现前方路点被动态障碍阻塞时，主线程仅采集
      * {@code currentPos -> rejoinAnchor} 的小局部快照做绕障拼接（绝不预采全图快照）；
@@ -453,6 +459,55 @@ public final class LocalAStarPathfinder {
         return bestIdx;
     }
 
+    @FunctionalInterface
+    private interface Cells {
+        byte get(int x, int y, int z);
+    }
+
+    // 同高直跳，只允许跨一或两格缺口。跳高约 1.25 格，加上玩家身高需四格净空。
+    private static boolean canJump(Cells cells, int x, int y, int z, int dx, int dz, int span) {
+        if (span < 2 || span > 3 || Math.abs(dx) + Math.abs(dz) != 1) return false;
+        for (int i = 0; i <= span; i++) {
+            int px = x + dx * i, pz = z + dz * i;
+            byte below = cells.get(px, y - 1, pz);
+            if (i == 0 || i == span) {
+                if (below != CELL_SOLID) return false;
+            } else if (below != CELL_OPEN && below != CELL_CLIMBABLE) {
+                return false;
+            }
+            for (int h = 0; h < 4; h++) {
+                if (cells.get(px, y + h, pz) != CELL_OPEN) return false;
+            }
+        }
+        return true;
+    }
+
+    private static Cells liveCells(Level level) {
+        return (x, y, z) -> {
+            BlockPos pos = new BlockPos(x, y, z);
+            return level.isLoaded(pos) ? classify(level, pos) : CELL_DANGER;
+        };
+    }
+
+    // 临起跳再次检查对岸和空中走廊。仅在临边且身体已对齐时覆盖自动潜行。
+    static boolean tryGapJump(AngelFakePlayer player, Vec3 target) {
+        if (!player.onGround() || player.isInWater() || player.onClimbable()) return false;
+        BlockPos start = player.blockPosition();
+        if (Math.abs(player.getY() - start.getY()) > 0.01D || Math.abs(target.y - player.getY()) > 0.1D) return false;
+        BlockPos end = BlockPos.containing(target);
+        int diffX = end.getX() - start.getX(), diffZ = end.getZ() - start.getZ();
+        int span = Math.abs(diffX) + Math.abs(diffZ);
+        int dx = Integer.signum(diffX), dz = Integer.signum(diffZ);
+        double offX = player.getX() - start.getX() - 0.5D;
+        double offZ = player.getZ() - start.getZ() - 0.5D;
+        if (dx * offX + dz * offZ < 0.15D || Math.abs(dz * offX - dx * offZ) > 0.19D) return false;
+        if (!canJump(liveCells(player.level()), start.getX(), start.getY(), start.getZ(), dx, dz, span)) return false;
+        player.setShiftKeyDown(false);
+        player.setDeltaMovement(dx * 0.26D, 0.42D, dz * 0.26D);
+        player.setOnGround(false);
+        return true;
+    }
+
     private static boolean isStepTraversable(
             Level level, BlockPos from, BlockPos to, int maxSafeDrop, boolean allowBridge
     ) {
@@ -467,6 +522,10 @@ public final class LocalAStarPathfinder {
         int dx = to.getX() - from.getX();
         int dy = to.getY() - from.getY();
         int dz = to.getZ() - from.getZ();
+        if (Math.abs(dx) > 1 || Math.abs(dz) > 1) {
+            return dy == 0 && canJump(liveCells(level), from.getX(), from.getY(), from.getZ(),
+                    Integer.signum(dx), Integer.signum(dz), Math.abs(dx) + Math.abs(dz));
+        }
         boolean isPillarStep = allowBridge && dx == 0 && dz == 0 && dy == 1;
         if (feet != CELL_CLIMBABLE) {
             byte below = classify(level, to.below());
@@ -842,6 +901,14 @@ public final class LocalAStarPathfinder {
         }
         // 安全下落 1..maxSafeDrop 格
         if (grid.isPassable(nx, cy, nz) && grid.isPassable(nx, cy + 1, nz)) {
+            // 保留下落候选，同时允许直接到达对岸，避免把沟底当成唯一前进方向。
+            int dx = nx - cx, dz = nz - cz;
+            for (int span = 2; span <= 3; span++) {
+                if (canJump(grid, cx, cy, cz, dx, dz, span)) {
+                    relax(grid, ws, curId, curG + span + 0.8D, cx + span * dx, cy, cz + span * dz, gx, gy, gz);
+                    break;
+                }
+            }
             boolean foundDrop = false;
             for (int drop = 1; drop <= maxSafeDrop; drop++) {
                 int ny = cy - drop;
@@ -1041,7 +1108,8 @@ public final class LocalAStarPathfinder {
             }
 
             // 前瞻检查已有路径是否被动态障碍破坏（无需等到卡住才重算）
-            if (pendingFuture == null && waypoints != null && wpIdx < waypoints.size() && gameTime >= nextLookaheadTick) {
+            if (pendingFuture == null && waypoints != null && wpIdx < waypoints.size() && gameTime >= nextLookaheadTick
+                    && (player.onGround() || player.onClimbable() || player.isInWater())) {
                 nextLookaheadTick = gameTime + LOOKAHEAD_INTERVAL_TICKS;
                 int brokenIdx = findFirstBlockedWaypoint(player.level(), player.blockPosition(), waypoints, wpIdx, 6, maxDrop, false);
                 if (brokenIdx >= 0) {
@@ -1084,7 +1152,8 @@ public final class LocalAStarPathfinder {
                 while (wpIdx < waypoints.size()) {
                     Vec3 wp = waypoints.get(wpIdx);
                     double hDist = Math.hypot(wp.x - player.getX(), wp.z - player.getZ());
-                    if (reachedWaypoint(hDist, 0.35D, wp.y - player.getY())) {
+                    double radius = beforeGap(waypoints, wpIdx) ? 0.15D : 0.35D;
+                    if (reachedWaypoint(hDist, radius, wp.y - player.getY())) {
                         wpIdx++;
                     } else {
                         break;
@@ -1102,7 +1171,9 @@ public final class LocalAStarPathfinder {
             // 每 tick 显式复位潜行，避免经过一次崖边触发自动潜行后永久滞留在 0.08 速度
             player.setShiftKeyDown(false);
             boolean needDropDown = stepTarget.y < player.getY() - 0.5D;
-            GameInteractionHelper.stepTowards(player, stepTarget, sprint, !needDropDown);
+            if (!tryGapJump(player, stepTarget)) {
+                GameInteractionHelper.stepTowards(player, stepTarget, sprint, !needDropDown && player.onGround());
+            }
         }
 
         public void cancel() {

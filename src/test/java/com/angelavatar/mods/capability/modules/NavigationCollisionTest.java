@@ -3,11 +3,44 @@ package com.angelavatar.mods.capability.modules;
 import net.minecraft.world.phys.AABB;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class NavigationCollisionTest {
     private static final AABB PLAYER = new AABB(0.1, 0, 0.2, 0.7, 1.8, 0.8);
     private static final AABB STEP = new AABB(1, 0, 0, 2, 1, 1);
+
+    private static List<LocalAStarPathfinder.GridPoint> acrossTrench(int landingX, int ceilingX) {
+        // 单行地形，脚底 y=5，沟底超出安全下落 3 格的范围。
+        byte[] cells = new byte[7 * 10];
+        var grid = new LocalAStarPathfinder.VoxelGrid(0, 0, 0, 7, 10, 1, cells);
+        for (int x = 0; x < 7; x++) {
+            int top = x <= 1 || x >= landingX ? 4 : 0;
+            for (int y = 0; y <= top; y++) {
+                cells[grid.indexOf(x, y, 0)] = LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        if (ceilingX >= 0) cells[grid.indexOf(ceilingX, 8, 0)] = LocalAStarPathfinder.CELL_SOLID;
+        return LocalAStarPathfinder.findGridPathBounded(grid, 1, 5, 0, landingX, 5, 0, 3, false, 100);
+    }
+
+    @Test
+    void jumpAcrossTwoBlockTrench() {
+        assertEquals(List.of(new LocalAStarPathfinder.GridPoint(4, 5, 0)), acrossTrench(4, -1));
+    }
+
+    @Test
+    void rejectTooWideTrench() {
+        assertTrue(acrossTrench(5, -1).isEmpty());
+    }
+
+    @Test
+    void rejectLowCeilingAnywhereAlongJump() {
+        for (int x = 1; x <= 4; x++) {
+            assertTrue(acrossTrench(4, x).isEmpty(), "跳跃净空不足 x=" + x);
+        }
+    }
 
     @Test
     void longStraightRouteIncludesOffsetGates() {
