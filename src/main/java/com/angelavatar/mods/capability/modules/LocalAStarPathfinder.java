@@ -43,6 +43,7 @@ public final class LocalAStarPathfinder {
     private static final int MAX_HORIZONTAL_SPAN = 56;
     private static final int MAX_VERTICAL_SPAN = 24;
     private static final int HORIZONTAL_PADDING = 8;
+    private static final int MAX_DETOUR_PADDING = 16;
     private static final int VERTICAL_PADDING = 5;
     private static final int LOCAL_PATCH_PAD_H = 9;
     private static final int LOCAL_PATCH_PAD_V = 5;
@@ -545,17 +546,31 @@ public final class LocalAStarPathfinder {
 
     /** 主线程同步采集只读快照（仅读取已加载区块，避免触发同步区块加载）。 */
     public static VoxelGrid captureSnapshot(Level level, BlockPos start, BlockPos goal) {
-        return captureSnapshot(level, start, goal, HORIZONTAL_PADDING, VERTICAL_PADDING);
+        int dx = Math.abs(goal.getX() - start.getX());
+        int dz = Math.abs(goal.getZ() - start.getZ());
+        return captureSnapshot(level, start, goal, detourPadding(dx, dz), detourPadding(dz, dx), VERTICAL_PADDING);
+    }
+
+    // 长直路线也要能向侧面绕远。仅扩展较短的轴，让其覆盖长轴的起终点跨度，
+    // 保留原有短途开销及快照上限，避免对角路线两轴同时膨胀。
+    static int detourPadding(int span, int crossSpan) {
+        int missingPerSide = (crossSpan - span + 1) / 2;
+        return Math.clamp(missingPerSide, HORIZONTAL_PADDING, MAX_DETOUR_PADDING);
     }
 
     /** 主线程同步采集指定 padding 的只读快照（支持小局部窗口修复）。 */
     public static VoxelGrid captureSnapshot(Level level, BlockPos start, BlockPos goal, int padH, int padV) {
-        int rawMinX = Math.min(start.getX(), goal.getX()) - padH;
-        int rawMaxX = Math.max(start.getX(), goal.getX()) + padH;
-        int rawMinZ = Math.min(start.getZ(), goal.getZ()) - padH;
-        int rawMaxZ = Math.max(start.getZ(), goal.getZ()) + padH;
+        return captureSnapshot(level, start, goal, padH, padH, padV);
+    }
+
+    private static VoxelGrid captureSnapshot(Level level, BlockPos start, BlockPos goal, int padX, int padZ, int padV) {
+        int rawMinX = Math.min(start.getX(), goal.getX()) - padX;
+        int rawMaxX = Math.max(start.getX(), goal.getX()) + padX;
+        int rawMinZ = Math.min(start.getZ(), goal.getZ()) - padZ;
+        int rawMaxZ = Math.max(start.getZ(), goal.getZ()) + padZ;
         int rawMinY = Math.min(start.getY(), goal.getY()) - padV;
-        int rawMaxY = Math.max(start.getY(), goal.getY()) + padV;
+        // padV 是脚部可达的高度，最高落脚点还需要一格头部净空。
+        int rawMaxY = Math.max(start.getY(), goal.getY()) + padV + 1;
 
         int minX = clampAxisMin(rawMinX, rawMaxX, start.getX(), goal.getX(), MAX_HORIZONTAL_SPAN);
         int maxX = Math.min(rawMaxX, minX + MAX_HORIZONTAL_SPAN - 1);

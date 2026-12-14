@@ -10,6 +10,28 @@ class NavigationCollisionTest {
     private static final AABB STEP = new AABB(1, 0, 0, 2, 1, 1);
 
     @Test
+    void longStraightRouteIncludesOffsetGates() {
+        // 起终点同轴相距 25 格，前后两墙分别要求先向负方向、再向正方向绕行。
+        int pad = LocalAStarPathfinder.detourPadding(0, 25);
+        int width = 2 * pad + 1;
+        byte[] cells = new byte[26 * width * 5];
+        var grid = new LocalAStarPathfinder.VoxelGrid(0, 0, -pad, 26, 5, width, cells);
+        for (int z = -pad; z <= pad; z++) {
+            for (int x = 0; x <= 25; x++) {
+                cells[grid.indexOf(x, 0, z)] = LocalAStarPathfinder.CELL_SOLID;
+            }
+            for (int y = 1; y <= 3; y++) {
+                if (z < -11 || z > -9) cells[grid.indexOf(4, y, z)] = LocalAStarPathfinder.CELL_SOLID;
+                if (z < 8 || z > 10) cells[grid.indexOf(21, y, z)] = LocalAStarPathfinder.CELL_SOLID;
+            }
+        }
+        var path = LocalAStarPathfinder.findGridPathBounded(grid, 0, 1, 0, 25, 1, 0, 3, false, 2500);
+        assertTrue(path.stream().anyMatch(p -> p.x() == 4 && p.z() <= -9));
+        assertTrue(path.stream().anyMatch(p -> p.x() == 21 && p.z() >= 8));
+        assertTrue(path.getLast().x() >= 24);
+    }
+
+    @Test
     void jumpOnlyWhenEnteringStep() {
         assertFalse(GameInteractionHelper.needsStepJump(PLAYER, 0.215, 0, 0.6, STEP::intersects));
         var edge = PLAYER.move(0.3, 0, 0);
