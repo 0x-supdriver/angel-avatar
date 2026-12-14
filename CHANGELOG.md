@@ -21,16 +21,24 @@
 
 #### Navigation
 
-- Near the limit of a straight jump, `move` and `jump` can approach closer to the edge before takeoff. This addresses inconsistent refusals with Slowness IV and Jump Boost I while keeping the 0.20-block landing target.
-- Movement and pathfinding account for Speed, Slowness, Jump Boost and attribute modifiers. Routes check jump range, headroom and reachable ledges. Avatars can wait up to 40 ticks for a movement effect to expire before recalculating a jump.
-- The `jump` action in `parkour` mode checks the predicted arc and landing support before takeoff. It reports failure when the avatar lands away from the target.
-- Bridge building now requires crouching, backing up to the edge and aiming at the exposed side of the supporting block for three consecutive ticks. Avatars step onto the new block before planning the next segment, including gaps wider than the four-edit budget.
 - Avatars can take wider detours around fences, jump short gaps, climb ladders more reliably and plan a landing in water followed by a route ashore. Dry landings keep their fall limit.
 - Avatars try nearby pressure plates before opening fence gates manually and try to close wooden doors and gates they opened after passing through.
-- `move` and `sneak_move` try ordinary paths first. If no route is found and terrain edits are allowed, each plan can use up to four edits. A two-block-high opening counts as one edit. Building is limited by available materials. Automatic digging avoids nearby lights and decorations. Wandering and following never trigger this fallback.
-- Terrain planning cools down for 80 ticks on success. Consecutive failures delay retries by 80, 160, 320 and then 600 ticks. Ordinary pathfinding remains available. Routine replanning preserves the current edit until it finishes or times out.
-- Local path retries now check the block beneath an eight-block descent so avatars can leave a ladder onto a deep staircase.
 - A* no longer treats unknown terrain below a snapshot or in unloaded chunks as solid ground. Routes through wooden doors and closed fence gates follow the opening axis, and avatars avoid opening doors when passing sideways.
+- Local path retries now check the block beneath an eight-block descent so avatars can leave a ladder onto a deep staircase.
+
+#### Parkour and potion effects
+
+- Movement and pathfinding account for Speed, Slowness, Jump Boost and attribute modifiers. Routes check jump range, headroom and reachable ledges. Avatars can wait up to 40 ticks for a movement effect to expire before recalculating a jump.
+- The `jump` action in `parkour` mode checks the predicted arc and landing support before takeoff. It reports failure when the avatar lands away from the target.
+- For level jumps near the range limit, `move` and `jump` in `parkour` mode can take off closer to the edge. This adjustment targets inconsistent refusals across a one-block gap with Slowness IV and Jump Boost I. The landing accuracy target remains 0.20 blocks.
+
+Dedicated server tests covered 27 effect combinations. Of 157 attempts, all 102 actual jumps landed on the target block, with a maximum error of 0.195 blocks. The avatar declined 51 attempts before takeoff and stepped across 4 times. These results predate the takeoff adjustment, which has passed offline tests and awaits [server verification](docs/releases/v1.2.0-beta.md#跑酷专项验收).
+
+#### Automatic terrain edits
+
+- `move` and `sneak_move` try ordinary paths first. If no route is found and terrain edits are allowed, each plan can use up to four edits. A two-block-high opening counts as one edit. Building is limited by available materials. Automatic digging avoids nearby lights and decorations. Wandering and following never trigger this fallback.
+- Bridge building now requires crouching, backing up to the edge and aiming at the exposed side of the supporting block for three consecutive ticks. Avatars step onto the new block before planning the next segment, including gaps wider than the four-edit budget.
+- Terrain planning cools down for 80 ticks on success. Consecutive failures delay retries by 80, 160, 320 and then 600 ticks. Ordinary pathfinding remains available. Routine replanning preserves the current edit until it finishes or times out.
 
 #### Avatar vision
 
@@ -85,18 +93,26 @@
 - 修改监听设置或轮换 Server Token 不会中断正向连接。轮换后需在所有反向连接的插件端更新凭据。
 - 反向监听重启时若端口暂未释放，延迟 50 毫秒重试一次。
 
-#### 寻路
+#### 常规寻路
 
-- 同高直跳接近距离上限时，`move` 和跑酷跳跃可向边缘补一步再起跳，修正缓慢 IV 与跳跃提升 I 叠加时跨一格沟偶发拒跳的问题，保留 0.20 格落点精度目标。
-- 移动和寻路计入速度、缓慢、跳跃提升及属性修饰。按当前能力计算跨沟距离、头顶净空和可攀高差。移动效果即将到期时，假人可在起跳前等待最多 40 tick 再重算。
-- `jump` 的 `parkour` 模式在起跳前检查预计轨迹和落点支撑，偏离目标落地时返回失败。
-- 假人搭桥时潜行倒退到边缘，低头连续 3 tick 瞄准脚下支撑块的外侧面才放置。遇到超过 4 步预算的断桥，站稳在新桥面中心后再续算，等待期间停止预移动。
 - 扩大绕行栅栏的搜索范围，支持跳过短沟，减少爬梯时在梯脚反复折返。高台落水时可规划入水和上岸路线，干地落差限制保持不变。
 - 通过栅栏门时优先尝试踩附近的压力板，未开门再手动交互。穿过自己打开的木门或栅栏门后，假人会尝试回身关门。
-- `move` 和 `sneak_move` 优先走普通路线。允许修改地形且普通寻路无解时，每次规划最多改动 4 步，挖出两格高的通道算 1 步。搭桥和垫高受背包可用材料限制。自动挖掘避开附近光源和装饰，漫步、跟随不会触发。
-- 改地形规划成功后冷却 80 tick，连续失败时重试间隔依次为 80、160、320、600 tick。普通寻路不受此冷却限制，常规重算会保留正在执行的改地形步骤，直到完成或超时。
-- 局部重算时补采向下第八格的脚下支撑，修复假人无法沿梯子下到深坑第一阶的问题。
 - A* 不再把快照下方和未加载区块当作可站立的地面。假人沿门洞方向穿过木门和关闭的栅栏门，侧向经过时不再主动开门。
+- 局部重算时补采向下第八格的脚下支撑，修复假人无法沿梯子下到深坑第一阶的问题。
+
+#### 跑酷与药水效果
+
+- 移动和寻路计入速度、缓慢、跳跃提升及属性修饰。按当前能力计算跨沟距离、头顶净空和可攀高差。移动效果即将到期时，假人可在起跳前等待最多 40 tick 再重算。
+- `jump` 的 `parkour` 模式在起跳前检查预计轨迹和落点支撑，偏离目标落地时返回失败。
+- 同高直跳接近距离上限时，`move` 和 `jump` 的 `parkour` 模式可向边缘多走一步再起跳。针对缓慢 IV 与跳跃提升 I 叠加时跨一格沟偶发拒跳的问题，调整了起跳位置，落点精度目标仍为 0.20 格。
+
+专服测试覆盖 27 种药效组合。157 次尝试中，102 次实际起跳均首次落在目标方块上，最大误差 0.195 格。另有 51 次起跳前拒绝、4 次跨步。上述数据来自起跳位置调整前的版本。调整后已通过离线回归，仍待[专服复测](docs/releases/v1.2.0-beta.md#跑酷专项验收)。
+
+#### 自动越障与地形修改
+
+- `move` 和 `sneak_move` 优先走普通路线。允许修改地形且普通寻路无解时，每次规划最多改动 4 步，挖出两格高的通道算 1 步。搭桥和垫高受背包可用材料限制。自动挖掘避开附近光源和装饰，漫步、跟随不会触发。
+- 假人搭桥时潜行倒退到边缘，低头连续 3 tick 瞄准脚下支撑块的外侧面才放置。遇到超过 4 步预算的断桥，站稳在新桥面中心后再续算，等待期间停止预移动。
+- 改地形规划成功后冷却 80 tick，连续失败时重试间隔依次为 80、160、320、600 tick。普通寻路不受此冷却限制，常规重算会保留正在执行的改地形步骤，直到完成或超时。
 
 #### 假人视觉
 
