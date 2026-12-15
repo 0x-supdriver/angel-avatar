@@ -167,6 +167,7 @@ public final class BridgeFrameworkTest {
                 assertEq(BridgeEnvelope.TYPE_AUTH, auth.type(), "首帧必须为 auth");
                 assertEq("bot_ws_01", auth.payload().get("astrbot_id"), "auth astrbot_id");
                 assertEq("secret-123", auth.payload().get("token"), "auth token");
+                assertEq(client.displayName(), auth.payload().get("display_name"), "auth display_name");
 
                 // 插件忙时保持原连接优先，客户端退避后重新鉴权。
                 server.sendText(BridgeEnvelope.s2c("auth_result", Map.of("ok", false, "error", "already_connected")).toJson());

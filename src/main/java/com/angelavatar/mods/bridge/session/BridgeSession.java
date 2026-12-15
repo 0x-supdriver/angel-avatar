@@ -109,6 +109,15 @@ public final class BridgeSession {
         timer = pool.scheduleAtFixedRate(() -> pulse(transport), 1, 1, TimeUnit.SECONDS);
     }
 
+    public String playerId() {
+        return id;
+    }
+
+    public String displayName() {
+        String name = model.displayName();
+        return (name != null && !name.isBlank()) ? name : id;
+    }
+
     public synchronized void opened(BridgeTransport transport) {
         if (socket != transport) { transport.close(); return; }
         if (model.connectionMode().inbound()) {
@@ -116,9 +125,17 @@ public final class BridgeSession {
             return;
         }
         state = AUTHENTICATING;
-        writer.offer(BridgeEnvelope.c2s("auth", Map.of("astrbot_id", model.astrbotId(),
-                "token", model.astrbotToken(), "client", "angel-avatar", "player_id", id,
-                "mc_version", mcVersion, "mod_version", modVersion, "protocol_min", 1, "protocol_max", 1)));
+        var authPayload = new LinkedHashMap<String, Object>();
+        authPayload.put("astrbot_id", model.astrbotId());
+        authPayload.put("token", model.astrbotToken());
+        authPayload.put("client", "angel-avatar");
+        authPayload.put("player_id", id);
+        authPayload.put("display_name", displayName());
+        authPayload.put("mc_version", mcVersion);
+        authPayload.put("mod_version", modVersion);
+        authPayload.put("protocol_min", 1);
+        authPayload.put("protocol_max", 1);
+        writer.offer(BridgeEnvelope.c2s("auth", authPayload));
     }
 
     private void online() {

@@ -63,6 +63,7 @@ final class StateSync {
         String reason = runtime.evaluate(tick, current, replaced);
         if (reason != null) {
             var data = set.exportRuntimeStateForModel(fake.level().getGameTime());
+            data.put("display_name", fake.getDisplayName().getString());
             runtime.submitted(BridgeManager.sendStateReport(fake.getPlayerId(), "runtime", reason, data));
             owner = set;
             revision = current;

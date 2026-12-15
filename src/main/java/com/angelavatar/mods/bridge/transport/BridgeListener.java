@@ -1,5 +1,6 @@
 package com.angelavatar.mods.bridge.transport;
 
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.concurrent.TimeUnit;
@@ -118,7 +119,11 @@ public final class BridgeListener implements AutoCloseable {
                 }
                 transport = candidate;
                 ctx.pipeline().addBefore(ctx.name(), "frames", new WebSocketFrameAggregator(BridgeTransport.MAX_BYTES));
-                handshaker.handshake(ctx.channel(), request).addListener(f -> {
+                var responseHeaders = new DefaultHttpHeaders();
+                responseHeaders.set("X-Avatar-Player-Id", session.playerId());
+                responseHeaders.set("X-Avatar-Display-Name",
+                        URLEncoder.encode(session.displayName(), StandardCharsets.UTF_8).replace("+", "%20"));
+                handshaker.handshake(ctx.channel(), request, responseHeaders, ctx.newPromise()).addListener(f -> {
                     if (!f.isSuccess() || settings != active) { ctx.close(); return; }
                     ctx.pipeline().remove("deadline");
                     session.opened(transport);

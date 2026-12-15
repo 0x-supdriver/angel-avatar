@@ -183,8 +183,11 @@ public final class BridgeManager {
     }
 
     public static void notifyCapabilitiesChanged(String id) {
-        AvatarManager.findByPlayerId(id).ifPresent(player ->
-                sendStateReport(id, "capabilities", "delta", player.getCapabilitySet().exportEnabledJsonSchema()));
+        AvatarManager.findByPlayerId(id).ifPresent(player -> {
+            var schema = player.getCapabilitySet().exportEnabledJsonSchema();
+            schema.put("display_name", player.getDisplayName().getString());
+            sendStateReport(id, "capabilities", "delta", schema);
+        });
     }
 
     /** 主线程记录任务终态。未过期且未被淘汰的结果可跨连接和假人重生重发。 */
