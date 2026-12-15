@@ -32,24 +32,33 @@ public record NetworkConfig(boolean enabled, String host, int port, String serve
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
+    public record LoadResult(NetworkConfig config, String error) {
+        public boolean ok() { return error == null; }
+    }
+
     public static NetworkConfig load(Path path) {
+        return loadWithResult(path).config();
+    }
+
+    public static LoadResult loadWithResult(Path path) {
         try {
             if (Files.notExists(path)) {
                 var first = new NetworkConfig(true, ModelEntry.LOCAL, 6200, generateToken(), 10, 30, 2, 60);
                 first.save(path);
-                return first;
+                return new LoadResult(first, null);
             }
             Map<String, Object> root = new Yaml(new SafeConstructor(new LoaderOptions())).load(Files.readString(path));
             var l = (Map<?, ?>) root.get("listener");
             var h = (Map<?, ?>) root.getOrDefault("heartbeat", Map.of());
             var r = (Map<?, ?>) root.getOrDefault("reconnect", Map.of());
-            return new NetworkConfig(Boolean.TRUE.equals(l.get("enabled")), (String) l.get("host"),
+            return new LoadResult(new NetworkConfig(Boolean.TRUE.equals(l.get("enabled")), (String) l.get("host"),
                     number(l, "port", 6200), (String) l.get("server_token"),
                     number(h, "interval_seconds", 10), number(h, "timeout_seconds", 30),
-                    number(r, "initial_delay_seconds", 2), number(r, "max_delay_seconds", 60));
+                    number(r, "initial_delay_seconds", 2), number(r, "max_delay_seconds", 60)), null);
         } catch (IOException | RuntimeException ex) {
             LogUtils.getLogger().error("无法加载 {}，已关闭监听，请检查文件与配置参数", path);
-            return disabled();
+            String reason = ex.getMessage() != null && !ex.getMessage().isBlank() ? ex.getMessage() : ex.getClass().getSimpleName();
+            return new LoadResult(disabled(), reason);
         }
     }
 

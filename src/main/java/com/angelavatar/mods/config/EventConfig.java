@@ -24,23 +24,32 @@ public record EventConfig(int normalPerSecond, Map<EventRegistry, Rule> rules) {
         rules = Map.copyOf(rules);
     }
 
+    public record LoadResult(EventConfig config, String error) {
+        public boolean ok() { return error == null; }
+    }
+
     public static EventConfig load(Path file, EventConfig previous) {
+        return loadWithResult(file, previous).config();
+    }
+
+    public static LoadResult loadWithResult(Path file, EventConfig previous) {
         try {
             if (!Files.exists(file)) {
                 Files.createDirectories(file.getParent());
                 Files.writeString(file, defaultYaml());
-                return DEFAULTS;
+                return new LoadResult(DEFAULTS, null);
             }
             var options = new LoaderOptions();
             options.setAllowDuplicateKeys(false);
             try (var input = Files.newInputStream(file)) {
                 Object root = new Yaml(new SafeConstructor(options)).load(input);
                 if (!(root instanceof Map<?, ?> map)) throw new IllegalArgumentException("需要 YAML 映射");
-                return parse(map);
+                return new LoadResult(parse(map), null);
             }
         } catch (IOException | RuntimeException ex) {
             LogUtils.getLogger().warn("事件配置 {} 无效，保留原策略：{}", file, ex.getMessage());
-            return previous;
+            String reason = ex.getMessage() != null && !ex.getMessage().isBlank() ? ex.getMessage() : ex.getClass().getSimpleName();
+            return new LoadResult(previous, reason);
         }
     }
 

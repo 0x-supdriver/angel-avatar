@@ -151,13 +151,28 @@ public final class AvatarConfig {
         return "\"" + escaped + "\"";
     }
 
-    @SuppressWarnings("unchecked")
     public static void load(Path configDir) {
+        loadWithIssues(configDir);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static List<String> loadWithIssues(Path configDir) {
+        List<String> issues = new ArrayList<>();
         if (!configDir.equals(lastConfigDir)) models.clear();
         Path dir = configDir.resolve("angelavatar");
-        events = EventConfig.load(dir.resolve("events.yml"), configDir.equals(lastConfigDir) ? events : EventConfig.DEFAULTS);
+        EventConfig.LoadResult eventResult = EventConfig.loadWithResult(
+                dir.resolve("events.yml"),
+                configDir.equals(lastConfigDir) ? events : EventConfig.DEFAULTS);
+        events = eventResult.config();
+        if (!eventResult.ok()) {
+            issues.add("events.yml 无效（" + eventResult.error() + "），已保留原策略");
+        }
         lastConfigDir = configDir;
-        network = NetworkConfig.load(dir.resolve("network.yml"));
+        NetworkConfig.LoadResult networkResult = NetworkConfig.loadWithResult(dir.resolve("network.yml"));
+        network = networkResult.config();
+        if (!networkResult.ok()) {
+            issues.add("network.yml 无效（" + networkResult.error() + "），已关闭监听");
+        }
         SettingsRead settingsRead = readCommon(dir.resolve("common.yml"));
         settings = settingsRead.settings;
         telemetry = TelemetryConfig.loadOrCreate(dir.resolve("telemetry.yml"));
@@ -177,26 +192,30 @@ public final class AvatarConfig {
                 LOGGER.info("已生成默认空假人配置 {}，可在游戏内通过配置界面新增假人。", modelsFile);
             } catch (IOException e) {
                 LOGGER.warn("创建默认 models.yml 失败：{}", e.toString());
+                issues.add("models.yml 创建失败");
             }
-            return;
+            return issues;
         }
         Map<String, Object> root;
         try (InputStream in = Files.newInputStream(modelsFile)) {
             Object loaded = new Yaml().load(in);
             if (!(loaded instanceof Map<?, ?> raw)) {
                 LOGGER.warn("模型列表格式非法：顶层应为映射。");
-                return;
+                issues.add("models.yml 格式非法（顶层应为映射），已保留原有列表");
+                return issues;
             }
             root = castMap(raw);
         } catch (IOException | RuntimeException e) {
             LOGGER.warn("读取模型列表失败：{}", e.toString());
-            return;
+            issues.add("models.yml 读取失败，已保留原有列表");
+            return issues;
         }
 
         Object listObj = root.get("models");
         if (!(listObj instanceof List<?> list)) {
             LOGGER.warn("模型列表缺少 models 列表。");
-            return;
+            issues.add("models.yml 缺少 models 列表，已保留原有列表");
+            return issues;
         }
 
 
@@ -214,13 +233,15 @@ public final class AvatarConfig {
             String error = validateBinding(parsedModels, "", model);
             if (error != null) {
                 LOGGER.warn("假人 {} 配置冲突，{}，保留原有列表", model.playerId(), error);
-                return;
+                issues.add("models.yml 假人 " + model.playerId() + " 配置冲突（" + error + "），已保留原有列表");
+                return issues;
             }
             parsedModels.add(model);
         }
         models.clear();
         models.addAll(parsedModels);
         LOGGER.info("已加载 {} 个假人模型配置。", models.size());
+        return issues;
     }
 
     /** original 为空表示新增，编辑时只豁免原记录。 */

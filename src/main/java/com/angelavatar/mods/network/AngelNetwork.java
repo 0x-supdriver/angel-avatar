@@ -617,10 +617,17 @@ public final class AngelNetwork {
                             sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 下线失败：player_id 不能为空。"));
                             return;
                         }
-                        boolean despawned = server != null && FakeAvatarSpawner.despawn(server, pid);
-                        sp.sendSystemMessage(Component.literal(despawned
-                                ? "§e[AngelAvatar] 假人 " + pid + " 已下线（保留配置与存档，随时可点击【保存并上线】恢复）。"
-                                : "§7[AngelAvatar] 假人 " + pid + " 当前不在线。"));
+                        FakeAvatarSpawner.DespawnResult result = server != null
+                                ? FakeAvatarSpawner.despawnWithResult(server, pid)
+                                : new FakeAvatarSpawner.DespawnResult(false, pid, true);
+                        if (result.despawned()) {
+                            sp.sendSystemMessage(Component.literal("§e" + result.displayName() + "已下线"));
+                            if (!result.poseSaved()) {
+                                sp.sendSystemMessage(Component.literal("§c[AngelAvatar] " + result.displayName() + " 存档保存失败，请查看服务端日志。"));
+                            }
+                        } else {
+                            sp.sendSystemMessage(Component.literal("§7" + result.displayName() + " 当前不在线。"));
+                        }
                         sendSnapshotTo(sp, 3, pid);
                     }
                     default -> sp.sendSystemMessage(Component.literal("§c[AngelAvatar] 未知的配置保存类型：" + payload.kind()));

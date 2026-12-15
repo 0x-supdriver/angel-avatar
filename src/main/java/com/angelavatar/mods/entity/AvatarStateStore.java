@@ -93,14 +93,14 @@ public final class AvatarStateStore {
         return Optional.ofNullable(all.get(playerId));
     }
 
-    public static void savePose(MinecraftServer server, AngelFakePlayer player) {
+    public static boolean savePose(MinecraftServer server, AngelFakePlayer player) {
         if (server == null || player == null) {
-            return;
+            return true;
         }
         Path file = stateFile(server);
         Map<String, SavedPose> all = loadAll(file);
         all.put(player.getPlayerId(), SavedPose.fromPlayer(player));
-        writeAll(file, all);
+        return writeAll(file, all);
     }
 
     public static void saveAllOnline(MinecraftServer server) {
@@ -157,14 +157,16 @@ public final class AvatarStateStore {
         }
     }
 
-    private static void writeAll(Path file, Map<String, SavedPose> all) {
+    private static boolean writeAll(Path file, Map<String, SavedPose> all) {
         try {
             if (file.getParent() != null) {
                 Files.createDirectories(file.getParent());
             }
             Files.writeString(file, GSON.toJson(all), StandardCharsets.UTF_8);
+            return true;
         } catch (IOException e) {
             LOGGER.warn("保存假人位置持久化文件失败：{}", e.toString());
+            return false;
         }
     }
 }

@@ -374,12 +374,15 @@ public final class AngelAvatarCommands {
 
     private static int takeOffline(CommandContext<CommandSourceStack> context) {
         String playerId = StringArgumentType.getString(context, "player_id");
-        boolean ok = com.angelavatar.mods.entity.FakeAvatarSpawner.despawn(context.getSource().getServer(), playerId);
-        if (!ok) {
-            context.getSource().sendFailure(Component.literal("假人 " + playerId + " 当前不在线。"));
+        var result = com.angelavatar.mods.entity.FakeAvatarSpawner.despawnWithResult(context.getSource().getServer(), playerId);
+        if (!result.despawned()) {
+            context.getSource().sendFailure(Component.literal(result.displayName() + " 当前不在线。"));
             return 0;
         }
-        context.getSource().sendSuccess(() -> Component.literal("已下线假人 " + playerId + "。"), true);
+        context.getSource().sendSuccess(() -> Component.literal(result.displayName() + "已下线"), true);
+        if (!result.poseSaved()) {
+            context.getSource().sendFailure(Component.literal(result.displayName() + " 存档保存失败，请查看服务端日志。"));
+        }
         return Command.SINGLE_SUCCESS;
     }
 
@@ -395,9 +398,13 @@ public final class AngelAvatarCommands {
     }
 
     private static int configReload(CommandContext<CommandSourceStack> context) {
-        AvatarConfig.load(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get());
+        var issues = AvatarConfig.loadWithIssues(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get());
         BridgeManager.reload();
         syncSettingsToOnlineAvatars();
+        if (!issues.isEmpty()) {
+            context.getSource().sendFailure(Component.literal("配置重载发现无效项：" + String.join("；", issues)));
+            return 0;
+        }
         context.getSource().sendSuccess(() -> Component.literal("已重新加载 angelavatar 配置文件并同步至在线假人。"), true);
         return Command.SINGLE_SUCCESS;
     }

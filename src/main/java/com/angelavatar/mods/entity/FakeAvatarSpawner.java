@@ -21,6 +21,7 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 
+import com.angelavatar.mods.config.AvatarConfig;
 import com.angelavatar.mods.config.ModelEntry;
 
 /** 按配置在主世界出生点生成假玩家，并按需拉取 2D 皮肤。 */
@@ -87,13 +88,22 @@ public final class FakeAvatarSpawner {
         return true;
     }
 
+    public record DespawnResult(boolean despawned, String displayName, boolean poseSaved) {}
+
     public static boolean despawn(MinecraftServer server, String playerId) {
+        return despawnWithResult(server, playerId).despawned();
+    }
+
+    public static DespawnResult despawnWithResult(MinecraftServer server, String playerId) {
         var opt = AvatarManager.findByPlayerId(playerId);
         if (opt.isEmpty()) {
-            return false;
+            ModelEntry entry = AvatarConfig.findByPlayerId(playerId);
+            String fallbackName = (entry != null && !entry.displayName().isBlank()) ? entry.displayName() : playerId;
+            return new DespawnResult(false, fallbackName, true);
         }
         AngelFakePlayer player = opt.get();
-        AvatarStateStore.savePose(server, player);
+        String displayName = player.getDisplayName().getString();
+        boolean poseSaved = AvatarStateStore.savePose(server, player);
         player.getCapabilitySet().runtime().stopAll(player.getCapabilitySet(), player.createRuntimeContext(), "假人下线");
         com.angelavatar.mods.bridge.BridgeManager.stopOne(playerId);
         AvatarManager.unregister(playerId);
@@ -103,8 +113,9 @@ public final class FakeAvatarSpawner {
                         .withStyle(net.minecraft.ChatFormatting.YELLOW),
                 false
         );
-        LOGGER.info("假人 {}（player_id={}）已下线。", player.getDisplayName().getString(), playerId);
-        return true;
+        LOGGER.info("假人 {}（player_id={}）已下线（位置存档保存{}，配置与存档已保留）。",
+                displayName, playerId, poseSaved ? "成功" : "失败");
+        return new DespawnResult(true, displayName, poseSaved);
     }
 
     /**
