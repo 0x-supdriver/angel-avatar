@@ -18,10 +18,12 @@
 - A second connection to an occupied avatar receives HTTP 409. The existing connection stays online. Outbound clients retry with backoff when the plugin reports `already_connected`.
 - Changing the listener or rotating the Server Token leaves outbound connections running. After rotation, update the token on all inbound clients.
 - The inbound listener retries once after 50 ms if the port is temporarily unavailable during a rebind.
+- Avatar `display_name` is now forwarded in both directions: outbound `auth` payloads include `display_name`, inbound HTTP 101 upgrade responses include `X-Avatar-Player-Id` and URL-encoded `X-Avatar-Display-Name`, and both modes include `display_name` in `capabilities` and `runtime` state reports.
+- Taking an avatar offline now shows a concise `<display_name>已下线` notice to players while keeping persistence details in server logs and still surfacing save errors. `/angela config reload` now reports failure with invalid entries when a config file fails validation and falls back to its previous valid policy.
 
 #### Avatar chat and cooperation
 
-- **Breaking change**. Only `coop(action=start)` starts cooperation. Use `say(target_player=...)` with a game name to coordinate directly. Public messages no longer wake teammates through `coop`.
+- **Breaking change**. Only `coop(action=start)` starts cooperation. Use `say(target_player=...)` with the real game ID to coordinate directly. Public messages no longer wake teammates through `coop`.
 - Added `chatroom` with `create`, `status`, `leave` and `end`. Creation requires a list of avatar IDs and a fixed lifetime. Public messages remain visible to humans. Only nearby room members receive avatar broadcasts.
 - Defaults in `limits.yml` allow 30–300 seconds and 30 messages per room. Leaving or closing starts a 120-second cooldown for each departing member. Rooms close silently and cannot be renewed.
 
@@ -77,7 +79,7 @@ Dedicated server tests covered 27 effect combinations. Of 157 attempts, all 102 
 - **Breaking change**. Schedule delayed actions in the plugin. Remove `start_time`, `end_time` and `timeout_ticks` from tasks and arguments, even when set to zero. `queue`, `preempt`, primitive durations and cooldowns still apply.
 - `runtime` snapshots refresh when tasks or cooldowns change. Resolve `target_uuid` against `entities`. Read completed tasks from `task_finished` events. Removed `runtime.done` and `active_targets`.
 - Match each action result to its envelope ID (`request_id`) and zero-based `task_index`. Successful actions can return `message`, unsuccessful actions can return `reason`, and both can include structured `result` data such as `query_blocks` counts or missing crafting ingredients.
-- Fixed crafting and item use reporting success after a later step failed. Invalid arguments, unknown actions, disabled abilities and cooldown refusals now return `rejected` without requesting an AI turn.
+- Fixed crafting and item use reporting success after a later step failed, including sustained `use_item` actions (such as drinking milk or holding a shield) interrupted when the held item is removed or released before completion. Invalid arguments, unknown actions, disabled abilities and cooldown refusals now return `rejected` without requesting an AI turn.
 - Cache and deduplicate by avatar and `task_id`. Send `task_ack` even for silent results, with up to three retries. Only the first delivery with `notify=true` can request an AI turn. Each avatar keeps up to ten unacknowledged results in memory across reconnects for up to five minutes, evicting the oldest first.
 
 ---
@@ -98,10 +100,12 @@ Dedicated server tests covered 27 effect combinations. Of 157 attempts, all 102 
 - 已有健康连接的假人会拒绝重复接入，向新连接返回 HTTP 409。正向连接收到插件的 `already_connected` 后会退避重试。
 - 修改监听设置或轮换 Server Token 不会中断正向连接。轮换后需在所有反向连接的插件端更新凭据。
 - 反向监听重启时若端口暂未释放，延迟 50 毫秒重试一次。
+- 正反向连接现均透传假人 `display_name`：正向（M2B）在首帧 `auth` 中携带 `display_name`，反向（B2M）在 HTTP 101 响应头携带 `X-Avatar-Player-Id` 及 URL 编码的 `X-Avatar-Display-Name`，两种模式的 `capabilities` 与 `runtime` 状态帧均携带 `display_name`。
+- 精简假人下线提示，正常下线仅向玩家显示「`<display_name>已下线`」，保存细节改写开发日志并保留实际保存失败的错误提示；`/angela config reload` 检测到无效配置时返回失败并列出无效项与回退说明，不再误报重载成功。
 
 #### 假人聊天与协作
 
-- **破坏性变更**。只有 `coop(action=start)` 能发起协作。使用 `say(target_player=游戏名)` 定向沟通，私聊不再自动建队，公屏发言不再通过组队唤醒同伴。
+- **破坏性变更**。只有 `coop(action=start)` 能发起协作。使用 `say(target_player=真实游戏id)` 定向沟通，私聊不再自动建队，公屏发言不再通过组队唤醒同伴。
 - 新增 `chatroom`，支持创建、查询、退出和解散。创建必须指定成员 ID 列表和存活时间。公屏仍对真人可见，仅附近同房假人收到公屏互听事件。
 - 聊天室默认持续 30 至 300 秒，全房最多 30 条，退出或解散后个人冷却 120 秒，可在 `limits.yml` 调整。房间不可续期，到期或耗尽额度时静默关闭。
 
@@ -157,7 +161,7 @@ Dedicated server tests covered 27 effect combinations. Of 157 attempts, all 102 
 - **破坏性变更**。延迟投递交给插件。任务和参数中需移除 `start_time`、`end_time`、`timeout_ticks`，即便传 0 也会被拒绝。保留 `queue`、`preempt`、原语自身的持续时间和冷却。
 - `runtime` 在任务或冷却变化时同步，通过 `target_uuid` 关联 `entities`。移除 `runtime.done` 和 `active_targets`，完成记录改从 `task_finished` 事件读取。
 - 用 `request_id` 对应下行信封 ID，`task_index` 对应从 0 开始的任务下标。成功可返回 `message`，未成功可返回 `reason`，两者均可附带结构化 `result`，例如 `query_blocks` 的方块统计或合成缺料清单。
-- 修复合成和物品使用在后续步骤失败时仍报成功的问题。参数错误、未知动作、能力禁用和冷却拒绝等会返回 `rejected`，默认不唤醒模型。
+- 修复合成和物品使用在后续步骤失败时仍报成功的问题（含持续 `use_item` 如喝奶、举盾中途移走物品或未达完成时长即中断时准确回报 `failed`）。参数错误、未知动作、能力禁用和冷却拒绝等会返回 `rejected`，默认不唤醒模型。
 - 插件按假人和 `task_id` 去重缓存，静默结果也需回传 `task_ack`，首次确认后最多补发 3 次。只有首次收到且 `notify=true` 时才可请求唤醒。每个假人在内存中保留最多 10 条待确认结果，满 5 分钟清理，超量淘汰最旧记录，断线重连可重发。
 
 ## [1.1.4-beta] - 2026-12-10
