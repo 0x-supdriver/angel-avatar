@@ -30,13 +30,17 @@ public record LimitConfig(
         int sayRateLimitWindowTicks,
         int sayRateLimitMaxMessages,
         int lookAtTrackMaxTicks,
-        int queryBlocksCooldownTicks
+        int queryBlocksCooldownTicks,
+        int chatroomMinSeconds,
+        int chatroomMaxSeconds,
+        int chatroomCooldownSeconds,
+        int chatroomMaxMessages
 ) {
     private static final Logger LOGGER = AngelAvatarMod.LOGGER;
 
     public static final LimitConfig DEFAULTS = new LimitConfig(
             256.0D, 256.0D, 64.0D, 32.0D, 4.5D,
-            6000, 100, 0, 600, 20
+            6000, 100, 0, 600, 20, 30, 300, 120, 30
     );
 
     // 注意：只能用字面量做回落，不能引用 DEFAULTS —— 静态初始化顺序会导致 DEFAULTS 此时还是 null
@@ -51,6 +55,10 @@ public record LimitConfig(
         // 0 = 关闭限速
         sayRateLimitMaxMessages = Math.max(0, sayRateLimitMaxMessages);
         lookAtTrackMaxTicks = clampTicks(lookAtTrackMaxTicks, 600);
+        chatroomMinSeconds = Math.max(1, chatroomMinSeconds);
+        chatroomMaxSeconds = Math.max(chatroomMinSeconds, chatroomMaxSeconds);
+        chatroomCooldownSeconds = Math.max(1, chatroomCooldownSeconds);
+        chatroomMaxMessages = Math.max(1, chatroomMaxMessages);
         // 0 = 无冷却
         queryBlocksCooldownTicks = Math.max(0, queryBlocksCooldownTicks);
     }
@@ -101,7 +109,11 @@ public record LimitConfig(
                 asInt(root.get("say_rate_limit_window_ticks"), d.sayRateLimitWindowTicks),
                 asInt(root.get("say_rate_limit_max_messages"), d.sayRateLimitMaxMessages),
                 asInt(root.get("look_at_track_max_ticks"), d.lookAtTrackMaxTicks),
-                asInt(root.get("query_blocks_cooldown_ticks"), d.queryBlocksCooldownTicks)
+                asInt(root.get("query_blocks_cooldown_ticks"), d.queryBlocksCooldownTicks),
+                asInt(root.get("chatroom_min_seconds"), d.chatroomMinSeconds),
+                asInt(root.get("chatroom_max_seconds"), d.chatroomMaxSeconds),
+                asInt(root.get("chatroom_cooldown_seconds"), d.chatroomCooldownSeconds),
+                asInt(root.get("chatroom_max_messages"), d.chatroomMaxMessages)
         );
     }
 
@@ -126,6 +138,11 @@ public record LimitConfig(
                 # say 限速：窗口（tick）+ 窗口内最多调用次数；max=0 表示关闭限速
                 say_rate_limit_window_ticks: 100
                 say_rate_limit_max_messages: 0
+                # 临时聊天室按实际秒计时，创建时锁定规则。每条完整发言计一次，退出或解散后个人冷却。
+                chatroom_min_seconds: 30
+                chatroom_max_seconds: 300
+                chatroom_cooldown_seconds: 120
+                chatroom_max_messages: 30
                 # look_at track=true 的最长持续时长（tick）
                 look_at_track_max_ticks: 600
                 # query_blocks 每个假人的冷却（tick）；0 表示无冷却

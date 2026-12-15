@@ -23,6 +23,7 @@ public record ParamSchema(
         FLOAT,
         BOOL,
         STRING,
+        STRING_LIST,
         VEC3,
         ENUM
     }
@@ -64,8 +65,12 @@ public record ParamSchema(
             case FLOAT -> "number";
             case BOOL -> "boolean";
             case STRING, ENUM -> "string";
-            case VEC3 -> "array";
+            case VEC3, STRING_LIST -> "array";
         });
+        if (type == ParamType.STRING_LIST) {
+            prop.put("items", Map.of("type", "string", "minLength", 1, "maxLength", 64));
+            prop.put("minItems", 1);
+        }
         if (type == ParamType.VEC3) {
             prop.put("items", Map.of("type", "number"));
             prop.put("minItems", 3);
@@ -236,6 +241,17 @@ public record ParamSchema(
             }
             case STRING -> raw.toString();
             case ENUM -> raw.toString().trim().toLowerCase(Locale.ROOT);
+            case STRING_LIST -> {
+                if (!(raw instanceof List<?> list) || list.isEmpty()) {
+                    throw new IllegalArgumentException(schema.name() + " 需要非空字符串数组");
+                }
+                yield list.stream().map(item -> {
+                    if (!(item instanceof String id) || id.isBlank() || id.length() > 64) {
+                        throw new IllegalArgumentException(schema.name() + " 的每项须为 1..64 字符的字符串");
+                    }
+                    return id.trim();
+                }).toList();
+            }
             case VEC3 -> {
                 if (raw instanceof double[] arr && arr.length == 3) {
                     for (double v : arr) {

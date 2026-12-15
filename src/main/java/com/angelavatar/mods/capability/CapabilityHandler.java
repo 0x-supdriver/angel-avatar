@@ -10,6 +10,9 @@ import java.util.Map;
 @FunctionalInterface
 public interface CapabilityHandler {
 
+    /** 导出能力清单时补充当前服的配置限制。 */
+    default String describe(String description) { return description; }
+
     /** 非 HEAD 原语如需控制视角，实现此接口即可让观察自动转向让路。原有通道互斥规则不变。 */
     @FunctionalInterface
     interface ControlsLook extends CapabilityHandler {}

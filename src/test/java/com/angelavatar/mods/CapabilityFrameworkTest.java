@@ -255,7 +255,7 @@ public final class CapabilityFrameworkTest {
     private static void testBuiltinCapabilitiesRegistration() {
         CapabilityRegistry registry = new CapabilityRegistry();
         BuiltinCapabilities.registerAll(registry);
-        assertEq(45, registry.size(), "1.2.0-beta 应注册 45 项内置能力（含 sight）");
+        assertEq(46, registry.size(), "1.2.0-beta 应注册 46 项内置能力（含 chatroom）");
         assertTrue(registry.findByName("coop").isPresent(), "应包含 coop");
         assertTrue(registry.findByName("craft").isPresent(), "应包含 craft");
         assertTrue(registry.findByName("frenzy_attack").isPresent(), "应包含 frenzy_attack");
@@ -728,7 +728,7 @@ public final class CapabilityFrameworkTest {
         Map<String, Object> manifest = set.exportEnabledJsonSchema();
         assertEq("angel_llm", manifest.get("player_id"), "player_id 匹配");
         List<Map<String, Object>> caps = (List<Map<String, Object>>) manifest.get("capabilities");
-        assertEq(39, caps.size(), "41 项默认启用能力禁用 1 项并解绑 1 项后应导出 39 项");
+        assertEq(40, caps.size(), "42 项默认启用能力禁用 1 项并解绑 1 项后应导出 40 项");
 
         String json = set.formatEnabledJsonSchema();
         assertTrue(!json.contains("\n"), "紧凑 JSON 不应包含换行缩进");

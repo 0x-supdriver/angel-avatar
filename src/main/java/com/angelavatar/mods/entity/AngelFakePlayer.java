@@ -104,19 +104,24 @@ public class AngelFakePlayer extends ServerPlayer {
         ServerPlayer senderPlayer = (srv != null && !senderName.isBlank())
                 ? srv.getPlayerList().getPlayerByName(senderName)
                 : null;
+        if (srv != null && message instanceof net.minecraft.network.chat.OutgoingChatMessage.Player signed) {
+            senderPlayer = srv.getPlayerList().getPlayer(signed.message().sender());
+        }
         if (senderPlayer == this) {
             return;
         }
-        boolean senderIsAvatar = senderPlayer instanceof AngelFakePlayer;
-        if (!senderIsAvatar) {
-            com.angelavatar.mods.capability.modules.AvatarCoopCoordinator.onHumanChat();
+        if (senderPlayer instanceof AngelFakePlayer avatar) {
+            // 原版 /msg 也走协作围栏，/teammsg 不另开假人广播通道。
+            if (isWhisper) com.angelavatar.mods.capability.modules.AvatarCoopCoordinator.forwardWhisper(avatar, this, text);
+            return;
         }
+        com.angelavatar.mods.capability.modules.AvatarCoopCoordinator.onHumanChat();
         java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("sender_name", senderName.isBlank() ? "Server" : senderName);
         if (senderPlayer != null) {
             data.put("sender_id", senderPlayer.getUUID().toString());
         }
-        data.put("sender_is_avatar", senderIsAvatar);
+        data.put("sender_is_avatar", false);
         data.put("text", text);
         data.put("channel", isWhisper ? "whisper" : "team");
         data.put("target_player", this.displayName);

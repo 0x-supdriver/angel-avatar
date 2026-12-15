@@ -6,6 +6,7 @@ events:
   chat.whisper: {enabled: true}
   chat.team: {enabled: true}
   chat.tpa: {enabled: true}
+  chat.chatroom: {enabled: true}
   chat.coop: {enabled: true}
   chat.coop_system: {enabled: true}
   chat.coop_poll: {enabled: true}

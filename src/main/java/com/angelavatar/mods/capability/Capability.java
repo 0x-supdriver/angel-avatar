@@ -54,7 +54,7 @@ public record Capability(
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("name", name);
         if (!description.isEmpty()) {
-            schema.put("description", description);
+            schema.put("description", handler.describe(description));
         }
         if (channel != CapabilityChannel.NONE) {
             schema.put("channel", channel.name());

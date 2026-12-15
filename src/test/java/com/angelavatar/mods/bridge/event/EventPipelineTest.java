@@ -22,6 +22,7 @@ public final class EventPipelineTest {
         check(EventRegistry.find("sight_player") == null
                 && !TelemetryConfig.DEFAULTS.collectors().containsKey("sight_player"), "已删除视野入口");
         check(resolve("chat", Map.of("channel", "team")) == CHAT_TEAM, "聊天子类");
+        check(resolve("chat", Map.of("channel", "chatroom")) == CHAT_ROOM, "临时聊天室独立注册");
         check(resolve("chat", Map.of("debug", true)) == CHAT_DEBUG, "调试聊天");
         var config = EventConfig.parse(Map.of("normal_per_second", 1));
         var pipeline = new EventPipeline();

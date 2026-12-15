@@ -245,9 +245,9 @@ public record BehaviorConfig(
                   exempt_from_sleep_ratio: %s
                   # 合成原语默认是否自动递归合成缺失前置材料（false=默认关闭，AI 仍可单次显式传参开启）
                   craft_auto_deps: %s
-                  # 是否启用假人之间互听协作（含队长任命与防死循环围栏）
+                  # 是否启用假人互听（coop 定向协作与 chatroom 限时公屏）
                   avatar_chat_enabled: %s
-                  # 无人类玩家插话时，单个假人连续互聊触发围栏通知队长的消息条数上限（2..30）
+                  # 无人类玩家插话时，单个假人连续协作私聊触发围栏通知队长的消息条数上限（2..30）
                   avatar_chat_fence_limit: %d
                   # 互聊围栏计数平滑恢复间隔（秒，1..300）：每经过该时间自动回落 1 次计数
                   avatar_chat_fence_decay_seconds: %d

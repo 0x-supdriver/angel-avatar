@@ -27,6 +27,7 @@ public final class SocialCapabilities {
     public static final int SAY = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x00);
     public static final int EMOTE = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x01);
     public static final int IDLE_FIDGET = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x02);
+    public static final int CHATROOM = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x04);
     public static final int COOP = CapabilityId.encode(CapabilityId.MODULE_SOCIAL, 0x03);
 
     /** 单条聊天消息推荐最大字符数（超出后自动按段落/句末标点切块分条发送，避免刷屏）。 */
@@ -39,7 +40,7 @@ public final class SocialCapabilities {
         registry.register(new Capability(
                 SAY,
                 "say",
-                "在游戏内公屏发言或私聊指定玩家（长文本或多段空行自动切块并按模拟打字节奏分条发送）",
+                "无 target_player 时发游戏公屏，真人可见，仅同一 chatroom 内同维度 32 格内的同队假人互听。长文分段展示，整条只计一次。target_player 填游戏名私聊真人或活跃 coop 同队假人，不自动建队。",
                 CapabilityChannel.SPEECH,
                 true,
                 true,
@@ -85,7 +86,9 @@ public final class SocialCapabilities {
         registry.register(new Capability(
                 COOP,
                 "coop",
-                "多假人协作控制（start 发起协作 / status 查看状态 / reset_fence 队长放行围栏 / end 队长结束协作 / transfer_leader 移交队长；队长由模组唯一仲裁，围栏按假人独立计数，破除围栏消耗被禁言者自身额度并随时间平滑恢复）",
+                "任务协作。start 显式建队，队长可更新 goal。status 查状态，队长可 transfer_leader 移交、reset_fence 放行或 end 结束。"
+                        + "仅 say(target_player=游戏名) 定向互听，不开放公屏。成员与队长同属原版队伍或均无队伍。"
+                        + "每人独立围栏，放行额度随时间恢复，真人发言重置围栏。每 30 秒提醒队长，不影响 chatroom 的时限和条数。",
                 CapabilityChannel.SPEECH,
                 true,
                 true,
@@ -98,6 +101,22 @@ public final class SocialCapabilities {
                         ParamSchema.optional("reason", ParamSchema.ParamType.STRING, "", "len:0..200")
                 ),
                 (ctx, task, args) -> AvatarCoopCoordinator.executeCoop(ctx, args)
+        ));
+
+        registry.register(new Capability(
+                CHATROOM, "chatroom",
+                "临时公屏互听。create 必填 members（其他在线假人 player_id 数组，自己自动加入）和 duration_seconds，topic 可选。"
+                        + "成员须同队或均无队伍、同维度且距创建者 32 格内。用无目标 say 公屏交谈，真人可见。"
+                        + "每人限一房，不可续期或增员，真人插话及 coop 放行均不重置。status 查成员和余额，leave 退出，创建者可 end。"
+                        + "创建者退出、不足两人、超时或条数耗尽即静默解散。退出或解散后个人冷却，不能建房或被邀请。",
+                CapabilityChannel.NONE, true, true, 0,
+                List.of(
+                        ParamSchema.required("action", ParamSchema.ParamType.ENUM, "create|status|leave|end"),
+                        ParamSchema.optional("members", ParamSchema.ParamType.STRING_LIST, null),
+                        ParamSchema.optional("duration_seconds", ParamSchema.ParamType.INT, null, "1.."),
+                        ParamSchema.optional("topic", ParamSchema.ParamType.STRING, null, "len:0..200")
+                ),
+                new ChatroomHandler()
         ));
     }
 
@@ -205,6 +224,20 @@ public final class SocialCapabilities {
         }
     }
 
+    private static final class ChatroomHandler implements CapabilityHandler {
+        @Override
+        public String describe(String description) {
+            var limits = com.angelavatar.mods.config.AvatarConfig.limits;
+            return description + "建房时长 " + limits.chatroomMinSeconds() + ".." + limits.chatroomMaxSeconds()
+                    + " 秒，全房 " + limits.chatroomMaxMessages() + " 条，个人冷却 " + limits.chatroomCooldownSeconds() + " 秒。";
+        }
+
+        @Override
+        public CapabilityResult start(AvatarRuntimeContext ctx, Task task, Map<String, Object> args) {
+            return AvatarCoopCoordinator.executeRoom(ctx, args);
+        }
+    }
+
     private static final class SayHandler implements CapabilityHandler {
         private static final String KEY_CHUNKS = "say_chunks";
         private static final String KEY_INDEX = "say_index";
@@ -228,15 +261,20 @@ public final class SocialCapabilities {
             }
             if (player != null && !targetPlayer.isEmpty()) {
                 MinecraftServer server = player.level().getServer();
-                if (server.getPlayerList().getPlayerByName(targetPlayer) == null) {
+                var recipient = server.getPlayerList().getPlayerByName(targetPlayer);
+                if (recipient == null) {
                     return CapabilityResult.rejected("未找到在线私聊目标玩家: " + targetPlayer);
+                }
+                if (recipient instanceof AngelFakePlayer avatar
+                        && !AvatarCoopCoordinator.forwardWhisper(player, avatar, rawText.trim())) {
+                    return CapabilityResult.rejected("假人私聊需处于同队 coop 协作，且互听开启、围栏未触发");
                 }
             }
 
             // 立即发出第 1 条
             sendSingleChunk(player, targetPlayer, chunks.get(0));
-            // 同步转发一次完整原文给附近其他在线假人（带 sender_is_avatar=true、队长任命与防死循环围栏）
-            AvatarCoopCoordinator.onAvatarSay(player, targetPlayer, rawText.trim());
+            // 聊天室按完整原文转发一次，游戏内分段不再触发互听。
+            if (targetPlayer.isEmpty()) AvatarCoopCoordinator.broadcastToRoom(player, rawText.trim());
             if (chunks.size() == 1) {
                 return CapabilityResult.success("已发送消息: " + chunks.get(0));
             }

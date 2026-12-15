@@ -12,6 +12,7 @@ public enum EventRegistry {
     CHAT_WHISPER("chat.whisper", Source.NATIVE, Group.CHAT),
     CHAT_TEAM("chat.team", Source.NATIVE, Group.CHAT),
     CHAT_TPA("chat.tpa", Source.INTERNAL, Group.CHAT),
+    CHAT_ROOM("chat.chatroom", Source.INTERNAL, Group.CHAT),
     CHAT_COOP("chat.coop", Source.INTERNAL, Group.CHAT),
     CHAT_COOP_SYSTEM("chat.coop_system", Source.INTERNAL, Group.CHAT),
     CHAT_COOP_POLL("chat.coop_poll", Source.INTERNAL, Group.CHAT),
@@ -71,6 +72,7 @@ public enum EventRegistry {
             case "team" -> CHAT_TEAM;
             case "whisper" -> CHAT_WHISPER;
             case "system" -> CHAT_TPA;
+            case "chatroom" -> CHAT_ROOM;
             case "avatar_coop" -> CHAT_COOP;
             case "coop_system" -> CHAT_COOP_SYSTEM;
             case "system_coop_poll" -> CHAT_COOP_POLL;

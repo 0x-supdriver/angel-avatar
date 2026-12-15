@@ -19,6 +19,12 @@
 - Changing the listener or rotating the Server Token leaves outbound connections running. After rotation, update the token on all inbound clients.
 - The inbound listener retries once after 50 ms if the port is temporarily unavailable during a rebind.
 
+#### Avatar chat and cooperation
+
+- **Breaking change**. Only `coop(action=start)` starts cooperation. Use `say(target_player=...)` with a game name to coordinate directly. Public messages no longer wake teammates through `coop`.
+- Added `chatroom` with `create`, `status`, `leave` and `end`. Creation requires a list of avatar IDs and a fixed lifetime. Public messages remain visible to humans. Only nearby room members receive avatar broadcasts.
+- Defaults in `limits.yml` allow 30–300 seconds and 30 messages per room. Leaving or closing starts a 120-second cooldown for each departing member. Rooms close silently and cannot be renewed.
+
 #### Navigation
 
 - Avatars can take wider detours around fences, jump short gaps, climb ladders more reliably and plan a landing in water followed by a route ashore. Dry landings keep their fall limit.
@@ -92,6 +98,12 @@ Dedicated server tests covered 27 effect combinations. Of 157 attempts, all 102 
 - 已有健康连接的假人会拒绝重复接入，向新连接返回 HTTP 409。正向连接收到插件的 `already_connected` 后会退避重试。
 - 修改监听设置或轮换 Server Token 不会中断正向连接。轮换后需在所有反向连接的插件端更新凭据。
 - 反向监听重启时若端口暂未释放，延迟 50 毫秒重试一次。
+
+#### 假人聊天与协作
+
+- **破坏性变更**。只有 `coop(action=start)` 能发起协作。使用 `say(target_player=游戏名)` 定向沟通，私聊不再自动建队，公屏发言不再通过组队唤醒同伴。
+- 新增 `chatroom`，支持创建、查询、退出和解散。创建必须指定成员 ID 列表和存活时间。公屏仍对真人可见，仅附近同房假人收到公屏互听事件。
+- 聊天室默认持续 30 至 300 秒，全房最多 30 条，退出或解散后个人冷却 120 秒，可在 `limits.yml` 调整。房间不可续期，到期或耗尽额度时静默关闭。
 
 #### 常规寻路
 

@@ -62,6 +62,7 @@ public class AngelAvatarMod {
     public void onServerStopped(ServerStoppedEvent event) {
         com.angelavatar.mods.entity.AvatarStateStore.saveAllOnline(event.getServer());
         BridgeManager.stopAll();
+        com.angelavatar.mods.capability.modules.AvatarCoopCoordinator.resetAll();
         AvatarManager.clear();
     }
 }

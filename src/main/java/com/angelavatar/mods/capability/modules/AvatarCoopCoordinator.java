@@ -18,19 +18,9 @@ import com.angelavatar.mods.capability.AvatarRuntimeContext;
 import com.angelavatar.mods.capability.CapabilityResult;
 import com.angelavatar.mods.config.AvatarConfig;
 import com.angelavatar.mods.entity.AngelFakePlayer;
+import com.angelavatar.mods.entity.AvatarManager;
 
-/**
- * 多假人互听协作与防死循环围栏调度器。
- *
- * <p>核心机制：
- * <ul>
- *   <li>率先发起假人协作（{@code coop action=start} 或率先向同伴 {@code say}）的假人自动任命为队长，并通知全体在线假人。</li>
- *   <li>假人之间转发的 {@code chat} 事件附带 {@code sender_is_avatar=true}、队长信息与当前围栏计数。</li>
- *   <li>无人类玩家插话时，连续假人互聊达到围栏上限即暂停互听转发，并专门通知队长裁决：
- *       继续协作（{@code coop action=reset_fence}）或结束协作（{@code coop action=end}）。</li>
- *   <li>一旦有真实人类玩家发言，自动清零围栏计数与队长放行次数。</li>
- * </ul>
- */
+/** 只有显式 coop start 能任命队长。定向协作沿用围栏，公屏互听只消耗临时聊天室预算。 */
 public final class AvatarCoopCoordinator {
 
     /** 公屏假人互听的最大传播距离（格）。 */
@@ -57,6 +47,12 @@ public final class AvatarCoopCoordinator {
         long lastDecayMs = 0L;
     }
 
+    private static final ChatRooms ROOMS = new ChatRooms();
+
+    private static long roomTime() {
+        return System.nanoTime() / 1_000_000L;
+    }
+
     private static final Object LOCK = new Object();
     private static String leaderPlayerId = null;
     private static String leaderDisplayName = null;
@@ -70,8 +66,9 @@ public final class AvatarCoopCoordinator {
     private static final long COOP_POLL_INTERVAL_MS = 30_000L;
     private static long lastCoopPollMs = 0L;
 
-    /** 服务端 tick 轮询：组队期间每 30 秒提醒队长判定任务是否完成并及时退出组队广播。 */
+    /** 服务端 tick 轮询：组队期间每 30 秒提醒队长判定任务是否完成并及时结束定向协作。 */
     public static void tick(MinecraftServer server) {
+        ROOMS.expire(roomTime());
         if (server == null) {
             return;
         }
@@ -90,8 +87,8 @@ public final class AvatarCoopCoordinator {
             leaderId = leaderPlayerId;
             goal = currentGoal == null ? "" : currentGoal;
         }
-        AngelFakePlayer leader = findOnlineAvatar(server, leaderId);
-        if (leader == null) {
+        AngelFakePlayer leader = AvatarManager.findByPlayerId(leaderId).orElse(null);
+        if (!enabled(leader)) {
             return;
         }
         Map<String, Object> data = new LinkedHashMap<>();
@@ -100,7 +97,7 @@ public final class AvatarCoopCoordinator {
         data.put("sender_name", COOP_POLL_SENDER_NAME);
         data.put("message", "[协作状态轮询] 当前仍处于组队状态"
                 + (goal.isBlank() ? "" : "（目标：" + goal + "）")
-                + "。若任务已完成或不再需要协作，请及时调用 coop(action=end) 退出组队广播。");
+                + "。若任务已完成或不再需要协作，请及时调用 coop(action=end) 结束定向协作。");
         data.put("is_avatar_chat", false);
         BridgeManager.sendGameEvent(leaderId, EventSignal.of(EventRegistry.CHAT_COOP_POLL, data));
     }
@@ -124,6 +121,8 @@ public final class AvatarCoopCoordinator {
 
     /** 单元测试或关服清理状态。 */
     public static void resetAll() {
+        ROOMS.clear();
+        lastCoopPollMs = 0;
         synchronized (LOCK) {
             leaderPlayerId = null;
             leaderDisplayName = null;
@@ -133,39 +132,40 @@ public final class AvatarCoopCoordinator {
         }
     }
 
-    /**
-     * 当假人发起一次完整 {@code say} 发言时，按配置将完整消息转发给其他在线假人（带 {@code sender_is_avatar=true}），
-     * 并维护队长任命与防死循环围栏。
-     */
-    public static void onAvatarSay(AngelFakePlayer speaker, String targetPlayer, String fullText) {
-        if (speaker == null || fullText == null || fullText.isBlank()) {
-            return;
-        }
+    private static boolean enabled(AngelFakePlayer player) {
+        return player != null && player.isAlive() && !player.isRemoved() && AvatarConfig.behavior.avatarChatEnabled()
+                && AvatarConfig.effectiveBehavior(player.getPlayerId()).avatarChatEnabled();
+    }
+
+    private static boolean inRange(AngelFakePlayer self, AngelFakePlayer other) {
+        return enabled(other) && isSameTeamOrNoTeam(self, other) && self.level() == other.level()
+                && self.distanceToSqr(other) <= AVATAR_CHAT_RANGE * AVATAR_CHAT_RANGE;
+    }
+
+    static CapabilityResult executeRoom(AvatarRuntimeContext ctx, Map<String, Object> args) {
+        var self = ctx.fakePlayer();
+        if (self == null || !self.isAlive()) return CapabilityResult.rejected("假人离线");
+        return ROOMS.execute(self.getPlayerId(), args, AvatarConfig.limits,
+                id -> inRange(self, AvatarManager.findByPlayerId(id).orElse(null)), roomTime());
+    }
+
+    static void broadcastToRoom(AngelFakePlayer speaker, String text) {
+        if (!enabled(speaker)) return;
+        var delivery = ROOMS.broadcast(speaker.getPlayerId(),
+                id -> inRange(speaker, AvatarManager.findByPlayerId(id).orElse(null)), roomTime());
+        if (delivery == null) return;
+        var signal = EventSignal.of(EventRegistry.CHAT_ROOM, Map.of(
+                "channel", "chatroom", "sender_is_avatar", true,
+                "sender_id", speaker.getPlayerId(), "sender_name", speaker.getDisplayName().getString(),
+                "text", text, "topic", delivery.topic(), "remaining_messages", delivery.remaining(),
+                "remaining_seconds", delivery.seconds()));
+        for (String id : delivery.recipients()) BridgeManager.sendGameEvent(id, signal);
+    }
+
+    public static boolean forwardWhisper(AngelFakePlayer speaker, AngelFakePlayer receiver, String fullText) {
+        if (speaker == receiver || !enabled(speaker) || !enabled(receiver) || !isSameTeamOrNoTeam(speaker, receiver)) return false;
         MinecraftServer server = speaker.level().getServer();
-        if (server == null) {
-            return;
-        }
-        if (!AvatarConfig.behavior.avatarChatEnabled()
-                || !AvatarConfig.effectiveBehavior(speaker.getPlayerId()).avatarChatEnabled()) {
-            return;
-        }
-        boolean hasTarget = targetPlayer != null && !targetPlayer.isBlank();
-        synchronized (LOCK) {
-            // 未组队时禁止广播，但允许同队内的定向私聊
-            if (!hasTarget && (leaderPlayerId == null || leaderPlayerId.isBlank())) {
-                return;
-            }
-        }
-
-        List<AngelFakePlayer> recipients = collectRecipients(server, speaker, targetPlayer).stream()
-                .filter(r -> isSameTeamOrNoTeam(speaker, r))
-                .toList();
-        if (recipients.isEmpty()) {
-            return;
-        }
-
         int fenceLimit = Math.max(2, AvatarConfig.behavior.avatarChatFenceLimit());
-        boolean appointedNow = false;
         boolean tripNow = false;
         String activeLeaderId;
         String activeLeaderName;
@@ -174,21 +174,10 @@ public final class AvatarCoopCoordinator {
 
         long nowMs = System.currentTimeMillis();
         synchronized (LOCK) {
-            // 若原队长离线，清除旧队长
-            if (leaderPlayerId != null && findOnlineAvatar(server, leaderPlayerId) == null) {
-                leaderPlayerId = null;
-                leaderDisplayName = null;
-                currentGoal = "";
-                avatarFenceStates.clear();
-            }
-
+            if (leaderPlayerId == null) return false;
+            var leader = AvatarManager.findByPlayerId(leaderPlayerId).orElse(null);
+            if (!enabled(leader) || !isSameTeamOrNoTeam(leader, speaker)) return false;
             applyTimeDecayLocked(nowMs, fenceLimit);
-
-            if (leaderPlayerId == null) {
-                leaderPlayerId = speaker.getPlayerId();
-                leaderDisplayName = speaker.getDisplayName().getString();
-                appointedNow = true;
-            }
 
             AvatarFenceState state = avatarFenceStates.computeIfAbsent(speaker.getPlayerId(), k -> new AvatarFenceState());
             if (state.tripped) {
@@ -196,7 +185,7 @@ public final class AvatarCoopCoordinator {
                         "假人 {} 互聊围栏处于触发状态，已拦截其同伴转发（等待队长 {} 裁决）",
                         speaker.getPlayerId(), leaderPlayerId
                 );
-                return;
+                return false;
             }
 
             if (state.count == 0) {
@@ -206,7 +195,7 @@ public final class AvatarCoopCoordinator {
             currentCount = state.count;
             activeLeaderId = leaderPlayerId;
             activeLeaderName = leaderDisplayName;
-            LeaderResetState leaderState = leaderResetStates.get(activeLeaderId);
+            LeaderResetState leaderState = leaderResetStates.get(speaker.getPlayerId());
             resetsUsed = leaderState == null ? 0 : leaderState.count;
 
             if (state.count >= fenceLimit) {
@@ -215,29 +204,16 @@ public final class AvatarCoopCoordinator {
             }
         }
 
-        if (appointedNow) {
-            notifyLeaderAppointed(server, activeLeaderId, activeLeaderName, currentGoal);
-        }
-
-        // 将本条完整发言转发给所有符合条件的同伴假人
-        String channel = (targetPlayer != null && !targetPlayer.isBlank()) ? "whisper" : "avatar_coop";
-        for (AngelFakePlayer receiver : recipients) {
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("sender_name", speaker.getDisplayName().getString());
-            data.put("sender_id", speaker.getPlayerId());
-            data.put("sender_is_avatar", true);
-            data.put("coop_leader_id", activeLeaderId);
-            data.put("coop_leader_name", activeLeaderName);
-            data.put("fence_count", currentCount);
-            data.put("fence_limit", fenceLimit);
-            data.put("text", fullText);
-            data.put("channel", channel);
-            BridgeManager.sendGameEvent(receiver.getPlayerId(), EventSignal.of(EventRegistry.CHAT_COOP, data));
-        }
+        BridgeManager.sendGameEvent(receiver.getPlayerId(), EventSignal.of(EventRegistry.CHAT_COOP, Map.of(
+                "channel", "whisper", "sender_name", speaker.getDisplayName().getString(),
+                "sender_id", speaker.getPlayerId(), "sender_is_avatar", true,
+                "coop_leader_id", activeLeaderId, "coop_leader_name", activeLeaderName,
+                "fence_count", currentCount, "fence_limit", fenceLimit, "text", fullText)));
 
         if (tripNow) {
             notifyLeaderFenceTripped(server, activeLeaderId, activeLeaderName, currentCount, fenceLimit, resetsUsed);
         }
+        return true;
     }
 
     /**
@@ -276,7 +252,7 @@ public final class AvatarCoopCoordinator {
             String goal,
             int fenceLimit
     ) {
-        if (!AvatarConfig.behavior.avatarChatEnabled()) {
+        if (!enabled(self)) {
             return CapabilityResult.failed("服务端已关闭假人互听协作（avatar_chat_enabled=false）");
         }
         boolean becameLeader = false;
@@ -285,7 +261,7 @@ public final class AvatarCoopCoordinator {
         String activeGoal;
 
         synchronized (LOCK) {
-            if (leaderPlayerId != null && findOnlineAvatar(server, leaderPlayerId) == null) {
+            if (leaderPlayerId != null && !enabled(AvatarManager.findByPlayerId(leaderPlayerId).orElse(null))) {
                 leaderPlayerId = null;
                 leaderDisplayName = null;
             }
@@ -294,6 +270,8 @@ public final class AvatarCoopCoordinator {
                 leaderDisplayName = self.getDisplayName().getString();
                 avatarFenceStates.clear();
                 leaderResetStates.clear();
+                currentGoal = "";
+                lastCoopPollMs = System.currentTimeMillis();
                 becameLeader = true;
             }
             // P15：只有队长能改全局协作目标，非队长只能读取状态
@@ -320,7 +298,7 @@ public final class AvatarCoopCoordinator {
         Map<String, Object> data = buildStatusData(server, fenceLimit);
         if (becameLeader) {
             return CapabilityResult.success(
-                    "已发起假人协作并任命你（" + activeLeaderName + "）为队长，已通知其他在线假人"
+                    "已发起假人协作并任命你（" + activeLeaderName + "）为队长，已通知同队在线假人"
                             + (activeGoal.isEmpty() ? "" : "；目标：" + activeGoal),
                     data
             );
@@ -440,7 +418,7 @@ public final class AvatarCoopCoordinator {
                 + " 已宣布结束本次协作" + (reason.isEmpty() ? "" : "（" + reason + "）")
                 + "，请各假人保持沉默，无需再回复致谢。";
         broadcastSystemNoticeToAvatars(server, self.getPlayerId(), notice);
-        return CapabilityResult.success("已结束本次协作并通知所有同伴停止互聊");
+        return CapabilityResult.success("已结束本次定向协作");
     }
 
     private static CapabilityResult handleTransferLeader(
@@ -452,7 +430,7 @@ public final class AvatarCoopCoordinator {
             return CapabilityResult.failed("请通过 target 指定新队长的名字或 player_id");
         }
         AngelFakePlayer nextLeader = findOnlineAvatar(server, target);
-        if (nextLeader == null) {
+        if (!enabled(nextLeader) || !isSameTeamOrNoTeam(self, nextLeader)) {
             return CapabilityResult.failed("未找到在线同伴假人: " + target);
         }
         if (nextLeader.getPlayerId().equals(self.getPlayerId())) {
@@ -481,9 +459,11 @@ public final class AvatarCoopCoordinator {
             String leaderName,
             String goal
     ) {
+        var leader = AvatarManager.findByPlayerId(leaderId).orElse(null);
+        if (leader == null) return;
         String goalSuffix = (goal == null || goal.isBlank()) ? "" : "，当前目标：" + goal;
         for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
-            if (!(sp instanceof AngelFakePlayer avatar)) {
+            if (!(sp instanceof AngelFakePlayer avatar) || !enabled(avatar) || !isSameTeamOrNoTeam(leader, avatar)) {
                 continue;
             }
             String text;
@@ -494,7 +474,7 @@ public final class AvatarCoopCoordinator {
                 text = "[协作任命] " + leaderName + " (" + leaderId + ") 已被任命为本次多假人协作的队长"
                         + goalSuffix + "，请配合其分工协作。";
             }
-            sendCoopNotice(avatar.getPlayerId(), text, leaderId, leaderName);
+            sendCoopNotice(avatar.getPlayerId(), text + " 协作请用 say(target_player=游戏名) 定向沟通，公屏互听须创建 chatroom。", leaderId, leaderName);
         }
     }
 
@@ -526,8 +506,10 @@ public final class AvatarCoopCoordinator {
             lid = leaderPlayerId == null ? "" : leaderPlayerId;
             lname = leaderDisplayName == null ? "" : leaderDisplayName;
         }
+        var source = AvatarManager.findByPlayerId(excludePlayerId).orElse(null);
+        if (source == null) return;
         for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
-            if (sp instanceof AngelFakePlayer avatar && !avatar.getPlayerId().equals(excludePlayerId)) {
+            if (sp instanceof AngelFakePlayer avatar && avatar != source && enabled(avatar) && isSameTeamOrNoTeam(source, avatar)) {
                 sendCoopNotice(avatar.getPlayerId(), text, lid, lname);
             }
         }
@@ -545,40 +527,6 @@ public final class AvatarCoopCoordinator {
         data.put("text", text);
         data.put("channel", "coop_system");
         BridgeManager.sendGameEvent(receiverPlayerId, EventSignal.of(EventRegistry.CHAT_COOP_SYSTEM, data));
-    }
-
-    private static List<AngelFakePlayer> collectRecipients(
-            MinecraftServer server,
-            AngelFakePlayer speaker,
-            String targetPlayer
-    ) {
-        List<AngelFakePlayer> list = new ArrayList<>();
-        boolean isWhisper = targetPlayer != null && !targetPlayer.isBlank();
-        double maxDistSq = AVATAR_CHAT_RANGE * AVATAR_CHAT_RANGE;
-
-        for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
-            if (!(sp instanceof AngelFakePlayer other)) {
-                continue;
-            }
-            if (other.getPlayerId().equals(speaker.getPlayerId())) {
-                continue;
-            }
-            if (!AvatarConfig.effectiveBehavior(other.getPlayerId()).avatarChatEnabled()) {
-                continue;
-            }
-            if (isWhisper) {
-                if (other.getPlayerId().equalsIgnoreCase(targetPlayer)
-                        || other.getDisplayName().getString().equalsIgnoreCase(targetPlayer)
-                        || other.getGameProfile().name().equalsIgnoreCase(targetPlayer)) {
-                    list.add(other);
-                }
-            } else {
-                if (other.level() == speaker.level() && other.distanceToSqr(speaker) <= maxDistSq) {
-                    list.add(other);
-                }
-            }
-        }
-        return list;
     }
 
     private static AngelFakePlayer findOnlineAvatar(MinecraftServer server, String query) {
