@@ -498,6 +498,10 @@ public final class InteractionCapabilities {
         private static final String KEY_NEXT_SHOT_TICK = "use_next_shot_tick";
         private static final String KEY_WAS_TRIDENT = "use_was_trident";
         private static final String KEY_WAIT_TRIDENT_UNTIL = "use_wait_trident_until";
+        private static final String KEY_USED_ITEM = "use_used_item";
+        private static final String KEY_USED_ITEM_NAME = "use_used_item_name";
+        private static final String KEY_USE_DURATION = "use_duration";
+        private static final String KEY_LAST_REMAINING = "use_last_remaining";
 
         private static final double RANGED_SEARCH_RANGE = 24.0D;
 
@@ -618,6 +622,10 @@ public final class InteractionCapabilities {
                 return CapabilityResult.failed("使用 " + stack.getHoverName().getString()
                         + " 失败（如激流三叉戟需在水中/雨中，弓/弩需箭矢或副手烟花火箭，或当前条件不满足）。");
             }
+            int useDuration = stack.getUseDuration(player);
+            if (holdTicks <= 0 && player.isUsingItem() && useDuration > 0 && useDuration < 72000) {
+                holdTicks = useDuration + 2;
+            }
             if (holdTicks <= 0 || (!player.isUsingItem() && !retryOnInterrupt)) {
                 int shotsLeft = task.getState(KEY_SHOTS_LEFT, Integer.class) != null
                         ? task.getState(KEY_SHOTS_LEFT, Integer.class) - 1 : 0;
@@ -635,6 +643,10 @@ public final class InteractionCapabilities {
             task.putState(KEY_RETRY_HOLD, retryOnInterrupt);
             task.putState(KEY_CROSSBOW_FIRE_NEXT, isUnchargedCrossbow);
             task.putState(KEY_WAS_TRIDENT, stack.is(net.minecraft.world.item.Items.TRIDENT));
+            task.putState(KEY_USED_ITEM, stack.getItem());
+            task.putState(KEY_USED_ITEM_NAME, stack.getHoverName().getString());
+            task.putState(KEY_USE_DURATION, useDuration);
+            task.putState(KEY_LAST_REMAINING, player.getUseItemRemainingTicks());
             return CapabilityResult.accepted(task.uuid(),
                     isUnchargedCrossbow
                             ? ("正在装填弩并准备自动发射（" + holdTicks + " tick）...")
@@ -645,6 +657,7 @@ public final class InteractionCapabilities {
         public boolean tick(AvatarRuntimeContext ctx, Task task) {
             AngelFakePlayer player = ctx.fakePlayer();
             if (player == null || !player.isAlive()) {
+                task.markFailed("avatar_unavailable: 假人已离线或死亡");
                 return true;
             }
             String targetName = task.getState(KEY_TARGET_NAME, String.class);
@@ -747,6 +760,27 @@ public final class InteractionCapabilities {
             } else if (targetPos != null) {
                 aimAtRangedPos(player, targetPos, curHand, curReqHold);
             }
+            var usedItem = task.getState(KEY_USED_ITEM, net.minecraft.world.item.Item.class);
+            String usedItemName = task.getState(KEY_USED_ITEM_NAME, String.class);
+            if (usedItemName == null || usedItemName.isBlank()) {
+                usedItemName = "物品";
+            }
+            Integer useDuration = task.getState(KEY_USE_DURATION, Integer.class);
+            Integer lastRemaining = task.getState(KEY_LAST_REMAINING, Integer.class);
+            boolean retryHold = Boolean.TRUE.equals(task.getState(KEY_RETRY_HOLD, Boolean.class));
+            boolean crossbowFireNext = Boolean.TRUE.equals(task.getState(KEY_CROSSBOW_FIRE_NEXT, Boolean.class));
+
+            // 持续使用期间实时核对目标手上的物品是否被移走或替换
+            if (player.isUsingItem() && !retryHold && usedItem != null) {
+                if (player.getUsedItemHand() != curHand || !player.getItemInHand(curHand).is(usedItem)) {
+                    player.stopUsingItem();
+                    task.markFailed("use_interrupted: 使用 " + usedItemName + " 中途物品已移走或变化");
+                    return true;
+                }
+                lastRemaining = player.getUseItemRemainingTicks();
+                task.putState(KEY_LAST_REMAINING, lastRemaining);
+            }
+
             Long releaseTick = task.getState(KEY_RELEASE_TICK, Long.class);
             if (releaseTick == null || ctx.gameTime() >= releaseTick) {
                 InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
@@ -754,10 +788,20 @@ public final class InteractionCapabilities {
                     hand = InteractionHand.MAIN_HAND;
                 }
                 if (player.isUsingItem()) {
+                    boolean finiteConsumable = !retryHold && !crossbowFireNext
+                            && useDuration != null && useDuration > 0 && useDuration < 72000;
+                    int remaining = player.getUseItemRemainingTicks();
                     player.releaseUsingItem();
+                    if (finiteConsumable && remaining > 0) {
+                        task.markFailed("use_incomplete: 使用 " + usedItemName + " 未达到完成时长即松手（剩余 " + remaining + " tick）");
+                        return true;
+                    }
+                } else if (!retryHold && !isValidAutoComplete(player, hand, usedItem, useDuration, lastRemaining)) {
+                    task.markFailed("use_interrupted: 使用 " + usedItemName + " 在完成前被中断（物品被移走或被打断）");
+                    return true;
                 }
                 // 弩装填完成后自动补一次右键发射，避免只装填不射击
-                if (Boolean.TRUE.equals(task.getState(KEY_CROSSBOW_FIRE_NEXT, Boolean.class))) {
+                if (crossbowFireNext) {
                     task.putState(KEY_CROSSBOW_FIRE_NEXT, Boolean.FALSE);
                     var stack = player.getItemInHand(hand);
                     if (stack.is(net.minecraft.world.item.Items.CROSSBOW)
@@ -787,13 +831,14 @@ public final class InteractionCapabilities {
             }
             if (!player.isUsingItem()) {
                 // 举盾被打断（如斧头破盾、背面挨打或受击中断）：在剩余 hold_ticks 窗口内待冷却结束自动重试举盾
-                if (Boolean.TRUE.equals(task.getState(KEY_RETRY_HOLD, Boolean.class))) {
+                if (retryHold) {
                     InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
                     if (hand == null) {
                         hand = InteractionHand.MAIN_HAND;
                     }
                     var stack = player.getItemInHand(hand);
                     if (stack.isEmpty() || !stack.is(net.minecraft.world.item.Items.SHIELD)) {
+                        task.markFailed("use_interrupted: 举盾中途盾牌已移走");
                         return true;
                     }
                     if (!player.getCooldowns().isOnCooldown(stack)) {
@@ -804,8 +849,11 @@ public final class InteractionCapabilities {
                     }
                     return false;
                 }
+                if (!isValidAutoComplete(player, curHand, usedItem, useDuration, lastRemaining)) {
+                    task.markFailed("use_interrupted: 使用 " + usedItemName + " 在完成前被中断（物品被移走或被打断）");
+                }
                 return true;
-            } else if (Boolean.TRUE.equals(task.getState(KEY_RETRY_HOLD, Boolean.class)) && player.hurtTime > 0) {
+            } else if (retryHold && player.hurtTime > 0) {
                 // 背面受未格挡伤害时强制刷新一次盾牌使用状态，避免客户端表现退出举盾
                 InteractionHand hand = task.getState(KEY_HAND, InteractionHand.class);
                 if (hand == null) {
@@ -818,6 +866,24 @@ public final class InteractionCapabilities {
                 }
             }
             return false;
+        }
+
+        /**
+         * 校验有限时长使用物品（如喝奶、喝药水、进食）在提前退出 {@code isUsingItem()} 时是否属于正常完成。
+         * 中途移走物品或被打断会令 {@code lastRemaining} 远大于 0，从而准确判定为失败。
+         */
+        private static boolean isValidAutoComplete(AngelFakePlayer player, InteractionHand hand,
+                                                   net.minecraft.world.item.Item usedItem,
+                                                   Integer useDuration, Integer lastRemaining) {
+            boolean finiteUse = useDuration != null && useDuration > 0 && useDuration < 72000;
+            boolean reachedEnd = lastRemaining != null && lastRemaining <= 2;
+            if (!finiteUse || !reachedEnd) {
+                return false;
+            }
+            if (usedItem == net.minecraft.world.item.Items.MILK_BUCKET && !player.getAbilities().instabuild) {
+                return player.getItemInHand(hand).is(net.minecraft.world.item.Items.BUCKET);
+            }
+            return true;
         }
 
         @Override

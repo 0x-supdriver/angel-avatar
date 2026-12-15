@@ -40,7 +40,7 @@ public final class SocialCapabilities {
         registry.register(new Capability(
                 SAY,
                 "say",
-                "无 target_player 时发游戏公屏，真人可见，仅同一 chatroom 内同维度 32 格内的同队假人互听。长文分段展示，整条只计一次。target_player 填游戏名私聊真人或活跃 coop 同队假人，不自动建队。",
+                "无 target_player 时发游戏公屏，真人可见，仅同一 chatroom 内同维度 32 格内的同队假人互听。长文分段展示，整条只计一次。target_player 填真实游戏id私聊真人或活跃 coop 同队假人，不自动建队。",
                 CapabilityChannel.SPEECH,
                 true,
                 true,
@@ -87,7 +87,7 @@ public final class SocialCapabilities {
                 COOP,
                 "coop",
                 "任务协作。start 显式建队，队长可更新 goal。status 查状态，队长可 transfer_leader 移交、reset_fence 放行或 end 结束。"
-                        + "仅 say(target_player=游戏名) 定向互听，不开放公屏。成员与队长同属原版队伍或均无队伍。"
+                        + "仅 say(target_player=真实游戏id) 定向互听，不开放公屏。成员与队长同属原版队伍或均无队伍。"
                         + "每人独立围栏，放行额度随时间恢复，真人发言重置围栏。每 30 秒提醒队长，不影响 chatroom 的时限和条数。",
                 CapabilityChannel.SPEECH,
                 true,

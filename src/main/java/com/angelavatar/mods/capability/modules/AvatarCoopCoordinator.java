@@ -474,7 +474,7 @@ public final class AvatarCoopCoordinator {
                 text = "[协作任命] " + leaderName + " (" + leaderId + ") 已被任命为本次多假人协作的队长"
                         + goalSuffix + "，请配合其分工协作。";
             }
-            sendCoopNotice(avatar.getPlayerId(), text + " 协作请用 say(target_player=游戏名) 定向沟通，公屏互听须创建 chatroom。", leaderId, leaderName);
+            sendCoopNotice(avatar.getPlayerId(), text + " 协作请用 say(target_player=真实游戏id) 定向沟通，公屏互听须创建 chatroom。", leaderId, leaderName);
         }
     }
 
