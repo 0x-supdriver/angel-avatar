@@ -60,11 +60,15 @@
 
 ```bash
 # 离线运行全部单元测试与 JAR 打包（需 JDK 25，downloadAssets 需 JDK 21）
-./gradlew verifyFramework verifyBridge jar --offline
+./gradlew verifyFramework verifyBridge test jar --offline
 
-# 运行无 GUI 服务端全量分组自动化测试（A–F 组）
-python3 scripts/test_server_v02.py --groups all
+# QA Lab v2 用例列表和离线单测
+export PYTHONPATH="$PWD/scripts"
+python3 -m qa_lab --server-dir run/qa-lab list
+python3 -m unittest discover -s scripts/qa_lab/tests
 ```
+
+[QA Lab v2 使用说明](scripts/qa_lab/README.md)涵盖原语、拟真、PvP、PvE 和寻路测试。请在隔离测试服使用[场地副本](world/AngelAvatar-QA-world.zip)。
 
 更多文档见 [命令手册](./docs/命令手册.md)、[第三方 AI 接入指南](./docs/AI_INTEGRATION_GUIDE.md)、[版本手册](./docs/版本手册.md)、[服务端自动化测试指南](./docs/服务端自动化测试指南.md) 与 [模组介绍](./docs/MOD_DESCRIPTION.md)。
 

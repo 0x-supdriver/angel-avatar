@@ -66,3 +66,10 @@ __pycache__/
 ### 本地接力与备忘文档（仅本地保留，不随仓库分发） ###
 docs/HANDOFF.md
 notes/
+
+# QA Lab 本地运行记录、测试服凭据和会话文件
+/scripts/qa_lab/evidence/
+qa-reports/
+.qa-run-lock/
+.angelavatar-qa-lab
+server.properties

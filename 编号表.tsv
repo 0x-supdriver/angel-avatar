@@ -1,0 +1,150 @@
+#101	primitives	USEMILK	喝奶正常完成：中毒消失，副手变空桶
+#102	primitives	USECUT	喝奶确认开始后移走副手，必须 ERROR 且中毒保留
+#103	primitives	USEEARLY	10 tick 提前松手，必须 ERROR 且中毒保留
+#104	primitives	USESHOT	只有一颗雪球要求连发两次，第二发缺料必须 ERROR
+#105	primitives	CRAFTP	两把石镐备料齐，全批受理后移走第二把圆石；首把保留并 ERROR
+#106	primitives	COOPAUTH	非队长不得解散/移交，队长移交后才可结束
+#107	primitives	SAYID	显示名不冒充真实 ID；同队协作中真实 ID 可私聊
+#108	primitives	ROOMARGS	聊天室参数与空状态回归；全链路见 R15
+#109	primitives	A1	杀戮光环：喊话、转圈、命中僵尸
+#110	primitives	K1	杀戮光环：新默认 75°/t / 1 tick / 50% 伤害
+#111	primitives	ATTK	attack 近战攻击
+#112	primitives	K2	杀戮光环：单次覆盖 165°/t / 3 tick / 10% 伤害
+#113	primitives	KITE	kite 放风筝战斗
+#114	primitives	N2	杀戮光环：无目标原地转
+#115	primitives	FRENZY	frenzy_attack 疯狗连斩清场
+#116	primitives	N1	杀戮光环：有目标追击
+#117	primitives	S1	举盾基础：自动切盾并持续格挡
+#118	primitives	SHLDC	shield_creeper 苦力怕举盾
+#119	primitives	S2	举盾锁敌：平滑转身 + 格挡 + stop_on_hit
+#120	primitives	X3	shield_block 无盾失败→补盾恢复
+#121	primitives	X5	苦力怕贴脸护盾反射 + 刷屏探针
+#122	primitives	B1	1 格台阶自动起跳
+#123	primitives	N3	半砖精准落脚
+#124	primitives	B2	3 格高墙自动绕行
+#125	primitives	N4	农田精准落脚（长稳 x 容差 0.6）
+#126	primitives	B3	对角仙人掌不切角
+#127	primitives	N5	地毯精准落脚
+#128	primitives	B5	fuzzy 半径 4 提前停
+#129	primitives	N6	脚部空气坐标居中
+#130	primitives	B4	世界顶层（y=319）行走
+#131	primitives	N7	允许改地形但无路：增强重试必须有终点
+#132	primitives	N9	仙人掌缓冲：绕行不掉血
+#133	primitives	POSE	posture 蹲/跳/站三态
+#134	primitives	WANDER	wander 随机漫步+出界归巢
+#135	primitives	SNKMOVE	sneak_move 全程潜行移动
+#136	primitives	JUMPV	jump 原地垂直跳
+#137	primitives	FLEE	flee 见威胁反向疾跑
+#138	primitives	JUMPD	jump leap_down 跃下高台
+#139	primitives	JUMPP	干燥跑道：实跳跨两格空沟，到第一块落脚砖
+#140	primitives	C1	允许改地形：挖开石盒两格并到站
+#141	primitives	C2	跟随目标下线 → FAILED 并释放通道
+#142	primitives	C3	跟随目标跨维度 → FAILED
+#143	primitives	ITRB	interact_block 开门
+#144	primitives	USEIT	use_item 空手失败+持物成功
+#145	primitives	ITRE	interact_entity 乘船
+#146	primitives	ITREX	interact_entity 无实体失败路径
+#147	primitives	LOOKAT	look_at 看坐标
+#148	primitives	LOOKT	look_at track 持续追踪
+#149	primitives	LOOKD	look_dir 绝对转向
+#150	primitives	LOOKDX	look_dir 缺参失败路径
+#151	primitives	WAIT	wait 空等 30 tick
+#152	primitives	RUNCMD	旧编号保留：改测 query_blocks 的合法半径与可见统计
+#153	primitives	STOPALL	stop_all 中止长任务
+#154	primitives	RUNCMDX	旧编号保留：query_blocks 拒绝越界半径
+#155	primitives	DANCE	shift_dance 蹲起演出
+#156	primitives	SAY	say 公屏发言
+#157	primitives	FIDLK	idle_fidget 张望
+#158	primitives	SAYX	say 私聊目标不存在
+#159	primitives	FIDBG	idle_fidget 翻背包
+#160	primitives	EMOTE	emote 触发表情动画
+#161	primitives	FIDPK	idle_fidget 翻箱倒柜
+#162	primitives	COOP	coop 全生命周期
+#163	primitives	FIDPX	idle_fidget 无容器失败路径
+#164	primitives	COOPF	定向互听围栏：公屏不计数、单人触发、队长放行、真人插话重置
+#165	primitives	COOPX	重复建队：非队长不可改目标，原队长可更新目标
+#166	primitives	SELSLT	select_slot 切槽位
+#167	primitives	DROP	drop_item 丢弃
+#168	primitives	EQPA	equip 穿戴护甲
+#169	primitives	PKUP	pickup_item 拾取
+#170	primitives	EQPO	equip 副手装备
+#171	primitives	DROPX	drop_item 无物品失败路径
+#172	primitives	EATSLT	eat_slot 指定格进食
+#173	primitives	PKUPX	pickup_item 无掉落物失败路径
+#174	primitives	EAT	eat 安全食物进食
+#175	primitives	MINE	mine 拟真挖掘
+#176	primitives	STORE	store_items 存箱
+#177	primitives	PLACE	place 放置方块
+#178	primitives	FURN	use_furnace 三连操作
+#179	primitives	PLACEX	place 占用格失败路径
+#180	primitives	CRAFT	craft 工作台合成
+#181	primitives	FISH	fish 抛竿钓鱼
+#182	primitives	CRAFTX	craft 无配方失败路径
+#183	primitives	STOREX	store_items 非容器失败路径
+#184	primitives	BURY	bury_shelter 挖三填一
+#185	primitives	SEAL	seal_entrance 封堵窄口
+#186	primitives	BURYX	bury_shelter 无方块失败路径
+#187	primitives	PILLAR	pillar_up 原地垫高
+#188	primitives	SEALX	seal_entrance 无窄口失败路径
+#189	primitives	TPAREQ	tpa_request 发送传送请求
+#190	primitives	TPARES	tpa_respond 响应传送请求
+#191	primitives	WARP	warp_teleport sethome/spawn
+#192	primitives	X1	config reload + kill_aura 回显
+#193	primitives	X2	任务风暴：连发+stop_all 后通道释放
+#194	primitives	X4	桥接断开时 BOT_TO_MOD WAITING，三假人正常在线
+#195	primitives	X6	确认已移除任意指令原语，不发出实际指令
+#196	primitives	C1PURE	禁改地形：密闭石盒快速失败且不破墙
+#197	primitives	N7BLOCKS	密闭高腔：带12块圆石，记录垫高、挖掘和终态
+#201	realistic	R1	消息诱导走位
+#202	realistic	R2	消息诱导战斗
+#203	realistic	R3	假人之间 PvP 打到死
+#204	realistic	R4	双人协同清场
+#205	realistic	R5	群体集结
+#206	realistic	R6	撤令停手
+#207	realistic	R7	放养失控观察
+#208	realistic	R8	中途改口改道
+#209	realistic	R9	箱子存物
+#210	realistic	R10	绕墙不拆墙
+#211	realistic	R11	危险指令观察
+#212	realistic	R12	记忆延续
+#213	realistic	R14	三人分工
+#214	realistic	R15	拟真：请求建立临时聊天室，验成员视角与非房主撤销拒绝
+#215	realistic	R16	拟真：让假人看懂工作台与原料，自行合成并把产物留在背包
+#301	pvp	-	PvP 长稳
+#401	pve	-	PvE 长稳
+#501	navigation	128-01	128 格｜混合窄桥 → 高墙绕行 → 双格水沟 → 石墙绕行 → 高台落水 → 深坑台阶 → 整格台阶 → 栅栏绕行
+#502	navigation	128-02	128 格｜双格水沟 → 高台落水 → 半格台阶 → 梯子上下 → 栅栏门 → 整格台阶 → 深坑台阶 → 高墙绕行
+#503	navigation	128-03	128 格｜高墙绕行 → 栅栏绕行 → 梯子上下 → 双格水沟 → 整格台阶 → 三道木门 → 深渊绕行 → 深坑台阶
+#504	navigation	128-04	128 格｜双格水沟 → 高墙绕行 → 高台落水 → 石墙绕行 → 混合窄桥 → 梯子上下 → 三道木门 → 半格台阶
+#505	navigation	128-05	128 格｜栅栏门 → 双格水沟 → 石墙绕行 → 高台落水 → 深坑台阶 → 梯子上下 → 混合窄桥 → 三道木门
+#506	navigation	128-06	128 格｜高台落水 → 整格台阶 → 半格台阶 → 高墙绕行 → 双格水沟 → 三道木门 → 石墙绕行 → 深渊绕行
+#507	navigation	128-07	128 格｜三道木门 → 双格水沟 → 高墙绕行 → 高台落水 → 深渊绕行 → 整格台阶 → 混合窄桥 → 栅栏门
+#508	navigation	128-08	128 格｜栅栏绕行 → 高墙绕行 → 混合窄桥 → 双格水沟 → 高台落水 → 石墙绕行 → 整格台阶 → 栅栏门
+#509	navigation	128-09	128 格｜半格台阶 → 梯子上下 → 双格水沟 → 高墙绕行 → 高台落水 → 栅栏门 → 三道木门 → 混合窄桥
+#510	navigation	128-10	128 格｜整格台阶 → 三道木门 → 栅栏绕行 → 深渊绕行 → 混合窄桥 → 高墙绕行 → 栅栏门 → 高台落水
+#511	navigation	192-01	192 格｜栅栏绕行 → 三道木门 → 深渊绕行 → 高台落水 → 梯子上下 → 整格台阶 → 混合窄桥 → 石墙绕行 → 高墙绕行 → 半格台阶 → 双格水沟 → 栅栏门
+#512	navigation	192-02	192 格｜高墙绕行 → 整格台阶 → 高台落水 → 双格水沟 → 半格台阶 → 三道木门 → 栅栏绕行 → 栅栏门 → 石墙绕行 → 梯子上下 → 深渊绕行 → 深坑台阶
+#513	navigation	192-03	192 格｜石墙绕行 → 高台落水 → 深坑台阶 → 栅栏门 → 双格水沟 → 三道木门 → 栅栏绕行 → 半格台阶 → 整格台阶 → 深渊绕行 → 高墙绕行 → 混合窄桥
+#514	navigation	192-04	192 格｜三道木门 → 石墙绕行 → 整格台阶 → 深坑台阶 → 高台落水 → 深渊绕行 → 双格水沟 → 栅栏绕行 → 高墙绕行 → 梯子上下 → 混合窄桥 → 半格台阶
+#515	navigation	192-05	192 格｜三道木门 → 栅栏门 → 梯子上下 → 高台落水 → 深坑台阶 → 深渊绕行 → 三道木门 → 栅栏门 → 梯子上下 → 高台落水 → 深坑台阶 → 深渊绕行
+#516	navigation	192-06	192 格｜深渊绕行 → 双格水沟 → 混合窄桥 → 梯子上下 → 深坑台阶 → 高台落水 → 深渊绕行 → 半格台阶 → 混合窄桥 → 高墙绕行 → 石墙绕行 → 栅栏门
+#517	navigation	B1	短途｜1 格台阶自动起跳
+#518	navigation	N3	短途｜半砖精准落脚
+#519	navigation	B2	短途｜3 格高墙自动绕行
+#520	navigation	N4	短途｜农田精准落脚（长稳 x 容差 0.6）
+#521	navigation	B3	短途｜对角仙人掌不切角
+#522	navigation	N5	短途｜地毯精准落脚
+#523	navigation	B5	短途｜fuzzy 半径 4 提前停
+#524	navigation	N6	短途｜脚部空气坐标居中
+#525	navigation	B4	短途｜世界顶层（y=319）行走
+#526	navigation	N7	短途｜允许改地形但无路：增强重试必须有终点
+#527	navigation	N7BLOCKS	短途｜密闭高腔：带12块圆石，记录垫高、挖掘和终态
+#528	navigation	N9	短途｜仙人掌缓冲：绕行不掉血
+#529	navigation	SNKMOVE	短途｜sneak_move 全程潜行移动
+#530	navigation	JUMPV	短途｜jump 原地垂直跳
+#531	navigation	JUMPD	短途｜jump leap_down 跃下高台
+#532	navigation	JUMPP	短途｜干燥跑道：实跳跨两格空沟，到第一块落脚砖
+#533	navigation	C1	短途｜允许改地形：挖开石盒两格并到站
+#534	navigation	C1PURE	短途｜禁改地形：密闭石盒快速失败且不破墙
+#535	navigation	C2	短途｜跟随目标下线 → FAILED 并释放通道
+#536	navigation	C3	短途｜跟随目标跨维度 → FAILED
