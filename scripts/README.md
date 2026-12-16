@@ -1,5 +1,7 @@
 # scripts/ 目录说明
 
+[QA Lab v2 手册](qa_lab/README.md)涵盖原语、拟真、PvP、PvE 和寻路。[编号表](qa_lab/编号表.tsv)和[隔离测试存档](testenv/fixtures/AngelAvatar-QA-world.zip)随仓库提供。下文保留旧工具的使用说明。
+
 这个目录放的是**只通过 RCON 驱动服务端**的自动化测试脚本：客户端验收、全量原语长稳、
 测试场地搭建。全部纯标准库，不需要 pip 装任何东西。
 
